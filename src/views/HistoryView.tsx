@@ -1,0 +1,161 @@
+import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ChevronDown, Trash2 } from 'lucide-react';
+import {
+  deleteWorkout,
+  getExerciseHistory,
+  getExercises,
+  getFinishedWorkouts,
+  getSetsForWorkouts,
+} from '../db/database';
+import type { Exercise, Workout, WorkoutSet } from '../types/workout';
+import {
+  completedSetCount,
+  formatDuration,
+  formatKg,
+  formatSetSummary,
+  groupSetsByExercise,
+  totalVolume,
+} from '../utils/metrics';
+import { useTwoStepConfirm } from '../components/SetLoggerRow';
+
+const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const workoutDuration = (w: Workout): string =>
+  formatDuration(((w.endedAt ?? w.startedAt) - w.startedAt) / 1000);
+
+export function HistoryView() {
+  const [filter, setFilter] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const deleteConfirm = useTwoStepConfirm();
+
+  const exercises = useLiveQuery(getExercises, []);
+  const data = useLiveQuery(async () => {
+    const workouts = await getFinishedWorkouts();
+    const sets = await getSetsForWorkouts(workouts.map((w) => w.id));
+    return { workouts, sets };
+  }, []);
+  const exerciseHistory = useLiveQuery(async () => (filter ? getExerciseHistory(filter) : []), [filter]);
+
+  const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
+
+  const setsByWorkout = useMemo(() => {
+    const map = new Map<string, WorkoutSet[]>();
+    for (const s of data?.sets ?? []) {
+      const list = map.get(s.workoutId);
+      if (list) list.push(s);
+      else map.set(s.workoutId, [s]);
+    }
+    return map;
+  }, [data]);
+
+  const usedExercises = useMemo(() => {
+    const used = new Set((data?.sets ?? []).map((s) => s.exerciseId));
+    return (exercises ?? []).filter((e) => used.has(e.id));
+  }, [data, exercises]);
+
+  const toggleOpen = (id: string) => {
+    deleteConfirm.reset();
+    setOpenId((current) => (current === id ? null : id));
+  };
+
+  const filteredExercise: Exercise | undefined = filter ? exerciseById.get(filter) : undefined;
+
+  return (
+    <section className="view">
+      <header className="view-header">
+        <h1 className="title">Historique</h1>
+      </header>
+
+      {usedExercises.length > 0 && (
+        <label className="section">
+          <span className="section-title">Filtrer par exercice</span>
+          <select className="select" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">Toutes les séances</option>
+            {usedExercises.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {data && data.workouts.length === 0 && (
+        <div className="panel empty">
+          <p className="muted">Aucune séance terminée pour l'instant.</p>
+        </div>
+      )}
+
+      {filteredExercise && (
+        <ul className="panel list">
+          {(exerciseHistory ?? []).map(({ workout, sets }) => (
+            <li key={workout.id} className="list-row list-row--static">
+              <span className="list-row-main">
+                <span className="list-row-title">{dateFormatter.format(workout.startedAt)}</span>
+                <span className="list-row-sub num wrap">
+                  {sets.map((s) => formatSetSummary(s, filteredExercise.tracking)).join(' · ')}
+                </span>
+              </span>
+              {totalVolume(sets) > 0 && <span className="list-row-value num">{formatKg(totalVolume(sets))} kg</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!filter && data && data.workouts.length > 0 && (
+        <ul className="panel list">
+          {data.workouts.map((workout) => {
+            const sets = setsByWorkout.get(workout.id) ?? [];
+            const groups = groupSetsByExercise(sets);
+            const isOpen = openId === workout.id;
+            const names = groups.map((g) => exerciseById.get(g.exerciseId)?.name ?? '?').join(', ');
+            return (
+              <li key={workout.id}>
+                <button type="button" className="list-row" aria-expanded={isOpen} onClick={() => toggleOpen(workout.id)}>
+                  <span className="list-row-main">
+                    <span className="list-row-title">{dateFormatter.format(workout.startedAt)}</span>
+                    <span className="list-row-sub num">
+                      {workoutDuration(workout)} · {completedSetCount(sets)} série{completedSetCount(sets) > 1 ? 's' : ''} · {names}
+                    </span>
+                  </span>
+                  <span className="list-row-value num">{formatKg(totalVolume(sets))} kg</span>
+                  <ChevronDown size={20} className={`chevron${isOpen ? ' chevron--open' : ''}`} aria-hidden="true" />
+                </button>
+                {isOpen && (
+                  <div className="history-detail">
+                    {groups.map((g) => {
+                      const ex = exerciseById.get(g.exerciseId);
+                      return (
+                        <div key={g.exerciseId} className="history-ex">
+                          <span className="history-ex-name">{ex?.name ?? 'Exercice inconnu'}</span>
+                          <span className="muted num">
+                            {g.sets.map((s) => formatSetSummary(s, ex?.tracking ?? 'weight-reps')).join(' · ')}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      className={`btn btn-block ${deleteConfirm.armed ? 'btn-danger-solid' : 'btn-danger'}`}
+                      onClick={() => deleteConfirm.trigger(() => void deleteWorkout(workout.id))}
+                    >
+                      <Trash2 size={18} />
+                      {deleteConfirm.armed ? 'Confirmer la suppression' : 'Supprimer la séance'}
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

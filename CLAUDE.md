@@ -1,0 +1,72 @@
+# TrackLab — Règles permanentes du projet
+
+Ce fichier fixe les règles d'architecture, de sécurité et de design du projet. Elles s'appliquent à chaque modification, quelle que soit la version en cours.
+
+## 1. Identité & stack
+
+- **Produit :** Progressive Web App (PWA) mobile-first de suivi d'entraînement physique, conçue pour Android. Elle s'installe sur l'écran d'accueil et fonctionne **100 % hors ligne** (offline-first), en salle, sans réseau.
+- **Stack :** React 18+, TypeScript strict (`strict: true`), Vite, `vite-plugin-pwa` (Workbox, stratégie `generateSW`), `dexie` (IndexedDB local) + `dexie-react-hooks`, `lucide-react`. Tests : Vitest + `fake-indexeddb`.
+- **Environnement Windows ARM :** uniquement des dépendances JavaScript pures. Aucun binaire natif lourd (pas de `sharp`, `canvas`, `node-gyp`, `@swc/*`, Electron, etc.). Les seuls binaires tolérés sont ceux qu'impose Vite lui-même (esbuild / rollup, qui publient des builds `win32-arm64`).
+- **Commandes :**
+  - `npm run dev` : serveur de développement
+  - `npm run typecheck` : vérification TypeScript
+  - `npm test` : tests unitaires (Vitest)
+  - `npm run build` : typecheck + build de production avec Service Worker
+  - `npm run preview` : sert le build (seul mode où le Service Worker est actif)
+
+## 2. Direction artistique (Apple / instrumentation Porsche)
+
+- **Ergonomie à une main :**
+  - Zones tactiles d'au moins `48px × 48px`, sans exception.
+  - Navigation principale en bas d'écran, à portée de pouce. Les actions fréquentes vont dans la moitié basse.
+  - Aucun `:hover` indispensable : tout retour visuel passe par `:active` ou par un état explicite.
+- **Typographie :** pile système `-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif`. `font-variant-numeric: tabular-nums` est **obligatoire** sur tous les poids (kg), répétitions, chronomètres et pourcentages (classe `.num`, déjà héritée du `body`). Grands titres en lettrage légèrement négatif.
+- **Palette OLED haute lisibilité** (tokens dans `src/index.css`, ne jamais coder une couleur en dur) :
+  - fond principal `#000000`
+  - cartes `#141416` avec bordure fine `1px solid rgba(255, 255, 255, 0.08)`
+  - texte `#F5F5F7` (principal) / `#8E8E93` (secondaire)
+  - accents : `#007AFF` (actions), `#34C759` (série validée / PR), `#FF9500` (minuteur actif / alerte), `#FF3B30` (suppression / échec)
+- **Retenue :** un panneau unique avec séparateurs fins plutôt qu'une pile de cartes. L'effet verre (`backdrop-filter`) est réservé aux couches qui se superposent au contenu (barre d'onglets). Pas d'icône, de chiffre ou de couleur décorative.
+- **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
+
+## 3. Sécurité & garde-fous (« Jarvis bridé »)
+
+- **Zéro OpenAI :** aucune dépendance, SDK, endpoint ou référence à OpenAI dans le code, la config ou les dépendances.
+- **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données. La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
+- **Copilote en lecture seule (`src/copilot/`, V5) :**
+  - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
+  - Toutes les données exposées au copilote sont typées `Readonly<...>` et gelées (`Object.freeze`).
+  - Le copilote ne fait que **proposer** (`requiresHumanApproval: true`). Toute modification de programme ou suppression de donnée exige une validation manuelle dans l'UI.
+  - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
+
+## 4. Architecture
+
+```text
+src/
+├── main.tsx           Point d'entrée + enregistrement du Service Worker
+├── App.tsx            Onglets bas (Séance / Historique / Réglages) + minuteur global
+├── index.css          Tokens et composants visuels
+├── types/workout.ts   Types stricts du domaine (Exercise, Workout, WorkoutSet, ExportPayload…)
+├── db/database.ts     Schéma Dexie, requêtes (lecture `get*`, écriture), export / import JSON
+├── db/seed.ts         Bibliothèque initiale d'exercices (machines de salle, poids libres, poids du corps, cardio)
+├── utils/metrics.ts   Fonctions pures (volume, tonnage, formatage)
+├── components/        RestTimer, SetLoggerRow, ExercisePicker
+├── views/             WorkoutActiveView, HistoryView, SettingsView
+├── copilot/           [V5] adaptateur en lecture seule
+└── __tests__/         Tests unitaires
+```
+
+- Toute évolution du schéma IndexedDB passe par un nouveau `this.version(n)` dans `database.ts`, jamais par une modification de la version existante.
+- Toute évolution du format d'export incrémente `EXPORT_SCHEMA_VERSION` et garde l'import des versions précédentes.
+- Les calculs vont dans `src/utils/` sous forme de fonctions pures testées.
+
+## 5. Feuille de route incrémentale
+
+- **V1 :** MVP terrain : séance active, saisie rapide à une main, minuteur de repos, historique par exercice, export / import JSON.
+- **V2 :** carte anatomique SVG face / dos cliquable + suivi de la fatigue musculaire.
+- **V3 :** courbes de progression (1RM Brzycki / Epley, volume) + suivi du poids de corps.
+- **V4 :** routines hybrides (poids du corps, lest, chronos corde à sauter / sprint) + modèles de séances.
+- **V5 :** copilote d'analyse en lecture seule (surcharge progressive, détection de stagnation) avec validation humaine obligatoire.
+- **V6 :** export CSV / JSON avancé, optimisation batterie OLED et finitions UX.
+
+On ne commence une version qu'une fois la précédente stable et testée.
