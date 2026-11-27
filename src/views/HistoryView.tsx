@@ -11,6 +11,7 @@ import {
   getTemplates,
   getWorkoutDraft,
   saveWorkoutAsTemplate,
+  setWorkoutNote,
 } from '../db/database';
 import { PastWorkoutEditor } from '../components/PastWorkoutEditor';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
@@ -26,6 +27,7 @@ import {
   type VolumeContext,
 } from '../utils/metrics';
 import { useTwoStepConfirm } from '../components/SetLoggerRow';
+import { noteExcerpt } from '../utils/notes';
 
 const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
   weekday: 'short',
@@ -46,6 +48,74 @@ interface HistoryViewProps {
 }
 
 /** Carnet (V7, ex-Historique) : séances passées, filtre par exercice, saisie rétroactive. */
+/** Note de bilan d'une séance (V9) : affichée dans le détail, modifiable à la main. */
+function SessionNote({ workoutId, note }: { workoutId: string; note: string | null }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note ?? '');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editing) setDraft(note ?? '');
+  }, [note, editing]);
+
+  if (editing) {
+    return (
+      <div className="session-note session-note--edit">
+        <span className="session-note-label">Note de bilan</span>
+        <textarea
+          className="review-note"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={4}
+          maxLength={1000}
+          placeholder="Ressentis, fatigue, douleurs, énergie…"
+          aria-label="Note de bilan de la séance"
+          autoFocus
+        />
+        {error && (
+          <p className="section-note error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="button-row">
+          <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
+            Annuler
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              void setWorkoutNote(workoutId, draft).then(
+                () => setEditing(false),
+                (err: unknown) => setError(err instanceof Error ? err.message : 'Note non enregistrée.'),
+              )
+            }
+          >
+            Enregistrer la note
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!note) {
+    return (
+      <button type="button" className="btn btn-ghost btn-block" onClick={() => setEditing(true)}>
+        <Pencil size={18} aria-hidden="true" />
+        Ajouter une note de bilan
+      </button>
+    );
+  }
+  return (
+    <div className="session-note">
+      <span className="session-note-label">Bilan</span>
+      <p className="session-note-text">{note}</p>
+      <button type="button" className="btn btn-ghost btn-compact session-note-edit" onClick={() => setEditing(true)}>
+        <Pencil size={16} aria-hidden="true" />
+        Modifier la note
+      </button>
+    </div>
+  );
+}
+
 export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: HistoryViewProps) {
   const templates = useLiveQuery(getTemplates, []);
   const [editor, setEditor] = useState<{ draft: PastWorkoutDraft | null; editingId?: string } | null>(null);
@@ -175,8 +245,10 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                       {workout.title ? <span className="muted"> · {workout.title}</span> : null}
                     </span>
                     <span className="list-row-sub num">
-                      {workoutDuration(workout)} · {completedSetCount(sets)} série{completedSetCount(sets) > 1 ? 's' : ''} · {names}
+                      {workoutDuration(workout)} · {completedSetCount(sets)} série{completedSetCount(sets) > 1 ? 's' : ''}
+                      {names ? ` · ${names}` : ''}
                     </span>
+                    {noteExcerpt(workout.sessionNote) && <span className="list-row-note">« {noteExcerpt(workout.sessionNote)} »</span>}
                   </span>
                   <span className="list-row-value num">{formatKg(totalVolume(sets, volumeCtx))} kg</span>
                   <ChevronDown size={20} className={`chevron${isOpen ? ' chevron--open' : ''}`} aria-hidden="true" />
@@ -203,6 +275,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                         </div>
                       );
                     })}
+                    <SessionNote workoutId={workout.id} note={workout.sessionNote ?? null} />
                     {workout.sessionRpe !== null && (
                       <p className="muted num">Sensation globale : RPE {workout.sessionRpe}/10</p>
                     )}

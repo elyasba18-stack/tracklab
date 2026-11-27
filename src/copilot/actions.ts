@@ -2,7 +2,7 @@
  * Actions proposées par le copilote (V7) — format commun au parseur local et à Gemini.
  * Ce ne sont que des PROPOSITIONS : rien n'est écrit en base avant « Valider et enregistrer ».
  */
-import type { SetDraft, TrackingMode } from '../types/workout';
+import type { MuscleGroup, SetDraft, TrackingMode } from '../types/workout';
 
 export type ParsedWorkoutAction =
   /** Séries à ajouter à la séance en cours (ou à une nouvelle séance libre). */
@@ -17,6 +17,44 @@ export type ParsedWorkoutAction =
   /** Ajustement des séries restantes d'un exercice de la séance en cours. */
   | { kind: 'adjust-load'; exerciseId: string; weightKg: number | null; addedWeightKg: number | null; reps: number | null };
 
+/**
+ * Bilan de sensations (V9) : note, difficulté estimée, muscles douloureux, notes techniques.
+ * Simple PROPOSITION, éditable dans l'aperçu, écrite seulement après « Valider et enregistrer ».
+ */
+export interface SessionReview {
+  /** Note de bilan synthétique, visible dans le Carnet. */
+  note: string | null;
+  /** Difficulté ressentie estimée (RPE 1 à 10). */
+  suggestedRpe: number | null;
+  /** Muscles en douleur / crampe à ajouter aux muscles sollicités de la séance (fatigue 72 h). */
+  extraMuscles: MuscleGroup[];
+  /** Sensations visant un exercice précis, proposées en note technique persistante. */
+  exerciseNotes: Array<{ exerciseId: string; note: string }>;
+}
+
+/** Questions comprises par le mode Question (V9), répondues localement en lecture seule. */
+export const QUESTION_INTENTS = [
+  'fatigue',
+  'sessions-week',
+  'last-performance',
+  'personal-record',
+  'last-session',
+  'weekly-summary',
+  'bodyweight',
+  'unknown',
+] as const;
+export type QuestionIntent = (typeof QUESTION_INTENTS)[number];
+
+export interface CopilotQuestion {
+  intent: QuestionIntent;
+  exerciseId: string | null;
+  muscle: MuscleGroup | null;
+}
+
+/** Un bilan contient-il au moins une information ? */
+export const hasReview = (review: SessionReview | null | undefined): review is SessionReview =>
+  Boolean(review && (review.note || review.suggestedRpe !== null || review.extraMuscles.length > 0 || review.exerciseNotes.length > 0));
+
 export interface InterpretResult {
   source: 'gemini' | 'local';
   /** Modèle Gemini utilisé, `null` pour l'analyse locale. */
@@ -26,6 +64,10 @@ export interface InterpretResult {
   notice: string | null;
   /** Rien de compris : message à afficher. */
   error: string | null;
+  /** Bilan de sensations (V9), `null` s'il n'y en a pas. */
+  review?: SessionReview | null;
+  /** Question posée au copilote (V9) : réponse locale, aucune écriture. */
+  question?: CopilotQuestion | null;
 }
 
 export const MAX_SETS_PER_ACTION = 20;

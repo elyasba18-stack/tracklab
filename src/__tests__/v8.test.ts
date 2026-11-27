@@ -357,7 +357,7 @@ describe('sauvegarde format 8', () => {
       entries: [{ exerciseId: 'seed-back-squat', sets: [sd({ weightKg: 100, reps: 5 })] }],
     });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(10);
+    expect(exported.schemaVersion).toBe(11);
     expect(exported.routes).toHaveLength(1);
     expect(exported.exercisePrefs).toHaveLength(1);
     const json = JSON.stringify(exported);

@@ -52,6 +52,12 @@ import {
 } from '../utils/progression';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../db/seed';
 import { getWorkoutDraft, getWorkoutExerciseMuscles, setWorkoutExerciseMuscles, updatePastWorkout } from '../db/database';
+import { applySessionReview, createReviewWorkout, setWorkoutNote } from '../db/database';
+import { estimateRpe, parseSensations } from '../copilot/sensations';
+import { detectQuestion } from '../copilot/questions';
+import { interpretLocalFull } from '../copilot/understand';
+import { answerQuestion } from '../copilot/answers';
+import { noteExcerpt } from '../utils/notes';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import {
@@ -467,7 +473,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(10);
+    expect(payload.schemaVersion).toBe(11);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1465,7 +1471,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(10);
+    expect(exported.schemaVersion).toBe(11);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1881,7 +1887,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(10);
+    expect(file.schemaVersion).toBe(11);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -2014,10 +2020,201 @@ describe('muscles sollicités (v8.4)', () => {
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'lats', 'forearms']);
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(10);
+    expect(exported.schemaVersion).toBe(11);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
     expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-barbell-row': ['back_upper', 'forearms'] });
+  });
+});
+
+// ───────────────────────────── V9 : sensations, bilans & questions ─────────────────────────────
+
+describe('copilote sensations & bilans (v9)', () => {
+  const draftSet = (o: Partial<{ weightKg: number; reps: number; addedWeightKg: number }>) => ({ weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 0, distanceMeters: null, rpe: null, ...o });
+
+  it('comprend un bilan : note, RPE estimé, muscle en crampe, note technique', () => {
+    const review = parseSensations("J'étais mort, crampes aux avant-bras, impossible de tenir l'haltère au curl marteau", SEED_EXERCISES)!;
+    expect(review.suggestedRpe).toBe(9);
+    expect(review.extraMuscles).toEqual(['forearms']);
+    expect(review.exerciseNotes).toEqual([{ exerciseId: 'seed-hammer-curl', note: "Impossible de tenir l'haltère au curl marteau" }]);
+    expect(review.note).toBe("J'étais mort. Crampes aux avant-bras. Impossible de tenir l'haltère au curl marteau.");
+  });
+
+  it('estime la difficulté ressentie, du plus facile au plus dur', () => {
+    expect(parseSensations('Séance facile, bonne énergie', SEED_EXERCISES)).toMatchObject({ suggestedRpe: 5, extraMuscles: [], exerciseNotes: [] });
+    expect(estimateRpe('très facile aujourd’hui')).toBe(4);
+    expect(estimateRpe('un peu fatigué')).toBe(7);
+    expect(estimateRpe('pas facile du tout')).toBe(8);
+    expect(estimateRpe('3x10 développé couché')).toBeNull();
+    expect(parseSensations('3x10 développé couché 75kg', SEED_EXERCISES)).toBeNull();
+  });
+
+  it('sépare séries et sensations dans la même phrase (hors ligne)', () => {
+    const result = interpretLocalFull('3x10 curl marteau 14kg, crampes aux avant-bras, mal aux biceps', SEED_EXERCISES);
+    expect(result.error).toBeNull();
+    expect(result.actions).toEqual([{ kind: 'add-sets', exerciseId: 'seed-hammer-curl', sets: Array(3).fill(draftSet({ weightKg: 14, reps: 10 })) }]);
+    expect(result.review?.extraMuscles).toEqual(['forearms', 'biceps']);
+    // Un bilan seul est compris, sans erreur « séries manquantes ».
+    const only = interpretLocalFull('Très fatigué, les ischios brûlent', SEED_EXERCISES);
+    expect(only).toMatchObject({ actions: [], error: null, question: null });
+    expect(only.review).toMatchObject({ suggestedRpe: 7, extraMuscles: ['hamstrings'] });
+  });
+
+  it('reconnaît les questions du mode Question', () => {
+    expect(detectQuestion('Quels muscles sont encore fatigués ?', SEED_EXERCISES)).toEqual({ intent: 'fatigue', exerciseId: null, muscle: null });
+    expect(detectQuestion('Combien de séances j’ai faites cette semaine ?', SEED_EXERCISES)).toMatchObject({ intent: 'sessions-week' });
+    expect(detectQuestion('Quel était mon dernier poids au rowing barre ?', SEED_EXERCISES)).toEqual({ intent: 'last-performance', exerciseId: 'seed-barbell-row', muscle: null });
+    expect(detectQuestion('Mon record au développé couché ?', SEED_EXERCISES)).toMatchObject({ intent: 'personal-record', exerciseId: 'seed-bench-press' });
+    expect(detectQuestion('Est-ce que mes biceps sont récupérés ?', SEED_EXERCISES)).toMatchObject({ intent: 'fatigue', muscle: 'biceps' });
+    expect(detectQuestion('3x10 rowing barre 60kg', SEED_EXERCISES)).toBeNull();
+    // Une question n'est jamais lue comme un bilan (« fatigués »).
+    expect(interpretLocalFull('Quels muscles sont encore fatigués ?', SEED_EXERCISES)).toMatchObject({ review: null, actions: [], question: { intent: 'fatigue' } });
+  });
+
+  it('répond localement, en lecture seule, à partir des données de l’appareil', async () => {
+    await syncSeedExercises();
+    const NOW = new Date(2026, 10, 25, 12).getTime(); // mercredi
+    await logPastWorkout({
+      startedAt: new Date(2026, 10, 24, 18).getTime(),
+      title: 'Dos',
+      templateId: null,
+      entries: [
+        { exerciseId: 'seed-barbell-row', sets: [draftSet({ weightKg: 60, reps: 10 }), draftSet({ weightKg: 62.5, reps: 8 })] },
+        { exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] },
+      ],
+    });
+    const before = await db.workouts.count();
+    const last = await answerQuestion({ intent: 'last-performance', exerciseId: 'seed-barbell-row', muscle: null }, copilotReadonlyAdapter, NOW);
+    expect(last.title).toBe('Rowing barre : 62,5 kg');
+    expect(last.lines[0]).toContain('60 kg × 10 · 62,5 kg × 8');
+    expect((await answerQuestion({ intent: 'sessions-week', exerciseId: null, muscle: null }, copilotReadonlyAdapter, NOW)).title).toBe('1 séance cette semaine');
+    expect((await answerQuestion({ intent: 'fatigue', exerciseId: null, muscle: 'chest' }, copilotReadonlyAdapter, NOW)).title).toMatch(/^Pectoraux : \d+ %$/);
+    expect((await answerQuestion({ intent: 'unknown', exerciseId: null, muscle: null }, copilotReadonlyAdapter, NOW)).title).toBe('Question non reconnue');
+    expect(await db.workouts.count()).toBe(before); // rien n'est écrit
+  });
+
+  it('valide le bilan renvoyé par Gemini (muscles, RPE, exercices bornés)', () => {
+    const parsed = parseGeminiActions(
+      {
+        actions: [],
+        mode: 'log',
+        review: {
+          sessionNote: '  Séance très dure. Crampes aux avant-bras.  ',
+          suggestedRpe: 12,
+          extraFatiguedMuscles: ['forearms', 'cou', 'forearms'],
+          exerciseNotes: [
+            { exerciseId: 'seed-hammer-curl', note: 'Prise qui lâche' },
+            { exerciseId: 'seed-inconnu', note: 'x' },
+          ],
+        },
+      },
+      SEED_EXERCISES,
+      Date.now(),
+    );
+    expect(parsed.error).toBeNull();
+    expect(parsed.review).toEqual({
+      note: 'Séance très dure. Crampes aux avant-bras.',
+      suggestedRpe: 10,
+      extraMuscles: ['forearms'],
+      exerciseNotes: [{ exerciseId: 'seed-hammer-curl', note: 'Prise qui lâche' }],
+    });
+    const question = parseGeminiActions({ actions: [], mode: 'question', question: { intent: 'last-performance', exerciseId: 'seed-barbell-row', muscle: null } }, SEED_EXERCISES, Date.now());
+    expect(question).toMatchObject({ error: null, actions: [], question: { intent: 'last-performance', exerciseId: 'seed-barbell-row' } });
+  });
+
+  it('enregistre le bilan validé : note, RPE, muscles 72 h, note technique', async () => {
+    await syncSeedExercises();
+    const now = Date.now();
+    const workout = await logPastWorkout({
+      startedAt: now - 2 * 3_600_000,
+      title: null,
+      templateId: null,
+      entries: [
+        { exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] },
+        { exerciseId: 'seed-dip', sets: [draftSet({ reps: 10 })] },
+      ],
+    });
+    expect((await getMuscleFatigue(now)).forearms.percent).toBe(0);
+    await db.exercisePrefs.put({ exerciseId: 'seed-bench-press', note: 'Banc cran 4', restSec: null, updatedAt: 0 });
+    const { musclesUpdated } = await applySessionReview(workout.id, {
+      note: 'Séance dure. Crampes aux avant-bras.',
+      rpe: 9,
+      extraMuscles: ['forearms'],
+      exerciseNotes: [{ exerciseId: 'seed-bench-press', note: 'Poignets douloureux' }],
+    });
+    expect(musclesUpdated).toBe(2);
+    const saved = await db.workouts.get(workout.id);
+    expect(saved).toMatchObject({ sessionNote: 'Séance dure. Crampes aux avant-bras.', sessionRpe: 9 });
+    expect(saved?.muscleOverrides?.['seed-dip']).toContain('forearms');
+    expect((await getMuscleFatigue(now)).forearms.percent).toBeGreaterThan(0);
+    expect((await db.exercisePrefs.get('seed-bench-press'))?.note).toBe('Banc cran 4 · Poignets douloureux');
+
+    // Un second bilan complète la note sans l'écraser.
+    await applySessionReview(workout.id, { note: 'Bonne récupération le soir.', rpe: null, extraMuscles: [], exerciseNotes: [] });
+    expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Séance dure. Crampes aux avant-bras.\nBonne récupération le soir.');
+    expect((await db.workouts.get(workout.id))?.sessionRpe).toBe(9);
+  });
+
+  it('garde le bilan d’une séance en cours, et le RPE estimé à la fin', async () => {
+    await syncSeedExercises();
+    const active = await startWorkout();
+    await applySessionReview(active.id, { note: 'Pas de séries, juste le ressenti.', rpe: 7, extraMuscles: [], exerciseNotes: [] });
+    expect(await finishWorkout(active.id)).toBe('saved'); // une séance avec bilan n'est pas jetée
+    expect((await db.workouts.get(active.id))?.sessionRpe).toBe(7);
+    const empty = await startWorkout();
+    expect(await finishWorkout(empty.id)).toBe('discarded');
+  });
+
+  it('crée une séance du jour pour un bilan, et la note se modifie à la main', async () => {
+    const workout = await createReviewWorkout(Date.now() - 60_000);
+    expect(workout).toMatchObject({ title: 'Bilan du jour', templateId: null });
+    expect((await getFinishedWorkouts()).map((w) => w.id)).toContain(workout.id);
+    await setWorkoutNote(workout.id, '  Jambes lourdes après le vélo.  ');
+    expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Jambes lourdes après le vélo.');
+    await setWorkoutNote(workout.id, '   ');
+    expect((await db.workouts.get(workout.id))?.sessionNote).toBeUndefined();
+    await expect(setWorkoutNote('inconnue', 'x')).rejects.toThrow(/introuvable/);
+  });
+
+  it('conserve la note quand on modifie la séance, et l’exporte (format 11)', async () => {
+    await syncSeedExercises();
+    const workout = await logPastWorkout({ startedAt: new Date(2026, 10, 20, 18).getTime(), title: null, templateId: null, entries: [{ exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] }] });
+    await setWorkoutNote(workout.id, 'Épaule droite sensible.');
+    await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
+    expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
+    const exported = await exportAll();
+    expect(exported.schemaVersion).toBe(11);
+    const json = JSON.stringify(exported);
+    await Promise.all(db.tables.map((t) => t.clear()));
+    await importAll(parseExportPayload(JSON.parse(json)));
+    expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
+  });
+
+  it('affiche la note de bilan dans le Carnet (aperçu et détail modifiable)', async () => {
+    expect(noteExcerpt('Séance dure.\nCrampes aux avant-bras.')).toBe('Séance dure. Crampes aux avant-bras.');
+    expect(noteExcerpt('a'.repeat(120), 20)).toBe(`${'a'.repeat(19)}…`);
+    expect(noteExcerpt('   ')).toBeNull();
+    expect(noteExcerpt(undefined)).toBeNull();
+    const view = (await import('../views/HistoryView.tsx?raw')).default as string;
+    expect(view).toContain('noteExcerpt(workout.sessionNote)');
+    expect(view).toContain('<SessionNote workoutId={workout.id} note={workout.sessionNote ?? null} />');
+    expect(view).toContain('Modifier la note');
+    expect(view).toContain('setWorkoutNote(workoutId, draft)');
+  });
+
+  it('copilote : les nouveaux modules restent en lecture seule et hors réseau', () => {
+    const files = import.meta.glob(['../copilot/answers.ts', '../copilot/questions.ts', '../copilot/sensations.ts', '../copilot/understand.ts'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>;
+    expect(Object.keys(files)).toHaveLength(4);
+    for (const [file, code] of Object.entries(files)) {
+      expect(code, file).not.toMatch(/from\s+['"][^'"]*db\//);
+      expect(code, file).not.toMatch(/from\s+['"]dexie/);
+      expect(code, file).not.toMatch(/\bfetch\s*\(/);
+    }
+    expect(files['../copilot/answers.ts']).toMatch(/from '\.\/readonly-adapter'/);
   });
 });

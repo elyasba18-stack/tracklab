@@ -31,7 +31,7 @@ export type ParseResult = { ok: true; command: ParsedCommand } | { ok: false; er
 
 export const NL_EXAMPLE = '3x10 développé couché 75kg';
 
-const normalize = (s: string): string =>
+export const normalize = (s: string): string =>
   s
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')

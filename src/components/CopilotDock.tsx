@@ -3,8 +3,19 @@ import { createPortal } from 'react-dom';
 import { classifySpeechError, getSpeechRecognition, joinTranscript, type SpeechRecognitionLike } from '../dictation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUp, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
-import { addSet, getActiveWorkout, getSetsForWorkout, logPastWorkout, startWorkout, updateSet } from '../db/database';
-import type { PastWorkoutDraft, WorkoutSet } from '../types/workout';
+import {
+  addSet,
+  applySessionReview,
+  createReviewWorkout,
+  getActiveWorkout,
+  getFinishedWorkouts,
+  getSetsForWorkout,
+  logPastWorkout,
+  startWorkout,
+  toDayKey,
+  updateSet,
+} from '../db/database';
+import { MUSCLE_LABELS, type MuscleGroup, type PastWorkoutDraft, type WorkoutSet } from '../types/workout';
 import { SetDraftList } from './SetDraftEditor';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import {
@@ -16,7 +27,8 @@ import {
 } from '../copilot/analyzer';
 import { NL_EXAMPLE } from '../copilot/nlParser';
 import { interpretCommand } from '../copilot/gemini-parser';
-import { countSets, type InterpretResult, type ParsedWorkoutAction } from '../copilot/actions';
+import { countSets, hasReview, type InterpretResult, type ParsedWorkoutAction, type SessionReview } from '../copilot/actions';
+import { answerQuestion, type CopilotAnswer } from '../copilot/answers';
 import { useGeminiConfig, useOnline } from '../geminiConfig';
 import { formatKg } from '../utils/metrics';
 
@@ -29,6 +41,8 @@ import { formatKg } from '../utils/metrics';
  */
 
 type Decision = 'applied' | 'dismissed';
+const timeFmt = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 const decisionKey = (scope: string) => `tracklab.copilot.${scope}`;
 const EMPTY_SETS: WorkoutSet[] = [];
 
@@ -168,6 +182,17 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
   const [result, setResult] = useState<InterpretResult | null>(null);
   const [actions, setActions] = useState<ParsedWorkoutAction[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  // V9 : bilan de sensations (éditable avant validation) et réponse du mode Question.
+  const [review, setReview] = useState<SessionReview | null>(null);
+  const [reviewMuscles, setReviewMuscles] = useState<MuscleGroup[]>([]);
+  const [noteToggles, setNoteToggles] = useState<Record<string, boolean>>({});
+  const [noSessionChoice, setNoSessionChoice] = useState<'latest' | 'new'>('latest');
+  const [answer, setAnswer] = useState<CopilotAnswer | null>(null);
+  const recent = useLiveQuery(async () => {
+    const finished = await getFinishedWorkouts();
+    const today = toDayKey(Date.now());
+    return { today: finished.find((w) => toDayKey(w.startedAt) === today) ?? null, latest: finished[0] ?? null };
+  }, []);
   const dictation = useDictation(
     (heard) => {
       setText(heard);
@@ -227,6 +252,13 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
     const interpreted = await interpretCommand(text, { apiKey: gemini.apiKey, model: gemini.model, online, exercises: exercises ?? [] });
     setResult(interpreted);
     setActions(interpreted.actions);
+    const nextReview = hasReview(interpreted.review) ? interpreted.review : null;
+    setReview(nextReview);
+    setReviewMuscles(nextReview?.extraMuscles ?? []);
+    setNoteToggles(Object.fromEntries((nextReview?.exerciseNotes ?? []).map((n) => [n.exerciseId, true])));
+    setNoSessionChoice('latest');
+    // Question : réponse calculée sur l'appareil, en lecture seule (aucun enregistrement).
+    setAnswer(interpreted.question ? await answerQuestion(interpreted.question, copilotReadonlyAdapter) : null);
     if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
     setBusy(false);
   }
@@ -234,17 +266,34 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
   function reset() {
     setResult(null);
     setActions([]);
+    setReview(null);
+    setReviewMuscles([]);
+    setAnswer(null);
   }
+
+  /** Séance qui recevra le bilan : la séance du jour, sinon au choix (dernière séance ou nouvelle). */
+  const reviewTarget = (() => {
+    if (actions.some((a) => a.kind === 'add-sets')) return { kind: 'session' as const, label: 'la séance en cours' };
+    if (actions.some((a) => a.kind === 'log-past-session')) return { kind: 'past' as const, label: 'la séance consignée ci-dessus' };
+    if (workout) return { kind: 'session' as const, label: 'la séance en cours' };
+    if (recent?.today) return { kind: 'existing' as const, id: recent.today.id, label: `la séance d’aujourd’hui (${timeFmt.format(recent.today.startedAt)})` };
+    if (recent?.latest && noSessionChoice === 'latest') return { kind: 'existing' as const, id: recent.latest.id, label: `la séance du ${dayFmt.format(recent.latest.startedAt)}` };
+    return { kind: 'new' as const, label: 'une nouvelle séance du jour' };
+  })();
+  const needsSessionChoice = !actions.length && !workout && !recent?.today && Boolean(recent?.latest);
 
   /** « Valider et enregistrer » : seule écriture de la saisie en langage naturel. */
   async function commit() {
     let added = 0;
     let logged = 0;
     let adjusted = 0;
+    let sessionId: string | null = null;
+    let pastId: string | null = null;
     const errors: string[] = [];
     for (const action of actions) {
       if (action.kind === 'add-sets' && action.sets.length > 0) {
         const target = (await getActiveWorkout()) ?? (await startWorkout());
+        sessionId ??= target.id;
         for (const draft of action.sets) {
           const set = await addSet(target.id, action.exerciseId, draft);
           if (draft.rpe !== null) await updateSet(set.id, { rpe: draft.rpe });
@@ -252,7 +301,8 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
         }
       } else if (action.kind === 'log-past-session') {
         try {
-          await logPastWorkout({ startedAt: action.startedAt, title: action.title, templateId: null, entries: action.entries });
+          const pastWorkout = await logPastWorkout({ startedAt: action.startedAt, title: action.title, templateId: null, entries: action.entries });
+          pastId ??= pastWorkout.id;
           logged++;
         } catch (err) {
           errors.push(err instanceof Error ? err.message : 'Séance passée non enregistrée.');
@@ -271,12 +321,52 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
         }
       }
     }
+    // Bilan de sensations (V9), après les séries pour que les muscles s'appliquent aux exercices ajoutés.
+    const reviewParts: string[] = [];
+    if (review && hasReview({ ...review, extraMuscles: reviewMuscles })) {
+      try {
+        let targetId: string | null = null;
+        if (reviewTarget.kind === 'session') targetId = sessionId ?? (await getActiveWorkout())?.id ?? null;
+        else if (reviewTarget.kind === 'past') targetId = pastId;
+        else if (reviewTarget.kind === 'existing') targetId = reviewTarget.id;
+        else targetId = (await createReviewWorkout()).id;
+        if (!targetId) throw new Error('Aucune séance pour enregistrer le bilan.');
+        const exerciseNotes = review.exerciseNotes.filter((n) => noteToggles[n.exerciseId] !== false);
+        const { musclesUpdated, musclesTargets } = await applySessionReview(targetId, {
+          note: review.note,
+          rpe: review.suggestedRpe,
+          extraMuscles: reviewMuscles,
+          muscleExerciseIds: review.exerciseNotes.map((n) => n.exerciseId),
+          exerciseNotes,
+        });
+        if (review.note) reviewParts.push('bilan enregistré dans le Carnet');
+        if (review.suggestedRpe !== null) reviewParts.push(`RPE ${review.suggestedRpe}`);
+        if (reviewMuscles.length > 0) {
+          reviewParts.push(
+            musclesUpdated > 0
+              ? `${reviewMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')} ajouté${reviewMuscles.length > 1 ? 's' : ''} à la fatigue 72 h`
+              : musclesTargets > 0
+                ? `${reviewMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')} déjà compté${reviewMuscles.length > 1 ? 's' : ''} dans la fatigue 72 h`
+                : 'muscles non ajoutés (aucune série dans cette séance)',
+          );
+        }
+        if (exerciseNotes.length > 0) reviewParts.push(`${exerciseNotes.length} note${exerciseNotes.length > 1 ? 's' : ''} technique${exerciseNotes.length > 1 ? 's' : ''}`);
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : 'Bilan non enregistré.');
+      }
+    }
     const parts = [
       added > 0 ? `${added} série${added > 1 ? 's' : ''} ajoutée${added > 1 ? 's' : ''} à la séance (à valider)` : null,
       logged > 0 ? `${logged} séance${logged > 1 ? 's' : ''} consignée${logged > 1 ? 's' : ''} dans le Carnet` : null,
       adjusted > 0 ? `${adjusted} série${adjusted > 1 ? 's' : ''} ajustée${adjusted > 1 ? 's' : ''}` : null,
+      ...reviewParts,
     ].filter(Boolean);
-    setFeedback(errors.length > 0 && parts.length === 0 ? { kind: 'error', text: errors.join(' ') } : { kind: 'ok', text: `${parts.join(' · ')}.${errors.length ? ` ${errors.join(' ')}` : ''}` });
+    const summary = parts.join(' · ');
+    setFeedback(
+      errors.length > 0 && parts.length === 0
+        ? { kind: 'error', text: errors.join(' ') }
+        : { kind: 'ok', text: `${summary.charAt(0).toLocaleUpperCase('fr-FR')}${summary.slice(1)}.${errors.length ? ` ${errors.join(' ')}` : ''}` },
+    );
     reset();
     setText('');
   }
@@ -336,7 +426,18 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
               {usesGemini ? `Gemini · ${gemini.model} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}
             </p>
             {busy && <p className="copilot-empty">{usesGemini ? 'Gemini analyse la phrase…' : 'Analyse…'}</p>}
-            {result && actions.length > 0 && (
+            {answer && (
+              <div className="copilot-answer" role="status">
+                <p className="copilot-answer-title">{answer.title}</p>
+                <ul className="copilot-answer-lines">
+                  {answer.lines.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+                <p className="copilot-source">Réponse calculée sur l’appareil · lecture seule, rien n’est modifié</p>
+              </div>
+            )}
+            {result && (actions.length > 0 || review) && (
               <div className="copilot-preview">
                 <p className="copilot-source">
                   {result.source === 'gemini' ? `Interprété par Gemini (${result.model})` : 'Interprété localement'}
@@ -402,8 +503,90 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
                     )}
                   </div>
                 ))}
+                {review && (
+                  <div className="preview-action preview-review">
+                    <p className="copilot-title">Bilan de séance</p>
+                    <textarea
+                      className="review-note"
+                      value={review.note ?? ''}
+                      onChange={(e) => setReview({ ...review, note: e.target.value || null })}
+                      rows={3}
+                      maxLength={1000}
+                      placeholder="Note de bilan (facultative)"
+                      aria-label="Note de bilan, modifiable"
+                    />
+                    <div className="review-row">
+                      <span className="review-label">Sensation estimée</span>
+                      <span className={`review-badge num${review.suggestedRpe === null ? ' review-badge--empty' : ''}`}>
+                        {review.suggestedRpe === null ? 'RPE —' : `RPE ${review.suggestedRpe}/10`}
+                      </span>
+                    </div>
+                    <div className="rpe-scale" role="group" aria-label="Sensation de 1 à 10">
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          className="segment num"
+                          aria-pressed={review.suggestedRpe === v}
+                          onClick={() => setReview({ ...review, suggestedRpe: review.suggestedRpe === v ? null : v })}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                    {review.extraMuscles.length > 0 && (
+                      <>
+                        <span className="review-label">Muscles ajoutés à la fatigue 72 h</span>
+                        <div className="chip-grid" role="group" aria-label="Muscles ajoutés à la fatigue 72 h">
+                          {review.extraMuscles.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className="chip chip--secondary"
+                              aria-pressed={reviewMuscles.includes(m)}
+                              onClick={() => setReviewMuscles((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
+                            >
+                              {MUSCLE_LABELS[m]}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {review.exerciseNotes.map((n) => (
+                      <button
+                        key={n.exerciseId}
+                        type="button"
+                        role="switch"
+                        aria-checked={noteToggles[n.exerciseId] !== false}
+                        className="circuit-toggle"
+                        onClick={() => setNoteToggles((t) => ({ ...t, [n.exerciseId]: t[n.exerciseId] === false }))}
+                      >
+                        <span>
+                          Note technique · {nameOf(n.exerciseId)} : « {n.note} »
+                        </span>
+                        <span className="switch" aria-hidden="true" />
+                      </button>
+                    ))}
+                    {needsSessionChoice ? (
+                      <div className="segmented segmented--compact" role="group" aria-label="Séance du bilan">
+                        <button type="button" className="segment" aria-pressed={noSessionChoice === 'latest'} onClick={() => setNoSessionChoice('latest')}>
+                          Séance du {recent?.latest ? dayFmt.format(recent.latest.startedAt) : ''}
+                        </button>
+                        <button type="button" className="segment" aria-pressed={noSessionChoice === 'new'} onClick={() => setNoSessionChoice('new')}>
+                          Nouvelle séance
+                        </button>
+                      </div>
+                    ) : null}
+                    <p className="copilot-source">Rattaché à {reviewTarget.label}.</p>
+                  </div>
+                )}
                 <div className="copilot-actions">
-                  <button type="button" className="btn btn-primary btn-compact" onClick={() => void commit()} disabled={countSets(actions) === 0 && !actions.some((a) => a.kind === 'adjust-load')}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact"
+                    onClick={() => void commit()}
+                    disabled={countSets(actions) === 0 && !actions.some((a) => a.kind === 'adjust-load') && !hasReview(review ? { ...review, extraMuscles: reviewMuscles } : null)}
+                  >
                     Valider et enregistrer
                   </button>
                   <button type="button" className="btn btn-ghost btn-compact" onClick={reset}>

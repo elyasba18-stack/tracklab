@@ -88,6 +88,8 @@ export interface Workout {
    * (1er = principal). Absent : muscles par défaut de l'exercice.
    */
   muscleOverrides?: Record<string, MuscleGroup[]>;
+  /** Note de bilan (V9) : ressentis synthétisés par le copilote ou écrits à la main, visible dans le Carnet. */
+  sessionNote?: string | null;
 }
 
 export interface WorkoutSet {
@@ -232,9 +234,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 10 as const;
+export const EXPORT_SCHEMA_VERSION = 11 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 export interface ExportPayload {
   app: 'TrackLab';

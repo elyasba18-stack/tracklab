@@ -658,11 +658,14 @@ export async function finishWorkout(workoutId: string, sessionRpe: number | null
     const sets = await db.sets.where('workoutId').equals(workoutId).toArray();
     const pending = sets.filter((s) => !s.completed).map((s) => s.id);
     await db.sets.bulkDelete(pending);
-    if (pending.length === sets.length) {
+    const workout = await db.workouts.get(workoutId);
+    // Rien de validé : séance abandonnée, sauf si elle porte un bilan (V9).
+    if (pending.length === sets.length && !workout?.sessionNote) {
       await db.workouts.delete(workoutId);
       return 'discarded';
     }
-    await db.workouts.update(workoutId, { endedAt: Date.now(), sessionRpe: validRpe(sessionRpe) });
+    // RPE choisi à la fin, sinon celui déjà estimé par le copilote (V9).
+    await db.workouts.update(workoutId, { endedAt: Date.now(), sessionRpe: validRpe(sessionRpe) ?? workout?.sessionRpe ?? null });
     return 'saved';
   });
 }
@@ -869,6 +872,7 @@ async function writePastWorkout(draft: PastWorkoutDraft, now: number, existingId
       // `undefined` : RPE inchangé ; `null` : RPE effacé.
       sessionRpe: validRpe(draft.sessionRpe === undefined ? (previous?.sessionRpe ?? null) : draft.sessionRpe),
     };
+    if (previous?.sessionNote) workout.sessionNote = previous.sessionNote; // note de bilan conservée (V9)
     // Muscles ajustés (V8.4) : conservés pour les exercices toujours présents dans la séance.
     const kept = Object.entries(previous?.muscleOverrides ?? {}).filter(([id]) => entries.some((e) => e.exerciseId === id));
     if (kept.length) workout.muscleOverrides = Object.fromEntries(kept);
@@ -1001,6 +1005,86 @@ export async function getWorkout(workoutId: string): Promise<Workout | undefined
 /** Sensation globale (RPE 1 à 10, ou `null`) d'une séance terminée, notée après coup. */
 export async function setWorkoutRpe(workoutId: string, sessionRpe: number | null): Promise<void> {
   await db.workouts.update(workoutId, { sessionRpe: validRpe(sessionRpe) });
+}
+
+// ───────────────────────── Bilan de séance (V9) ─────────────────────────
+
+export const MAX_SESSION_NOTE = 1000;
+
+/** Note de bilan écrite ou corrigée à la main dans le Carnet (`null` ou vide : supprimée). */
+export async function setWorkoutNote(workoutId: string, note: string | null): Promise<void> {
+  const clean = note?.trim().slice(0, MAX_SESSION_NOTE) || undefined;
+  const updated = await db.workouts.update(workoutId, { sessionNote: clean });
+  if (!updated && !(await db.workouts.get(workoutId))) throw new Error('Séance introuvable.');
+}
+
+/** Séance du jour créée pour porter un bilan quand aucune séance n'existe (V9). */
+export async function createReviewWorkout(startedAt: number = Date.now()): Promise<Workout> {
+  const workout: Workout = { id: newId(), startedAt, endedAt: startedAt, templateId: null, title: 'Bilan du jour', sessionRpe: null };
+  await db.workouts.add(workout);
+  return workout;
+}
+
+export interface SessionReviewInput {
+  note: string | null;
+  rpe: number | null;
+  /** Muscles douloureux à ajouter aux muscles sollicités (secondaires). */
+  extraMuscles: readonly MuscleGroup[];
+  /** Exercices visés par ces muscles ; vide : tous les exercices de la séance. */
+  muscleExerciseIds?: readonly string[];
+  /** Notes techniques à ajouter à la note persistante de l'exercice. */
+  exerciseNotes: ReadonlyArray<{ exerciseId: string; note: string }>;
+}
+
+/**
+ * Applique un bilan VALIDÉ par l'utilisateur (V9, « Valider et enregistrer ») en une
+ * transaction : note ajoutée à celle de la séance, RPE, muscles ajoutés à la fatigue 72 h
+ * (comme muscles secondaires, ajustement de séance V8.4), notes techniques complétées.
+ * Renvoie le nombre d'exercices dont les muscles ont changé et le nombre d'exercices visés.
+ */
+export async function applySessionReview(workoutId: string, input: SessionReviewInput): Promise<{ musclesUpdated: number; musclesTargets: number }> {
+  return db.transaction('rw', [db.workouts, db.sets, db.exercises, db.exercisePrefs], async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout) throw new Error('Séance introuvable.');
+    const changes: Partial<Workout> = {};
+
+    const note = input.note?.trim();
+    if (note) changes.sessionNote = (workout.sessionNote ? `${workout.sessionNote}\n${note}` : note).slice(0, MAX_SESSION_NOTE);
+    const rpe = validRpe(input.rpe);
+    if (rpe !== null) changes.sessionRpe = rpe;
+
+    let musclesUpdated = 0;
+    let musclesTargets = 0;
+    const extra = normalizeMuscleIds([...input.extraMuscles]);
+    if (extra.length > 0) {
+      const sets = await db.sets.where('workoutId').equals(workoutId).toArray();
+      const present = [...new Set(sets.map((s) => s.exerciseId))];
+      const targeted = (input.muscleExerciseIds ?? []).filter((id) => present.includes(id));
+      const overrides = { ...(workout.muscleOverrides ?? {}) };
+      for (const exerciseId of targeted.length > 0 ? targeted : present) {
+        const exercise = await db.exercises.get(exerciseId);
+        if (!exercise) continue;
+        musclesTargets++;
+        const current = overrides[exerciseId] ?? exercise.muscles;
+        const next = [...current, ...extra.filter((m) => !current.includes(m))];
+        if (next.length !== current.length) {
+          overrides[exerciseId] = next;
+          musclesUpdated++;
+        }
+      }
+      if (musclesUpdated > 0) changes.muscleOverrides = overrides;
+    }
+    if (Object.keys(changes).length > 0) await db.workouts.update(workoutId, changes);
+
+    for (const { exerciseId, note: text } of input.exerciseNotes) {
+      const clean = text.trim();
+      if (!clean || !(await db.exercises.get(exerciseId))) continue;
+      const current = await db.exercisePrefs.get(exerciseId);
+      const merged = current?.note ? (current.note.includes(clean) ? current.note : `${current.note} · ${clean}`) : clean;
+      await db.exercisePrefs.put({ exerciseId, note: merged.slice(0, 80), restSec: current?.restSec ?? null, updatedAt: Date.now() });
+    }
+    return { musclesUpdated, musclesTargets };
+  });
 }
 
 /** Supprime une course : sa séance du Carnet (et sa série) et son tracé. */
@@ -1213,6 +1297,7 @@ function parseWorkout(v: unknown, i: number): Workout {
     title: isNonEmptyString(v.title) ? v.title.trim().slice(0, 80) : null,
     sessionRpe: validRpe(numberOrNull(v.sessionRpe)),
     ...parseMuscleOverrides(v.muscleOverrides),
+    ...(typeof v.sessionNote === 'string' && v.sessionNote.trim() ? { sessionNote: v.sessionNote.trim().slice(0, MAX_SESSION_NOTE) } : {}),
   };
 }
 
@@ -1321,7 +1406,7 @@ function parseExercisePref(v: unknown, i: number): ExercisePref {
   };
 }
 
-/** Valide un JSON importé (formats V1 à V10) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V11) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');

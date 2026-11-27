@@ -3142,3 +3142,127 @@ button.list-row:active {
     backdrop-filter: none;
   }
 }
+
+/* ───────────── V9 : réponse du mode Question ───────────── */
+.copilot-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-m);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(229, 229, 234, 0.14);
+}
+
+.copilot-answer-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.copilot-answer-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+/* ───────────── V9 : bilan de séance dans l'aperçu ───────────── */
+.preview-review {
+  gap: 10px;
+}
+
+.review-note {
+  width: 100%;
+  min-height: 88px;
+  padding: 12px 14px;
+  border: var(--border);
+  border-radius: var(--radius-s);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.review-note:focus {
+  outline: none;
+  border-color: var(--steel);
+}
+
+.review-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.review-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.review-badge {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.review-badge--empty {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+/* ───────────── V9 : note de bilan dans le Carnet ───────────── */
+.list-row-note {
+  font-size: 13px;
+  font-style: italic;
+  color: var(--steel);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--steel);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  background: var(--steel-tint);
+}
+
+.session-note--edit {
+  border-left-color: var(--accent);
+}
+
+.session-note-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--steel);
+}
+
+.session-note-text {
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.session-note-edit {
+  align-self: flex-start;
+}

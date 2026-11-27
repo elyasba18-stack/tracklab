@@ -6,16 +6,28 @@
  *  - SEUL fichier de l'app autorisé à appeler le réseau, et uniquement
  *    https://generativelanguage.googleapis.com ;
  *  - n'envoie que la phrase saisie et la liste des exercices (nom, identifiant,
- *    modalité, synonymes) : ni historique, ni poids de corps, ni autre donnée ;
+ *    modalité, synonymes) : ni historique, ni poids de corps, ni autre donnée.
+ *    En mode Question (V9), Gemini ne fait que COMPRENDRE la question ; la réponse est
+ *    calculée sur l'appareil (copilot/answers.ts), à partir des données locales ;
  *  - la clé API (fournie par l'appelant, stockée sur l'appareil) part dans l'en-tête
  *    `x-goog-api-key`, jamais dans l'URL ;
  *  - aucune lecture ni écriture de la base : ne renvoie que des propositions
  *    (`ParsedWorkoutAction[]`), enregistrées seulement après « Valider et enregistrer ».
  */
-import type { Exercise } from '../types/workout';
+import { MUSCLE_GROUPS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
 import { synonymsOf } from './synonyms';
-import { interpretLocally } from './nlParser';
-import { MAX_SETS_PER_ACTION, sanitizeDraft, type InterpretResult, type ParsedWorkoutAction } from './actions';
+import { interpretLocalFull } from './understand';
+import { MAX_EXERCISE_NOTE_LENGTH, MAX_NOTE_LENGTH } from './sensations';
+import {
+  hasReview,
+  MAX_SETS_PER_ACTION,
+  QUESTION_INTENTS,
+  sanitizeDraft,
+  type CopilotQuestion,
+  type InterpretResult,
+  type ParsedWorkoutAction,
+  type SessionReview,
+} from './actions';
 
 export const GEMINI_HOST = 'generativelanguage.googleapis.com';
 export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
@@ -86,6 +98,34 @@ export const GEMINI_RESPONSE_SCHEMA = {
       },
     },
     error: { type: 'STRING', nullable: true },
+    mode: { type: 'STRING', enum: ['log', 'question'] },
+    review: {
+      type: 'OBJECT',
+      nullable: true,
+      properties: {
+        sessionNote: { type: 'STRING', nullable: true },
+        suggestedRpe: { type: 'INTEGER', nullable: true },
+        extraFatiguedMuscles: { type: 'ARRAY', items: { type: 'STRING', enum: [...MUSCLE_GROUPS] } },
+        exerciseNotes: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: { exerciseId: { type: 'STRING' }, note: { type: 'STRING' } },
+            required: ['exerciseId', 'note'],
+          },
+        },
+      },
+    },
+    question: {
+      type: 'OBJECT',
+      nullable: true,
+      properties: {
+        intent: { type: 'STRING', enum: [...QUESTION_INTENTS] },
+        exerciseId: { type: 'STRING', nullable: true },
+        muscle: { type: 'STRING', nullable: true, enum: [...MUSCLE_GROUPS] },
+      },
+      required: ['intent'],
+    },
   },
   required: ['actions'],
 } as const;
@@ -108,7 +148,15 @@ export function buildSystemInstruction(exercises: readonly ExerciseInfo[], now: 
     '- "adjust-load" : demande de changer la charge ou les reps des séries restantes (exerciseId + weightKg / addedWeightKg / reps).',
     '- Modalités : weighted = weightKg + reps ; bodyweight = reps + addedWeightKg (lest, 0 si aucun) ; timed = durationSec (secondes) et distanceMeters si une distance est donnée.',
     '- "4x10" ou "4 séries de 10" = 4 entrées identiques dans sets. RPE seulement s\'il est dit.',
+    '- Sensations (V9) : si la phrase exprime un ressenti (fatigue, cuit, mort, crampe, douleur, poigne, congestion, facile, en forme…), remplis "review" EN PLUS des actions éventuelles :',
+    '  · sessionNote : bilan clair et structuré en français (1 à 3 phrases courtes, sans inventer), ex. « Séance très difficile. Crampes aux avant-bras, prise qui lâche au curl marteau. » ;',
+    '  · suggestedRpe : difficulté globale 1-10 seulement si elle est exprimée (mort / impossible de tenir → 9, dur → 8, fatigué → 7, correct → 6, facile / bonne énergie → 5) ;',
+    '  · extraFatiguedMuscles : muscles cités avec une douleur, une brûlure ou une crampe (identifiants ci-dessous) ;',
+    '  · exerciseNotes : sensation liée à un exercice précis (exerciseId de la liste + note de 80 caractères au plus).',
+    '- Question (V9) : si la phrase est une question sur les données de l\'utilisateur, mode "question", actions: [], question: { intent, exerciseId, muscle }. Intentions : fatigue (muscles encore fatigués, muscle facultatif), sessions-week (nombre de séances cette semaine), last-performance (dernière charge ou dernières séries sur un exercice), personal-record (records d\'un exercice), last-session (dernière séance), weekly-summary (séries, progression, muscle à travailler), bodyweight (poids de corps), unknown. Ne réponds JAMAIS toi-même : l\'app calcule la réponse sur l\'appareil.',
+    '- Sinon mode "log".',
     '- Si rien n\'est compréhensible, renvoie actions: [] et error: une courte explication en français.',
+    `Muscles (id | nom) : ${MUSCLE_GROUPS.map((m) => `${m} | ${MUSCLE_LABELS[m]}`).join(' ; ')}`,
     'Exercices (id | nom | modalité | synonymes) :',
     catalog,
   ].join('\n');
@@ -179,10 +227,12 @@ export function parseGeminiActions(
   json: unknown,
   exercises: readonly ExerciseInfo[],
   now: number,
-): { actions: ParsedWorkoutAction[]; warnings: string[]; error: string | null } {
+): { actions: ParsedWorkoutAction[]; warnings: string[]; error: string | null; review: SessionReview | null; question: CopilotQuestion | null } {
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const warnings: string[] = [];
-  if (!isRecord(json) || !Array.isArray(json.actions)) return { actions: [], warnings, error: 'Réponse Gemini au mauvais format.' };
+  if (!isRecord(json) || !Array.isArray(json.actions)) {
+    return { actions: [], warnings, error: 'Réponse Gemini au mauvais format.', review: null, question: null };
+  }
 
   const setsFor = (raw: unknown, exerciseId: unknown): { exerciseId: string; sets: ReturnType<typeof sanitizeDraft>[] } | null => {
     const exercise = typeof exerciseId === 'string' ? byId.get(exerciseId) : undefined;
@@ -230,8 +280,45 @@ export function parseGeminiActions(
       }
     }
   }
-  const error = actions.length === 0 ? (typeof json.error === 'string' && json.error.trim() ? json.error.trim() : 'Aucune action reconnue.') : null;
-  return { actions, warnings, error };
+  const review = parseGeminiReview(json.review, byId, warnings);
+  const question = parseGeminiQuestion(json.mode, json.question, byId);
+  const understood = actions.length > 0 || hasReview(review) || question !== null;
+  const error = understood ? null : typeof json.error === 'string' && json.error.trim() ? json.error.trim() : 'Aucune action reconnue.';
+  return { actions: question ? [] : actions, warnings, error, review: question ? null : review, question };
+}
+
+const isMuscle = (v: unknown): v is MuscleGroup => typeof v === 'string' && (MUSCLE_GROUPS as readonly string[]).includes(v);
+const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
+
+/** Bilan de sensations validé (V9) : texte borné, RPE entier 1-10, muscles et exercices connus. */
+function parseGeminiReview(raw: unknown, byId: ReadonlyMap<string, ExerciseInfo>, warnings: string[]): SessionReview | null {
+  if (!isRecord(raw)) return null;
+  const note = typeof raw.sessionNote === 'string' && raw.sessionNote.trim() ? clip(raw.sessionNote.trim(), MAX_NOTE_LENGTH) : null;
+  const rpe = typeof raw.suggestedRpe === 'number' && Number.isFinite(raw.suggestedRpe) ? Math.min(10, Math.max(1, Math.round(raw.suggestedRpe))) : null;
+  const extraMuscles = [...new Set((Array.isArray(raw.extraFatiguedMuscles) ? raw.extraFatiguedMuscles : []).filter(isMuscle))];
+  const exerciseNotes: SessionReview['exerciseNotes'] = [];
+  for (const item of Array.isArray(raw.exerciseNotes) ? raw.exerciseNotes : []) {
+    if (!isRecord(item) || typeof item.note !== 'string' || !item.note.trim()) continue;
+    const exercise = typeof item.exerciseId === 'string' ? byId.get(item.exerciseId) : undefined;
+    if (!exercise) {
+      warnings.push(`Note d'exercice ignorée (${String(item.exerciseId)}).`);
+      continue;
+    }
+    if (!exerciseNotes.some((e) => e.exerciseId === exercise.id)) exerciseNotes.push({ exerciseId: exercise.id, note: clip(item.note.trim(), MAX_EXERCISE_NOTE_LENGTH) });
+  }
+  const review: SessionReview = { note, suggestedRpe: rpe, extraMuscles, exerciseNotes };
+  return hasReview(review) ? review : null;
+}
+
+/** Question validée (V9) : intention connue, exercice connu, muscle valide. */
+function parseGeminiQuestion(mode: unknown, raw: unknown, byId: ReadonlyMap<string, ExerciseInfo>): CopilotQuestion | null {
+  if (mode !== 'question' || !isRecord(raw)) return null;
+  const intent = (QUESTION_INTENTS as readonly string[]).includes(String(raw.intent)) ? (raw.intent as CopilotQuestion['intent']) : 'unknown';
+  return {
+    intent,
+    exerciseId: typeof raw.exerciseId === 'string' && byId.has(raw.exerciseId) ? raw.exerciseId : null,
+    muscle: isMuscle(raw.muscle) ? raw.muscle : null,
+  };
 }
 
 // ───────────────────────────── Appels réseau ─────────────────────────────
@@ -295,7 +382,7 @@ export interface InterpretOptions {
 export async function interpretCommand(text: string, options: InterpretOptions): Promise<InterpretResult> {
   const now = options.now ?? Date.now();
   const local = (notice: string | null): InterpretResult => {
-    const result = interpretLocally(text, options.exercises, now);
+    const result = interpretLocalFull(text, options.exercises, now);
     return { ...result, notice: [notice, result.notice].filter(Boolean).join(' ') || null };
   };
 
@@ -316,12 +403,13 @@ export async function interpretCommand(text: string, options: InterpretOptions):
       return local('Réponse Gemini invalide : analyse locale.');
     }
     const parsed = parseGeminiActions(json, options.exercises, now);
-    if (parsed.actions.length === 0) {
-      // Gemini n'a rien compris : le parseur local tente sa chance avant d'abandonner.
-      const fallback = interpretLocally(text, options.exercises, now);
-      return fallback.actions.length > 0
+    if (parsed.error) {
+      // Gemini n'a rien compris : l'analyse locale tente sa chance avant d'abandonner.
+      const fallback = interpretLocalFull(text, options.exercises, now);
+      const understood = fallback.actions.length > 0 || hasReview(fallback.review) || Boolean(fallback.question);
+      return understood
         ? { ...fallback, notice: 'Gemini n\'a rien reconnu : analyse locale.' }
-        : { source: 'gemini', model: options.model, actions: [], notice: null, error: parsed.error };
+        : { source: 'gemini', model: options.model, actions: [], notice: null, error: parsed.error, review: null, question: null };
     }
     return {
       source: 'gemini',
@@ -329,6 +417,8 @@ export async function interpretCommand(text: string, options: InterpretOptions):
       actions: parsed.actions,
       notice: parsed.warnings.length > 0 ? parsed.warnings.join(' ') : null,
       error: null,
+      review: parsed.review,
+      question: parsed.question,
     };
   } catch {
     return local('Gemini injoignable : analyse locale.');
