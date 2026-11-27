@@ -180,7 +180,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
             <span className="list-row-main">
               <span className="list-row-title">Version</span>
             </span>
-            <span className="list-row-value num">{version}</span>
+            <span className="list-row-value num">v{version}</span>
           </li>
           <li className="list-row list-row--static">
             <span className="list-row-main">

@@ -6,23 +6,34 @@
 export const EXERCISE_CATEGORIES = ['machine', 'free-weight', 'bodyweight', 'cardio'] as const;
 export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number];
 
+/** Identifiants standardisés des groupes musculaires (V2). */
 export const MUSCLE_GROUPS = [
   'chest',
-  'back',
+  'back_upper',
+  'lats',
   'shoulders',
   'biceps',
   'triceps',
   'forearms',
+  'abs',
   'quads',
   'hamstrings',
   'glutes',
   'calves',
-  'adductors',
-  'abductors',
-  'core',
-  'full-body',
 ] as const;
 export type MuscleGroup = (typeof MUSCLE_GROUPS)[number];
+
+/**
+ * Identifiants de la V1, convertis vers ceux de la V2 (migration Dexie et import
+ * d'anciens exports). Un identifiant sans équivalent est simplement retiré.
+ */
+export const LEGACY_MUSCLE_MAP: Readonly<Record<string, readonly MuscleGroup[]>> = {
+  back: ['back_upper', 'lats'],
+  core: ['abs'],
+  adductors: ['quads'],
+  abductors: ['glutes'],
+  'full-body': [],
+};
 
 /** Ce que l'on saisit pour une série. */
 export const TRACKING_MODES = ['weight-reps', 'reps', 'duration'] as const;
@@ -75,7 +86,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 1 as const;
+export const EXPORT_SCHEMA_VERSION = 2 as const;
+/** Versions de format d'export encore acceptées à l'import. */
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -96,17 +109,15 @@ export const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
 
 export const MUSCLE_LABELS: Record<MuscleGroup, string> = {
   chest: 'Pectoraux',
-  back: 'Dos',
+  back_upper: 'Haut du dos',
+  lats: 'Dorsaux',
   shoulders: 'Épaules',
   biceps: 'Biceps',
   triceps: 'Triceps',
   forearms: 'Avant-bras',
+  abs: 'Abdominaux',
   quads: 'Quadriceps',
   hamstrings: 'Ischios',
   glutes: 'Fessiers',
   calves: 'Mollets',
-  adductors: 'Adducteurs',
-  abductors: 'Abducteurs',
-  core: 'Abdos / gainage',
-  'full-body': 'Corps entier',
 };

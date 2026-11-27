@@ -2,7 +2,9 @@ import Dexie, { type Table } from 'dexie';
 import {
   EXERCISE_CATEGORIES,
   EXPORT_SCHEMA_VERSION,
+  LEGACY_MUSCLE_MAP,
   MUSCLE_GROUPS,
+  SUPPORTED_EXPORT_VERSIONS,
   TRACKING_MODES,
   type AppSettings,
   type Exercise,
@@ -15,6 +17,7 @@ import {
   type WorkoutSet,
 } from '../types/workout';
 import { SEED_EXERCISES } from './seed';
+import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -38,7 +41,43 @@ export class TrackLabDB extends Dexie {
       sets: 'id, workoutId, exerciseId',
       settings: 'key',
     });
+
+    // v2 (TrackLab 2.0) : identifiants musculaires standardisés + index utiles à la
+    // carte anatomique. Migration en place, aucune donnée supprimée.
+    this.version(2)
+      .stores({
+        exercises: 'id, name, category, *muscles',
+        workouts: 'id, startedAt',
+        sets: 'id, workoutId, exerciseId, completedAt',
+        settings: 'key',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('exercises')
+          .toCollection()
+          .modify((exercise: { muscles?: unknown }) => {
+            exercise.muscles = normalizeMuscleIds(Array.isArray(exercise.muscles) ? exercise.muscles : []);
+          }),
+      );
   }
+}
+
+/**
+ * Convertit une liste d'identifiants musculaires (V1 ou V2) vers les identifiants V2,
+ * sans doublon et dans l'ordre (le premier reste le muscle principal).
+ * Lève une erreur si un identifiant est inconnu et `strict` vaut `true`.
+ */
+export function normalizeMuscleIds(ids: readonly unknown[], strict = false): MuscleGroup[] {
+  const result: MuscleGroup[] = [];
+  const push = (m: MuscleGroup) => {
+    if (!result.includes(m)) result.push(m);
+  };
+  for (const id of ids) {
+    if (isOneOf(MUSCLE_GROUPS, id)) push(id);
+    else if (typeof id === 'string' && id in LEGACY_MUSCLE_MAP) LEGACY_MUSCLE_MAP[id]?.forEach(push);
+    else if (strict) throw new Error(`Groupe musculaire inconnu : ${String(id)}`);
+  }
+  return result;
 }
 
 export const db = new TrackLabDB();
@@ -129,6 +168,21 @@ export async function getLastPerformance(
   return history.find((h) => h.workout.id !== excludeWorkoutId)?.sets ?? [];
 }
 
+/** Séries validées depuis `sinceMs` (séance en cours comprise). */
+export async function getRecentCompletedSets(sinceMs: number): Promise<WorkoutSet[]> {
+  const sets = await db.sets.where('completedAt').aboveOrEqual(sinceMs).toArray();
+  return sets.filter((s) => s.completed);
+}
+
+/** Fatigue musculaire à l'instant `now` (fenêtre glissante de 7 jours). */
+export async function getMuscleFatigue(now: number = Date.now()): Promise<MuscleFatigueMap> {
+  const [sets, exercises] = await Promise.all([
+    getRecentCompletedSets(now - FATIGUE_WINDOW_HOURS * 3_600_000),
+    db.exercises.toArray(),
+  ]);
+  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now);
+}
+
 export async function getSettings(): Promise<AppSettings> {
   const entry = await db.settings.get('app');
   return sanitizeSettings(entry?.value);
@@ -136,12 +190,28 @@ export async function getSettings(): Promise<AppSettings> {
 
 // ───────────────────────── Écriture / suppression ─────────────────────────
 
-/** Ajoute la bibliothèque initiale si la base est vide. Renvoie le nombre d'exercices ajoutés. */
-export async function ensureSeeded(): Promise<number> {
+/**
+ * Synchronisation non destructive de la bibliothèque initiale :
+ *  - ajoute les exercices de la bibliothèque absents de la base ;
+ *  - met à jour les muscles des exercices de la bibliothèque déjà présents ;
+ *  - ne touche jamais aux exercices personnalisés, aux séances ni aux séries.
+ */
+export async function syncSeedExercises(): Promise<{ added: number; updated: number }> {
   return db.transaction('rw', db.exercises, async () => {
-    if ((await db.exercises.count()) > 0) return 0;
-    await db.exercises.bulkAdd(SEED_EXERCISES.map((e) => ({ ...e, muscles: [...e.muscles] })));
-    return SEED_EXERCISES.length;
+    const existing = await db.exercises.bulkGet(SEED_EXERCISES.map((e) => e.id));
+    let added = 0;
+    let updated = 0;
+    for (const [i, seed] of SEED_EXERCISES.entries()) {
+      const current = existing[i];
+      if (!current) {
+        await db.exercises.add({ ...seed, muscles: [...seed.muscles] });
+        added++;
+      } else if (!current.isCustom && current.muscles.join() !== seed.muscles.join()) {
+        await db.exercises.update(seed.id, { muscles: [...seed.muscles] });
+        updated++;
+      }
+    }
+    return { added, updated };
   });
 }
 
@@ -294,7 +364,11 @@ function parseExercise(v: unknown, i: number): Exercise {
   if (!isNonEmptyString(id) || !isNonEmptyString(name)) fail(`exercice n° ${i + 1} (id ou nom)`);
   if (!isOneOf(EXERCISE_CATEGORIES, category)) fail(`catégorie de « ${name} »`);
   if (!isOneOf(TRACKING_MODES, tracking)) fail(`mode de saisie de « ${name} »`);
-  if (!Array.isArray(muscles) || !muscles.every((m: unknown) => isOneOf(MUSCLE_GROUPS, m))) {
+  if (!Array.isArray(muscles)) fail(`muscles de « ${name} »`);
+  let normalized: MuscleGroup[];
+  try {
+    normalized = normalizeMuscleIds(muscles, true); // accepte aussi les identifiants V1
+  } catch {
     fail(`muscles de « ${name} »`);
   }
   return {
@@ -302,7 +376,7 @@ function parseExercise(v: unknown, i: number): Exercise {
     name,
     category,
     tracking,
-    muscles: [...muscles] as MuscleGroup[],
+    muscles: normalized,
     isCustom: isCustom === true,
     createdAt: isNumber(createdAt) ? createdAt : 0,
   };
@@ -341,7 +415,7 @@ function parseSet(v: unknown, i: number): WorkoutSet {
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail("ce fichier ne provient pas de TrackLab");
-  if (raw.schemaVersion !== EXPORT_SCHEMA_VERSION) {
+  if (typeof raw.schemaVersion !== 'number' || !SUPPORTED_EXPORT_VERSIONS.includes(raw.schemaVersion)) {
     fail(`version de format ${String(raw.schemaVersion)} non prise en charge`);
   }
   if (!Array.isArray(raw.exercises) || !Array.isArray(raw.workouts) || !Array.isArray(raw.sets)) {

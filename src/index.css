@@ -661,6 +661,7 @@ button.list-row:active {
 
 .search {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -796,6 +797,152 @@ button.list-row:active {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* ───────────── Anatomie (V2) ───────────── */
+.muscle-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.muscle-map > .segmented {
+  width: 100%;
+  max-width: 280px;
+}
+
+.muscle-map-svg {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: auto;
+  max-height: 56vh;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.muscle-map--compact .muscle-map-svg {
+  max-height: 38vh;
+}
+
+.mm-base {
+  fill: var(--surface-2);
+}
+
+.mm-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 14;
+  stroke-linejoin: round;
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.mm-muscle {
+  stroke: var(--bg);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  cursor: pointer;
+  transition: fill var(--dur) var(--ease);
+}
+
+.mm-muscle--selected {
+  stroke: var(--text);
+  stroke-width: 1.8;
+}
+
+.mm-line {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 1.4;
+  pointer-events: none;
+}
+
+.anatomy-map {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fatigue-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.fatigue-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fatigue-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.list-row[aria-pressed='true'] {
+  background: var(--surface-2);
+}
+
+.muscle-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 8px 0 var(--gutter);
+}
+
+.muscle-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+
+.muscle-card-metric {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px var(--gutter) 0;
+}
+
+.muscle-card-percent {
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.muscle-card-last {
+  padding: 8px var(--gutter) 16px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.muscle-card-subtitle {
+  padding: 0 var(--gutter) 8px;
+}
+
+.icon-btn--active {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.chip--filter {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* ───────────── Barre d'onglets (seule couche en verre : elle recouvre le contenu) ───────────── */

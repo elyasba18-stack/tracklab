@@ -27,6 +27,7 @@ import {
 import { ExercisePicker } from '../components/ExercisePicker';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
+import { useMuscleFatigue } from '../components/MuscleMapSVG';
 
 const EMPTY_SETS: WorkoutSet[] = [];
 
@@ -58,6 +59,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const finishConfirm = useTwoStepConfirm();
   const now = useNow(1000, Boolean(workout));
+  const fatigue = useMuscleFatigue();
 
   const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
   const groups = useMemo(() => groupSetsByExercise(sets), [sets]);
@@ -200,6 +202,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
       {pickerOpen && exercises && (
         <ExercisePicker
           exercises={exercises}
+          fatigue={fatigue}
           onPick={(e) => void handlePick(e)}
           onCreate={(name, category) => void handleCreate(name, category)}
           onClose={() => setPickerOpen(false)}

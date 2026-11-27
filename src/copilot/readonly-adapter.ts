@@ -12,9 +12,11 @@ import {
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
+  getMuscleFatigue,
   getSetsForWorkouts,
 } from '../db/database';
-import type { Exercise, Workout, WorkoutSet } from '../types/workout';
+import type { Exercise, MuscleGroup, Workout, WorkoutSet } from '../types/workout';
+import type { MuscleFatigue } from '../utils/muscleFatigue';
 
 export type FrozenList<T> = ReadonlyArray<Readonly<T>>;
 
@@ -28,6 +30,8 @@ export interface CopilotReadonlyAdapter {
   readonly listFinishedWorkouts: () => Promise<FrozenList<Workout>>;
   readonly listSetsForWorkouts: (workoutIds: readonly string[]) => Promise<FrozenList<WorkoutSet>>;
   readonly getExerciseHistory: (exerciseId: string) => Promise<ReadonlyArray<ReadonlyExerciseSession>>;
+  /** Fatigue musculaire (7 jours glissants) : instantané gelé, en lecture seule. */
+  readonly getMuscleFatigue: (now?: number) => Promise<Readonly<Record<MuscleGroup, Readonly<MuscleFatigue>>>>;
 }
 
 /** Une suggestion n'est jamais appliquée automatiquement. */
@@ -55,5 +59,10 @@ export const copilotReadonlyAdapter: CopilotReadonlyAdapter = Object.freeze({
         Object.freeze({ workout: Object.freeze({ ...s.workout }), sets: freezeList(s.sets) }),
       ),
     );
+  },
+  getMuscleFatigue: async (now?: number) => {
+    const fatigue = await getMuscleFatigue(now);
+    for (const entry of Object.values(fatigue)) Object.freeze(entry);
+    return Object.freeze(fatigue);
   },
 });

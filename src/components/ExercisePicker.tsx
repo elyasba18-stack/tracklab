@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, Plus, Search } from 'lucide-react';
+import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   EXERCISE_CATEGORIES,
   MUSCLE_LABELS,
   type Exercise,
   type ExerciseCategory,
+  type MuscleGroup,
 } from '../types/workout';
+import { exercisesForMuscle, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { MuscleMapSVG } from './MuscleMapSVG';
 
 const normalize = (s: string): string =>
   s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
@@ -16,19 +19,24 @@ interface ExercisePickerProps {
   onPick: (exercise: Exercise) => void;
   onCreate: (name: string, category: ExerciseCategory) => void;
   onClose: () => void;
+  /** Fatigue actuelle, pour colorer la carte musculaire. */
+  fatigue?: MuscleFatigueMap | undefined;
 }
 
 /** Écran plein (une seule couche, pas de modale imbriquée) de sélection d'exercice. */
-export function ExercisePicker({ exercises, onPick, onCreate, onClose }: ExercisePickerProps) {
+export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }: ExercisePickerProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<ExerciseCategory | null>(null);
+  const [muscle, setMuscle] = useState<MuscleGroup | null>(null);
+  const [showMap, setShowMap] = useState(false);
 
   const results = useMemo(() => {
     const q = normalize(query);
-    return exercises.filter(
+    const pool = muscle ? exercisesForMuscle(exercises, muscle) : exercises;
+    return pool.filter(
       (e) => (category === null || e.category === category) && (q === '' || normalize(e.name).includes(q)),
     );
-  }, [exercises, query, category]);
+  }, [exercises, query, category, muscle]);
 
   const trimmed = query.trim();
   const exactMatch = exercises.some((e) => normalize(e.name) === normalize(trimmed));
@@ -50,9 +58,34 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose }: Exercis
             aria-label="Rechercher un exercice"
           />
         </label>
+        <button
+          type="button"
+          className={`icon-btn${showMap ? ' icon-btn--active' : ''}`}
+          aria-pressed={showMap}
+          aria-label="Choisir par muscle"
+          onClick={() => setShowMap((v) => !v)}
+        >
+          <PersonStanding size={24} />
+        </button>
       </div>
 
       <div className="sheet-body">
+        {showMap && (
+          <div className="panel panel-pad">
+            <MuscleMapSVG
+              compact
+              fatigue={fatigue}
+              selected={muscle}
+              onSelect={(m) => setMuscle((current) => (current === m ? null : m))}
+            />
+          </div>
+        )}
+        {muscle && (
+          <button type="button" className="chip chip--filter" aria-pressed="true" onClick={() => setMuscle(null)} aria-label={`Retirer le filtre ${MUSCLE_LABELS[muscle]}`}>
+            {MUSCLE_LABELS[muscle]}
+            <X size={16} aria-hidden="true" />
+          </button>
+        )}
         <div className="chips" role="group" aria-label="Filtrer par catégorie">
           <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>
             Tous

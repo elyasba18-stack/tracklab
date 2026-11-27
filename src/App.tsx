@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Dumbbell, History, Settings as SettingsIcon, type LucideIcon } from 'lucide-react';
-import { DEFAULT_SETTINGS, ensureSeeded, getActiveWorkout, getSettings } from './db/database';
+import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, type LucideIcon } from 'lucide-react';
+import { DEFAULT_SETTINGS, syncSeedExercises, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
+import { AnatomyView } from './views/AnatomyView';
 import { SettingsView } from './views/SettingsView';
 
-type Tab = 'workout' | 'history' | 'settings';
+type Tab = 'workout' | 'anatomy' | 'history' | 'settings';
 
 const TABS: ReadonlyArray<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: 'workout', label: 'Séance', Icon: Dumbbell },
+  { id: 'anatomy', label: 'Anatomie', Icon: PersonStanding },
   { id: 'history', label: 'Historique', Icon: History },
   { id: 'settings', label: 'Réglages', Icon: SettingsIcon },
 ];
@@ -21,7 +23,7 @@ export default function App() {
   const hasActiveWorkout = useLiveQuery(async () => Boolean(await getActiveWorkout()), []) ?? false;
 
   useEffect(() => {
-    void ensureSeeded();
+    void syncSeedExercises();
   }, []);
 
   const selectTab = (next: Tab) => {
@@ -33,6 +35,7 @@ export default function App() {
     <div className="app">
       <main className="app-main">
         {tab === 'workout' && <WorkoutActiveView settings={settings} />}
+        {tab === 'anatomy' && <AnatomyView />}
         {tab === 'history' && <HistoryView />}
         {tab === 'settings' && <SettingsView settings={settings} />}
       </main>

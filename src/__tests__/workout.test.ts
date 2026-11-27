@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import Dexie from 'dexie';
 import {
   addExercise,
   addSet,
   db,
   deleteWorkout,
-  ensureSeeded,
   exportAll,
   finishWorkout,
   getActiveWorkout,
@@ -12,17 +12,32 @@ import {
   getExercises,
   getFinishedWorkouts,
   getLastPerformance,
+  getMuscleFatigue,
   getSetsForWorkout,
   getSettings,
   importAll,
+  normalizeMuscleIds,
   parseExportPayload,
   saveSettings,
   startWorkout,
+  syncSeedExercises,
+  TrackLabDB,
   updateSet,
 } from '../db/database';
 import { SEED_EXERCISES } from '../db/seed';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
-import type { WorkoutSet } from '../types/workout';
+import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
+import {
+  computeMuscleFatigue,
+  effectiveSetLoad,
+  exercisesForMuscle,
+  fatigueColor,
+  fatigueStatus,
+  MUSCLE_CAPACITY_KG,
+  muscleWeights,
+  recoveryResidual,
+} from '../utils/muscleFatigue';
+import { MUSCLE_SIDES } from '../components/MuscleMapSVG';
 import {
   completedSetCount,
   formatDuration,
@@ -120,9 +135,23 @@ describe('metrics', () => {
 
 describe('persistance IndexedDB', () => {
   it('installe la bibliothèque initiale une seule fois', async () => {
-    expect(await ensureSeeded()).toBe(SEED_EXERCISES.length);
-    expect(await ensureSeeded()).toBe(0);
+    expect(await syncSeedExercises()).toEqual({ added: SEED_EXERCISES.length, updated: 0 });
+    expect(await syncSeedExercises()).toEqual({ added: 0, updated: 0 });
     expect(await getExercises()).toHaveLength(SEED_EXERCISES.length);
+  });
+
+  it('synchronise la bibliothèque sans rien détruire', async () => {
+    await syncSeedExercises();
+    await db.exercises.update('seed-leg-press', { muscles: ['chest'] }); // muscles périmés
+    await db.exercises.delete('seed-crunch'); // exercice manquant
+    const custom = await addExercise({ name: 'Curl Zottman', category: 'free-weight', muscles: ['forearms'], tracking: 'weight-reps' });
+    const workout = await logWorkout('seed-leg-press', 100, 10);
+
+    expect(await syncSeedExercises()).toEqual({ added: 1, updated: 1 });
+    expect((await db.exercises.get('seed-leg-press'))?.muscles).toEqual(['quads', 'glutes', 'hamstrings']);
+    expect(await db.exercises.get('seed-crunch')).toBeDefined();
+    expect(await db.exercises.get(custom.id)).toEqual(custom);
+    expect(await getSetsForWorkout(workout.id)).toHaveLength(1);
   });
 
   it('n’autorise qu’une séance active à la fois', async () => {
@@ -195,7 +224,7 @@ describe('persistance IndexedDB', () => {
 
 describe('export / import JSON', () => {
   it('restaure exactement les données après un aller-retour JSON', async () => {
-    await ensureSeeded();
+    await syncSeedExercises();
     const custom = await addExercise({ name: '  Curl araignée ', category: 'free-weight', muscles: ['biceps'], tracking: 'weight-reps' });
     expect(custom.name).toBe('Curl araignée');
     await logWorkout(custom.id, 12.5, 12);
@@ -283,11 +312,244 @@ describe('copilote en lecture seule', () => {
   });
 
   it('expose des données gelées', async () => {
-    await ensureSeeded();
+    await syncSeedExercises();
     const exercises = await copilotReadonlyAdapter.listExercises();
     expect(exercises.length).toBe(SEED_EXERCISES.length);
     expect(Object.isFrozen(exercises)).toBe(true);
     expect(Object.isFrozen(exercises[0])).toBe(true);
     expect(Object.isFrozen(copilotReadonlyAdapter)).toBe(true);
+  });
+
+  it('expose la fatigue musculaire en lecture seule (gelée)', async () => {
+    await syncSeedExercises();
+    const fatigue = await copilotReadonlyAdapter.getMuscleFatigue();
+    expect(Object.keys(fatigue)).toHaveLength(MUSCLE_GROUPS.length);
+    expect(Object.isFrozen(fatigue)).toBe(true);
+    expect(Object.isFrozen(fatigue.quads)).toBe(true);
+  });
+});
+
+// ───────────────────────────── V2 : migration & référentiel musculaire ─────────────────────────────
+
+describe('migration Dexie v1 → v2', () => {
+  it('conserve toutes les données V1 et convertit les identifiants musculaires', async () => {
+    const name = `tracklab-migration-${crypto.randomUUID()}`;
+    const legacy = new Dexie(name);
+    legacy.version(1).stores({
+      exercises: 'id, name, category',
+      workouts: 'id, startedAt',
+      sets: 'id, workoutId, exerciseId',
+      settings: 'key',
+    });
+    const v1Workout = { id: 'w1', startedAt: 1000, endedAt: 2000 };
+    const v1Set = {
+      id: 's1',
+      workoutId: 'w1',
+      exerciseId: 'seed-pull-up',
+      order: 0,
+      weightKg: 0,
+      reps: 10,
+      durationSec: 0,
+      completed: true,
+      completedAt: 1500,
+    };
+    await legacy.table('exercises').bulkAdd([
+      { id: 'seed-pull-up', name: 'Tractions', category: 'bodyweight', muscles: ['back', 'biceps'], tracking: 'reps', isCustom: false, createdAt: 0 },
+      { id: 'custom-1', name: 'Gainage lesté', category: 'bodyweight', muscles: ['core', 'full-body', 'core'], tracking: 'duration', isCustom: true, createdAt: 1 },
+    ]);
+    await legacy.table('workouts').add(v1Workout);
+    await legacy.table('sets').add(v1Set);
+    await legacy.table('settings').put({ key: 'app', value: { restSeconds: 120, vibration: false, sound: true } });
+    legacy.close();
+
+    const upgraded = new TrackLabDB(name);
+    await upgraded.open();
+    try {
+      expect(upgraded.verno).toBe(2);
+      expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
+      expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs'] });
+      expect(await upgraded.workouts.get('w1')).toEqual(v1Workout);
+      expect(await upgraded.sets.get('s1')).toEqual(v1Set);
+      expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 120, vibration: false, sound: true });
+      // Nouveaux index v2 opérationnels
+      expect(await upgraded.sets.where('completedAt').aboveOrEqual(0).count()).toBe(1);
+      expect(await upgraded.exercises.where('muscles').equals('lats').count()).toBe(1);
+    } finally {
+      upgraded.close();
+      await Dexie.delete(name);
+    }
+  });
+
+  it('normalise les identifiants V1 / V2 sans doublon, muscle principal en tête', () => {
+    expect(normalizeMuscleIds(['back', 'lats', 'core', 'abs'])).toEqual(['back_upper', 'lats', 'abs']);
+    expect(normalizeMuscleIds(['full-body'])).toEqual([]);
+    expect(normalizeMuscleIds(['wings'])).toEqual([]);
+    expect(() => normalizeMuscleIds(['wings'], true)).toThrow(/inconnu/);
+  });
+
+  it('importe un export V1 en convertissant les muscles', () => {
+    const payload = parseExportPayload({
+      app: 'TrackLab',
+      schemaVersion: 1,
+      exercises: [{ id: 'x', name: 'Rowing', category: 'free-weight', muscles: ['back', 'biceps'], tracking: 'weight-reps' }],
+      workouts: [],
+      sets: [],
+    });
+    expect(payload.schemaVersion).toBe(2);
+    expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
+    expect(() =>
+      parseExportPayload({
+        app: 'TrackLab',
+        schemaVersion: 2,
+        exercises: [{ id: 'x', name: 'X', category: 'machine', muscles: ['wings'], tracking: 'reps' }],
+        workouts: [],
+        sets: [],
+      }),
+    ).toThrow(/muscles/);
+  });
+
+  it('la bibliothèque et la carte couvrent les 12 groupes musculaires', () => {
+    for (const muscle of MUSCLE_GROUPS) {
+      expect(SEED_EXERCISES.some((e) => e.muscles[0] === muscle), `aucun exercice principal pour ${muscle}`).toBe(true);
+      expect(MUSCLE_SIDES[muscle].length, `${muscle} absent de la carte`).toBeGreaterThan(0);
+    }
+    for (const e of SEED_EXERCISES) {
+      expect(e.muscles.length).toBeGreaterThan(0);
+      expect(e.muscles.every((m) => (MUSCLE_GROUPS as readonly string[]).includes(m))).toBe(true);
+    }
+  });
+});
+
+// ───────────────────────────── V2 : moteur de fatigue ─────────────────────────────
+
+describe('fatigue musculaire', () => {
+  const HOUR = 3_600_000;
+  const NOW = Date.UTC(2026, 10, 26, 12);
+  const exercises = new Map<string, Pick<Exercise, 'muscles' | 'tracking'>>([
+    ['press', { muscles: ['quads', 'glutes', 'hamstrings'], tracking: 'weight-reps' }],
+    ['dips', { muscles: ['chest', 'triceps'], tracking: 'reps' }],
+    ['plank', { muscles: ['abs'], tracking: 'duration' }],
+  ]);
+  const done = (exerciseId: string, weightKg: number, reps: number, hoursAgo: number, extra: Partial<WorkoutSet> = {}) =>
+    makeSet({ exerciseId, weightKg, reps, completed: true, completedAt: NOW - hoursAgo * HOUR, ...extra });
+
+  it('récupération progressive sur 72 h (courbe en S)', () => {
+    expect(recoveryResidual(0)).toBe(1);
+    expect(recoveryResidual(-5)).toBe(1);
+    expect(recoveryResidual(36)).toBeCloseTo(0.5, 10);
+    expect(recoveryResidual(72)).toBe(0);
+    expect(recoveryResidual(200)).toBe(0);
+    expect(recoveryResidual(12)).toBeGreaterThan(recoveryResidual(24));
+    expect(recoveryResidual(24)).toBeGreaterThan(recoveryResidual(48));
+  });
+
+  it('pondère muscle principal (1) et secondaires (0,5)', () => {
+    const weights = muscleWeights({ muscles: ['quads', 'glutes', 'hamstrings'] });
+    expect([...weights]).toEqual([
+      ['quads', 1],
+      ['glutes', 0.5],
+      ['hamstrings', 0.5],
+    ]);
+  });
+
+  it('calcule le volume effectif selon le mode de saisie', () => {
+    expect(effectiveSetLoad({ weightKg: 100, reps: 10, durationSec: 0, completed: true }, 'weight-reps')).toBe(1000);
+    expect(effectiveSetLoad({ weightKg: 10, reps: 10, durationSec: 0, completed: true }, 'reps')).toBeCloseTo(555);
+    expect(effectiveSetLoad({ weightKg: 0, reps: 10, durationSec: 0, completed: true }, 'reps', 80)).toBeCloseTo(520);
+    expect(effectiveSetLoad({ weightKg: 0, reps: 0, durationSec: 60, completed: true }, 'duration')).toBe(180);
+    expect(effectiveSetLoad({ weightKg: 100, reps: 10, durationSec: 0, completed: false }, 'weight-reps')).toBe(0);
+  });
+
+  it('répartit la charge d’un exercice sur ses muscles', () => {
+    const fatigue = computeMuscleFatigue([done('press', 180, 10, 0)], exercises, NOW);
+    expect(fatigue.quads.percent).toBe(Math.round((1800 / MUSCLE_CAPACITY_KG.quads) * 100)); // 20
+    expect(fatigue.glutes.percent).toBe(Math.round((900 / MUSCLE_CAPACITY_KG.glutes) * 100)); // 11
+    expect(fatigue.hamstrings.percent).toBe(Math.round((900 / MUSCLE_CAPACITY_KG.hamstrings) * 100)); // 18
+    expect(fatigue.chest.percent).toBe(0);
+    expect(fatigue.quads.status).toBe('fresh');
+    expect(fatigue.quads.lastExerciseId).toBe('press');
+  });
+
+  it('applique la pondération temporelle sur 72 h', () => {
+    expect(computeMuscleFatigue([done('press', 180, 10, 36)], exercises, NOW).quads.percent).toBe(10); // 20 % × 0,5
+
+    const recovered = computeMuscleFatigue([done('press', 180, 10, 80)], exercises, NOW).quads;
+    expect(recovered.percent).toBe(0);
+    expect(recovered.status).toBe('fresh');
+    expect(recovered.lastWorkedAt).toBe(NOW - 80 * HOUR); // toujours dans la fenêtre de 7 jours
+
+    const outside = computeMuscleFatigue([done('press', 180, 10, 8 * 24)], exercises, NOW).quads;
+    expect(outside.lastWorkedAt).toBeNull();
+  });
+
+  it('cumule les séries récentes, plafonne à 100 % et ignore le reste', () => {
+    const sets = [
+      ...Array.from({ length: 10 }, (_, i) => done('press', 200, 10, i * 0.1)),
+      done('press', 500, 10, 0, { completed: false }),
+      done('unknown', 500, 10, 0),
+      done('dips', 0, 15, 2, { completedAt: null }),
+    ];
+    const fatigue = computeMuscleFatigue(sets, exercises, NOW);
+    expect(fatigue.quads.percent).toBe(100);
+    expect(fatigue.quads.status).toBe('high');
+    expect(fatigue.chest.percent).toBe(0);
+    expect(fatigue.chest.lastWorkedAt).toBeNull();
+  });
+
+  it('conserve la dernière séance ayant sollicité chaque muscle', () => {
+    const sets = [done('dips', 0, 12, 50, { workoutId: 'older' }), done('dips', 0, 12, 3, { workoutId: 'recent' })];
+    const fatigue = computeMuscleFatigue(sets, exercises, NOW);
+    expect(fatigue.triceps.lastWorkoutId).toBe('recent');
+    expect(fatigue.triceps.lastWorkedAt).toBe(NOW - 3 * HOUR);
+  });
+
+  it('classe en 4 états selon les seuils 20 / 55 / 80 %', () => {
+    expect([0, 20, 21, 55, 56, 80, 81, 100].map(fatigueStatus)).toEqual([
+      'fresh',
+      'fresh',
+      'recovering',
+      'recovering',
+      'worked',
+      'worked',
+      'high',
+      'high',
+    ]);
+  });
+
+  it('colore du gris neutre au rouge en passant par le bleu et l’ambre', () => {
+    expect(fatigueColor(0)).toBe('#2c2c2e');
+    expect(fatigueColor(20)).toBe('#2c2c2e');
+    expect(fatigueColor(55)).toBe('#007aff');
+    expect(fatigueColor(80)).toBe('#ff9500');
+    expect(fatigueColor(100)).toBe('#ff3b30');
+    expect(fatigueColor(150)).toBe('#ff3b30');
+    expect(fatigueColor(-10)).toBe('#2c2c2e');
+    // Chaque état garde sa teinte (pas de mélange bleu + ambre = kaki)
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+    const [r40, , b40] = rgb(fatigueColor(40));
+    const [r67, g67, b67] = rgb(fatigueColor(67));
+    expect(b40).toBeGreaterThan(r40); // bleuté
+    expect(r67).toBeGreaterThan(g67);
+    expect(g67).toBeGreaterThan(b67); // ambré
+  });
+
+  it('associe les exercices à un muscle, principaux d’abord', () => {
+    const lats = exercisesForMuscle(SEED_EXERCISES, 'lats');
+    expect(lats.length).toBeGreaterThan(2);
+    expect(lats[0]?.muscles[0]).toBe('lats');
+    expect(lats.map((e) => e.id)).toContain('seed-barbell-row'); // secondaire
+    const firstSecondary = lats.findIndex((e) => e.muscles[0] !== 'lats');
+    expect(lats.slice(firstSecondary).every((e) => e.muscles[0] !== 'lats')).toBe(true);
+  });
+
+  it('calcule la fatigue depuis la base, séance en cours comprise', async () => {
+    await syncSeedExercises();
+    const workout = await startWorkout();
+    const set = await addSet(workout.id, 'seed-leg-press', { weightKg: 180, reps: 10 });
+    expect((await getMuscleFatigue()).quads.percent).toBe(0); // non validée
+    await updateSet(set.id, { completed: true });
+    const fatigue = await getMuscleFatigue();
+    expect(fatigue.quads.percent).toBe(20);
+    expect(fatigue.quads.lastWorkoutId).toBe(workout.id);
   });
 });
