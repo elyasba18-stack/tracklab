@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import {
   deleteBodyMetric,
   getBodyMetrics,
+  getEffectiveBodyweight,
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
@@ -12,12 +13,13 @@ import {
   toDayKey,
 } from '../db/database';
 import type { AppSettings, BodyMetric, TrackingMode } from '../types/workout';
-import { formatDuration, formatKg } from '../utils/metrics';
+import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
 import {
   computePersonalRecords,
   dayIndex,
   exerciseProgression,
-  RECORD_LABELS,
+  mostFrequentDistance,
+  recordLabel,
   rollingAverage,
   summarizeProgression,
   weightGap,
@@ -40,26 +42,34 @@ const RANGES = [
   { days: 0, label: 'Tout' },
 ] as const;
 
-type Metric = 'oneRepMax' | 'maxWeight' | 'tonnage' | 'bestReps' | 'bestDuration';
+type Metric = 'oneRepMax' | 'maxWeight' | 'tonnage' | 'bestReps' | 'bestDuration' | 'bestTime';
+
+const kg1 = (v: number) => `${formatKg(Math.round(v * 10) / 10)} kg`;
 
 const METRICS: Record<Metric, { label: string; format: (v: number) => string }> = {
-  oneRepMax: { label: '1RM est.', format: (v) => `${formatKg(Math.round(v * 10) / 10)} kg` },
+  oneRepMax: { label: '1RM est.', format: kg1 },
   maxWeight: { label: 'Charge', format: (v) => `${formatKg(v)} kg` },
   tonnage: { label: 'Tonnage', format: (v) => `${formatKg(Math.round(v))} kg` },
   bestReps: { label: 'Reps', format: (v) => `${v} reps` },
   bestDuration: { label: 'Durée', format: (v) => formatDuration(v) },
+  bestTime: { label: 'Chrono', format: (v) => formatChrono(v) },
 };
 
-const METRICS_BY_TRACKING: Record<TrackingMode, readonly Metric[]> = {
-  'weight-reps': ['oneRepMax', 'maxWeight', 'tonnage'],
-  reps: ['bestReps'],
-  duration: ['bestDuration'],
-};
+function metricsFor(mode: TrackingMode, tracksDistance: boolean): readonly Metric[] {
+  switch (mode) {
+    case 'weighted':
+      return ['oneRepMax', 'maxWeight', 'tonnage'];
+    case 'bodyweight':
+      return ['oneRepMax', 'bestReps', 'tonnage'];
+    case 'timed':
+      return tracksDistance ? ['bestTime'] : ['bestDuration'];
+  }
+}
 
 function formatRecord(kind: RecordKind, value: number): string {
   switch (kind) {
     case 'oneRepMax':
-      return `${formatKg(Math.round(value * 10) / 10)} kg`;
+      return kg1(value);
     case 'maxWeight':
     case 'setVolume':
       return `${formatKg(value)} kg`;
@@ -67,6 +77,8 @@ function formatRecord(kind: RecordKind, value: number): string {
       return `${value} reps`;
     case 'maxDuration':
       return formatDuration(value);
+    case 'bestTime':
+      return formatChrono(value);
   }
 }
 
@@ -199,6 +211,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
 
 function PerformanceSection() {
   const exercises = useLiveQuery(getExercises, []);
+  const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
   const trained = useLiveQuery(async () => {
     const workouts = await getFinishedWorkouts();
     const sets = await getSetsForWorkouts(workouts.map((w) => w.id));
@@ -228,17 +241,20 @@ function PerformanceSection() {
   const [exerciseId, setExerciseId] = useState<string | null>(null);
   const selectedId = exerciseId ?? mostRecentId;
   const exercise = options.find((e) => e.id === selectedId);
-  const tracking = exercise?.tracking ?? 'weight-reps';
+  const mode: TrackingMode = exercise?.trackingMode ?? 'weighted';
+  const tracksDistance = exercise?.tracksDistance ?? false;
 
   const sessions = useLiveQuery(async () => (selectedId ? getExerciseHistory(selectedId) : []), [selectedId]);
-  const points: ProgressPoint[] = useMemo(() => exerciseProgression(sessions ?? []), [sessions]);
-  const summary = summarizeProgression(points);
-  const records = useMemo(
-    () => computePersonalRecords((sessions ?? []).flatMap((s) => s.sets), tracking),
-    [sessions, tracking],
+  const allSets = useMemo(() => (sessions ?? []).flatMap((s) => s.sets), [sessions]);
+  const referenceDistance = useMemo(() => (tracksDistance ? mostFrequentDistance(allSets) : null), [tracksDistance, allSets]);
+  const points: ProgressPoint[] = useMemo(
+    () => exerciseProgression(sessions ?? [], { mode, bodyweightKg, referenceDistance }),
+    [sessions, mode, bodyweightKg, referenceDistance],
   );
+  const summary = summarizeProgression(points);
+  const records = useMemo(() => computePersonalRecords(allSets, mode, bodyweightKg), [allSets, mode, bodyweightKg]);
 
-  const metrics = METRICS_BY_TRACKING[tracking];
+  const metrics = metricsFor(mode, tracksDistance);
   const [metric, setMetric] = useState<Metric>('oneRepMax');
   useEffect(() => {
     if (!metrics.includes(metric)) setMetric(metrics[0] ?? 'oneRepMax');
@@ -256,24 +272,26 @@ function PerformanceSection() {
     );
   }
 
+  const tonnageKpi = { label: 'Tonnage total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` };
   const kpis =
-    tracking === 'weight-reps'
-      ? [
-          { label: '1RM est. max', value: METRICS.oneRepMax.format(summary.bestOneRepMax) },
-          { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` },
-          { label: 'Tonnage total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` },
-        ]
-      : [
-          {
-            label: tracking === 'reps' ? 'Reps max' : 'Durée max',
-            value:
-              tracking === 'reps'
-                ? String(Math.max(0, ...points.map((p) => p.bestReps)))
-                : formatDuration(Math.max(0, ...points.map((p) => p.bestDuration))),
-          },
-          { label: 'Séances', value: String(summary.sessions) },
-          { label: 'Tonnage total', value: summary.totalTonnage > 0 ? `${formatKg(Math.round(summary.totalTonnage))} kg` : '—' },
-        ];
+    mode === 'weighted'
+      ? [{ label: '1RM est. max', value: kg1(summary.bestOneRepMax) }, { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` }, tonnageKpi]
+      : mode === 'bodyweight'
+        ? [{ label: '1RM est. (PDC)', value: kg1(summary.bestOneRepMax) }, { label: 'Reps max', value: String(summary.bestReps) }, tonnageKpi]
+        : [
+            tracksDistance
+              ? {
+                  label: referenceDistance ? `Chrono ${formatDistance(referenceDistance)}` : 'Meilleur chrono',
+                  value: summary.bestTime !== null ? formatChrono(summary.bestTime) : '—',
+                }
+              : { label: 'Durée max', value: formatDuration(summary.bestDuration) },
+            { label: 'Séances', value: String(summary.sessions) },
+            { label: 'Tonnage', value: '—' },
+          ];
+
+  const chartPoints = points
+    .map((p) => ({ x: p.date, y: p[activeMetric] }))
+    .filter((p): p is { x: number; y: number } => typeof p.y === 'number' && p.y > 0);
 
   return (
     <div className="section">
@@ -307,27 +325,24 @@ function PerformanceSection() {
         )}
         <ProgressChart
           ariaLabel={`Progression ${METRICS[activeMetric].label}`}
-          series={[
-            {
-              id: activeMetric,
-              points: points.map((p) => ({ x: p.date, y: p[activeMetric] })),
-              color: COLORS.blue,
-              strokeWidth: 2.5,
-              showDots: true,
-            },
-          ]}
+          series={[{ id: activeMetric, points: chartPoints, color: COLORS.blue, strokeWidth: 2.5, showDots: true }]}
           formatY={METRICS[activeMetric].format}
           formatX={(x) => shortDate.format(x)}
         />
+        {activeMetric === 'bestTime' && <p className="section-note">Plus bas = plus rapide.</p>}
+        {mode === 'bodyweight' && <p className="section-note">Charge effective = poids de corps à la validation + lest.</p>}
       </div>
 
       {records.length > 0 && (
         <ul className="panel list">
           {records.map((r) => (
-            <li key={r.kind} className="list-row list-row--static">
+            <li key={`${r.kind}-${r.distanceMeters ?? ''}`} className="list-row list-row--static">
               <span className="pr-badge">PR</span>
               <span className="list-row-main">
-                <span className="list-row-title">{RECORD_LABELS[r.kind]}</span>
+                <span className="list-row-title">
+                  {recordLabel(r.kind, mode)}
+                  {r.distanceMeters ? ` · ${formatDistance(r.distanceMeters)}` : ''}
+                </span>
                 <span className="list-row-sub num">{r.achievedAt ? shortDate.format(r.achievedAt) : '—'}</span>
               </span>
               <span className="list-row-value num">{formatRecord(r.kind, r.value)}</span>

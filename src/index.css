@@ -1147,6 +1147,106 @@ button.list-row:active {
   letter-spacing: 0.06em;
 }
 
+/* ───────────── Routines hybrides (V4) ───────────── */
+.exercise-target {
+  padding: 0 var(--gutter) 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.set-row--pending .set-summary {
+  color: var(--text-2);
+}
+
+.bodyweight-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pdc-chip {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: 0 12px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.pdc-chip .muted {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.segmented--compact {
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  gap: 3px;
+}
+
+.segmented--compact .segment {
+  font-size: 15px;
+  padding: 0 2px;
+}
+
+.stopwatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stopwatch-time {
+  flex: 1;
+  text-align: center;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.stopwatch--running .stopwatch-time {
+  color: var(--orange);
+}
+
+.stopwatch-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-pill);
+  background: var(--green);
+  color: #000;
+  transition: transform var(--dur) var(--ease);
+}
+
+.stopwatch-toggle--stop {
+  background: var(--orange);
+}
+
+.stopwatch-toggle:active {
+  transform: scale(0.95);
+}
+
+.template-row {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.template-row > .list-row {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ───────────── Barre d'onglets (seule couche en verre : elle recouvre le contenu) ───────────── */
 .tabbar {
   position: fixed;

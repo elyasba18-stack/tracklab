@@ -1,21 +1,25 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, Trash2 } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, Trash2 } from 'lucide-react';
 import {
   deleteWorkout,
+  getEffectiveBodyweight,
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
   getSetsForWorkouts,
+  saveWorkoutAsTemplate,
 } from '../db/database';
 import type { Exercise, Workout, WorkoutSet } from '../types/workout';
 import {
   completedSetCount,
+  DEFAULT_BODYWEIGHT_KG,
   formatDuration,
   formatKg,
   formatSetSummary,
   groupSetsByExercise,
   totalVolume,
+  type VolumeContext,
 } from '../utils/metrics';
 import { useTwoStepConfirm } from '../components/SetLoggerRow';
 
@@ -44,6 +48,12 @@ export function HistoryView() {
   const exerciseHistory = useLiveQuery(async () => (filter ? getExerciseHistory(filter) : []), [filter]);
 
   const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
+  const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
+  const volumeCtx: VolumeContext = useMemo(
+    () => ({ modeOf: (id: string) => exerciseById.get(id)?.trackingMode ?? 'weighted', bodyweightKg }),
+    [exerciseById, bodyweightKg],
+  );
+  const [savedTemplateFor, setSavedTemplateFor] = useState<string | null>(null);
 
   const setsByWorkout = useMemo(() => {
     const map = new Map<string, WorkoutSet[]>();
@@ -62,6 +72,7 @@ export function HistoryView() {
 
   const toggleOpen = (id: string) => {
     deleteConfirm.reset();
+    setSavedTemplateFor(null);
     setOpenId((current) => (current === id ? null : id));
   };
 
@@ -100,10 +111,12 @@ export function HistoryView() {
               <span className="list-row-main">
                 <span className="list-row-title">{dateFormatter.format(workout.startedAt)}</span>
                 <span className="list-row-sub num wrap">
-                  {sets.map((s) => formatSetSummary(s, filteredExercise.tracking)).join(' · ')}
+                  {sets.map((s) => formatSetSummary(s, filteredExercise.trackingMode)).join(' · ')}
                 </span>
               </span>
-              {totalVolume(sets) > 0 && <span className="list-row-value num">{formatKg(totalVolume(sets))} kg</span>}
+              {totalVolume(sets, volumeCtx) > 0 && (
+                <span className="list-row-value num">{formatKg(totalVolume(sets, volumeCtx))} kg</span>
+              )}
             </li>
           ))}
         </ul>
@@ -125,7 +138,7 @@ export function HistoryView() {
                       {workoutDuration(workout)} · {completedSetCount(sets)} série{completedSetCount(sets) > 1 ? 's' : ''} · {names}
                     </span>
                   </span>
-                  <span className="list-row-value num">{formatKg(totalVolume(sets))} kg</span>
+                  <span className="list-row-value num">{formatKg(totalVolume(sets, volumeCtx))} kg</span>
                   <ChevronDown size={20} className={`chevron${isOpen ? ' chevron--open' : ''}`} aria-hidden="true" />
                 </button>
                 {isOpen && (
@@ -136,11 +149,20 @@ export function HistoryView() {
                         <div key={g.exerciseId} className="history-ex">
                           <span className="history-ex-name">{ex?.name ?? 'Exercice inconnu'}</span>
                           <span className="muted num">
-                            {g.sets.map((s) => formatSetSummary(s, ex?.tracking ?? 'weight-reps')).join(' · ')}
+                            {g.sets.map((s) => formatSetSummary(s, ex?.trackingMode ?? 'weighted')).join(' · ')}
                           </span>
                         </div>
                       );
                     })}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-block"
+                      disabled={savedTemplateFor === workout.id}
+                      onClick={() => void saveWorkoutAsTemplate(workout.id).then(() => setSavedTemplateFor(workout.id))}
+                    >
+                      <BookmarkPlus size={18} />
+                      {savedTemplateFor === workout.id ? 'Modèle enregistré' : 'Enregistrer comme modèle'}
+                    </button>
                     <button
                       type="button"
                       className={`btn btn-block ${deleteConfirm.armed ? 'btn-danger-solid' : 'btn-danger'}`}

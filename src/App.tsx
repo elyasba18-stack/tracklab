@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
-import { DEFAULT_SETTINGS, syncSeedExercises, getActiveWorkout, getSettings } from './db/database';
+import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
@@ -25,7 +25,7 @@ export default function App() {
   const hasActiveWorkout = useLiveQuery(async () => Boolean(await getActiveWorkout()), []) ?? false;
 
   useEffect(() => {
-    void syncSeedExercises();
+    void syncSeedExercises().then(() => syncSeedTemplates());
   }, []);
 
   const selectTab = (next: Tab) => {

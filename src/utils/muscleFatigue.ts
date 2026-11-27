@@ -5,6 +5,7 @@ import {
   type TrackingMode,
   type WorkoutSet,
 } from '../types/workout';
+import { setVolume, type LoadInput } from './metrics';
 
 /**
  * Moteur de sollicitation / fatigue musculaire. Fonctions pures : l'horloge (`now`)
@@ -27,11 +28,8 @@ export const RECOVERY_HOURS = 72;
 export const PRIMARY_WEIGHT = 1;
 export const SECONDARY_WEIGHT = 0.5;
 
-/** Poids de corps par défaut, en attendant le suivi du poids (V3). */
-export const DEFAULT_BODYWEIGHT_KG = 70;
-/** Part du poids de corps déplacée sur un exercice au poids du corps. */
-export const BODYWEIGHT_FRACTION = 0.65;
-/** Équivalence d'une seconde d'effort chronométré (gainage, cardio), en kg. */
+export { DEFAULT_BODYWEIGHT_KG } from './metrics';
+/** Équivalence d'une seconde d'effort chronométré (gainage, cardio), en kg. Fatigue uniquement : jamais compté dans le tonnage. */
 export const DURATION_KG_PER_SECOND = 3;
 
 /** Volume (kg-équivalent pondéré) qui amène un muscle frais à 100 %. Réglable. */
@@ -96,23 +94,20 @@ export function muscleWeights(exercise: Pick<Exercise, 'muscles'>): Map<MuscleGr
   return weights;
 }
 
-/** Volume effectif d'une série validée, en kg-équivalent. */
+/**
+ * Sollicitation d'une série validée, en kg-équivalent :
+ *  - `weighted` / `bodyweight` : volume effectif (charge effective × reps, cf. metrics.ts),
+ *    le poids du corps relevé à la validation (ou `bodyweightKg`) + le lest ;
+ *  - `timed` : durée × 3 kg/s (effort chronométré, hors tonnage).
+ */
 export function effectiveSetLoad(
-  set: Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec' | 'completed'>,
-  tracking: TrackingMode,
-  bodyweightKg: number = DEFAULT_BODYWEIGHT_KG,
+  set: LoadInput & Pick<WorkoutSet, 'durationSec'>,
+  mode: TrackingMode,
+  bodyweightKg?: number,
 ): number {
   if (!set.completed) return 0;
-  const weight = Math.max(0, set.weightKg);
-  const reps = Math.max(0, set.reps);
-  switch (tracking) {
-    case 'weight-reps':
-      return weight * reps;
-    case 'reps':
-      return (bodyweightKg * BODYWEIGHT_FRACTION + weight) * reps;
-    case 'duration':
-      return Math.max(0, set.durationSec) * DURATION_KG_PER_SECOND;
-  }
+  if (mode === 'timed') return Math.max(0, set.durationSec) * DURATION_KG_PER_SECOND;
+  return setVolume(set, mode, bodyweightKg);
 }
 
 /**
@@ -148,7 +143,7 @@ export interface FatigueOptions {
  */
 export function computeMuscleFatigue(
   sets: readonly WorkoutSet[],
-  exercisesById: ReadonlyMap<string, Pick<Exercise, 'muscles' | 'tracking'>>,
+  exercisesById: ReadonlyMap<string, Pick<Exercise, 'muscles' | 'trackingMode'>>,
   now: number,
   options: FatigueOptions = {},
 ): MuscleFatigueMap {
@@ -162,7 +157,7 @@ export function computeMuscleFatigue(
     const exercise = exercisesById.get(set.exerciseId);
     if (!exercise) continue;
 
-    const setLoad = effectiveSetLoad(set, exercise.tracking, options.bodyweightKg) * recoveryResidual(hoursAgo);
+    const setLoad = effectiveSetLoad(set, exercise.trackingMode, options.bodyweightKg) * recoveryResidual(hoursAgo);
     for (const [muscle, weight] of muscleWeights(exercise)) {
       load.set(muscle, (load.get(muscle) ?? 0) + setLoad * weight);
       const previous = last.get(muscle);

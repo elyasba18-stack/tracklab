@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Minus, Plus, Trash2 } from 'lucide-react';
+import { Check, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
-import { formatKg, formatSetSummary } from '../utils/metrics';
+import { formatChrono, formatKg, formatSetSummary } from '../utils/metrics';
 import { RECORD_LABELS, type RecordKind } from '../utils/progression';
+import { stopRestTimer } from './RestTimer';
 
 /**
  * Confirmation en deux touches sur le même bouton (pas de modale).
@@ -83,88 +84,281 @@ export function Stepper({ label, unit, value, step, decimals, max, onChange }: S
   );
 }
 
+// ───────────────────────────── Chronomètre d'effort ─────────────────────────────
+
+/**
+ * Chronomètre persistant (une seule série chronométrée à la fois) : l'instant de
+ * départ est stocké, il survit donc au changement d'onglet et à la mise en veille.
+ */
+const STOPWATCH_KEY = 'tracklab.stopwatch';
+const STOPWATCH_EVENT = 'tracklab:stopwatch-change';
+
+interface StopwatchState {
+  setId: string;
+  startedAt: number;
+}
+
+function readStopwatch(): StopwatchState | null {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(STOPWATCH_KEY) ?? 'null');
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'setId' in parsed &&
+      'startedAt' in parsed &&
+      typeof parsed.setId === 'string' &&
+      typeof parsed.startedAt === 'number'
+    ) {
+      return { setId: parsed.setId, startedAt: parsed.startedAt };
+    }
+  } catch {
+    /* état illisible */
+  }
+  return null;
+}
+
+function writeStopwatch(state: StopwatchState | null): void {
+  if (state) localStorage.setItem(STOPWATCH_KEY, JSON.stringify(state));
+  else localStorage.removeItem(STOPWATCH_KEY);
+  window.dispatchEvent(new Event(STOPWATCH_EVENT));
+}
+
+function useStopwatch(setId: string) {
+  const [state, setState] = useState(readStopwatch);
+  const [now, setNow] = useState(() => Date.now());
+  const running = state?.setId === setId;
+
+  useEffect(() => {
+    const sync = () => setState(readStopwatch());
+    window.addEventListener(STOPWATCH_EVENT, sync);
+    return () => window.removeEventListener(STOPWATCH_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => setNow(Date.now()), 100);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  const elapsedSec = running && state ? Math.max(0, (now - state.startedAt) / 1000) : 0;
+  return {
+    running,
+    elapsedSec,
+    start: () => {
+      stopRestTimer(); // l'effort commence : le repos est terminé
+      setNow(Date.now());
+      writeStopwatch({ setId, startedAt: Date.now() });
+    },
+    /** Arrête et renvoie la durée mesurée, au dixième de seconde. */
+    stop: (): number => {
+      const current = readStopwatch();
+      writeStopwatch(null);
+      return current?.setId === setId ? Math.round(((Date.now() - current.startedAt) / 1000) * 10) / 10 : 0;
+    },
+    cancel: () => {
+      if (readStopwatch()?.setId === setId) writeStopwatch(null);
+    },
+  };
+}
+
+// ───────────────────────────── Ligne de série ─────────────────────────────
+
+const ADDED_WEIGHT_PRESETS = [0, 5, 10, 15] as const;
+
 interface SetLoggerRowProps {
   set: WorkoutSet;
   index: number;
-  tracking: TrackingMode;
+  mode: TrackingMode;
+  /** Exercice chronométré avec distance (sprint…). */
+  tracksDistance: boolean;
   previous: WorkoutSet | undefined;
+  /** Prochaine série à faire : ouverte d'office. */
+  isNext: boolean;
+  /** Poids de corps courant (affichage PDC). */
+  bodyweightKg: number;
   onChange: (patch: SetPatch) => void;
-  onToggleComplete: () => void;
+  /** Valide / dévalide la série ; `patch` est enregistré dans la même écriture. */
+  onToggleComplete: (patch?: SetPatch) => void;
   onDelete: () => void;
   /** Records battus par cette série (badge PR). */
   records?: readonly RecordKind[] | undefined;
 }
 
-/** Saisie rapide d'une série, pensée pour le pouce : gros boutons ±, validation pleine largeur. */
-export function SetLoggerRow({ set, index, tracking, previous, onChange, onToggleComplete, onDelete, records }: SetLoggerRowProps) {
-  const [expanded, setExpanded] = useState(!set.completed);
+/** Saisie rapide d'une série, pensée pour le pouce : gros boutons, validation pleine largeur. */
+export function SetLoggerRow({
+  set,
+  index,
+  mode,
+  tracksDistance,
+  previous,
+  isNext,
+  bodyweightKg,
+  onChange,
+  onToggleComplete,
+  onDelete,
+  records,
+}: SetLoggerRowProps) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const deleteConfirm = useTwoStepConfirm();
+  const stopwatch = useStopwatch(set.id);
 
-  useEffect(() => setExpanded(!set.completed), [set.completed]);
+  // Validation / dévalidation : on revient à l'ouverture automatique.
+  useEffect(() => setManualOpen(null), [set.completed]);
+
+  const expanded = manualOpen ?? (!set.completed && isNext);
+  const summary = formatSetSummary(set, mode);
 
   if (!expanded) {
     return (
-      <div className="set-row">
+      <div className={`set-row${set.completed ? '' : ' set-row--pending'}`}>
         <span className="set-index num">{index + 1}</span>
-        <button type="button" className="set-summary num" onClick={() => setExpanded(true)} aria-label={`Modifier la série ${index + 1}`}>
-          {formatSetSummary(set, tracking)}
+        <button type="button" className="set-summary num" onClick={() => setManualOpen(true)} aria-label={`Modifier la série ${index + 1}`}>
+          {summary}
         </button>
         {records && records.length > 0 && (
           <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
             PR
           </span>
         )}
-        <button type="button" className="check-btn" aria-pressed={set.completed} onClick={onToggleComplete} aria-label="Annuler la validation">
+        <button
+          type="button"
+          className="check-btn"
+          aria-pressed={set.completed}
+          onClick={() => onToggleComplete()}
+          aria-label={set.completed ? 'Annuler la validation' : `Valider la série ${index + 1}`}
+        >
           <Check size={24} strokeWidth={3} />
         </button>
       </div>
     );
   }
 
+  const presetsWithCurrent: number[] = ADDED_WEIGHT_PRESETS.includes(set.addedWeightKg as (typeof ADDED_WEIGHT_PRESETS)[number])
+    ? [...ADDED_WEIGHT_PRESETS]
+    : [...ADDED_WEIGHT_PRESETS, set.addedWeightKg].sort((a, b) => a - b);
+
+  const displaySec = stopwatch.running ? stopwatch.elapsedSec : set.durationSec;
+
   return (
     <div className="set-row set-row--open">
       <div className="set-row-head">
         <span className="set-index num">{index + 1}</span>
-        <span className="set-prev num">
-          Précédent : {previous ? formatSetSummary(previous, tracking) : '—'}
-        </span>
+        <span className="set-prev num">Précédent : {previous ? formatSetSummary(previous, mode) : '—'}</span>
         <button
           type="button"
           className={`icon-btn ${deleteConfirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
-          onClick={() => deleteConfirm.trigger(onDelete)}
+          onClick={() =>
+            deleteConfirm.trigger(() => {
+              stopwatch.cancel();
+              onDelete();
+            })
+          }
           aria-label={deleteConfirm.armed ? 'Confirmer la suppression' : 'Supprimer la série'}
         >
           <Trash2 size={20} />
         </button>
       </div>
 
-      {tracking !== 'duration' && (
-        <Stepper
-          label={tracking === 'reps' ? 'Lest' : 'Poids'}
-          unit="kg"
-          value={set.weightKg}
-          step={2.5}
-          decimals={2}
-          max={1000}
-          onChange={(weightKg) => onChange({ weightKg })}
-        />
+      {mode === 'weighted' && (
+        <>
+          <Stepper label="Poids" unit="kg" value={set.weightKg} step={2.5} decimals={2} max={1000} onChange={(weightKg) => onChange({ weightKg })} />
+          <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
+        </>
       )}
-      {tracking !== 'duration' && (
-        <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
+
+      {mode === 'bodyweight' && (
+        <>
+          <div className="bodyweight-row">
+            <span className="pdc-chip num" title="Poids du corps">
+              PDC <span className="muted">{formatKg(set.bodyweightKg ?? bodyweightKg)} kg</span>
+            </span>
+            <div className="segmented segmented--compact" role="group" aria-label="Lest">
+              {presetsWithCurrent.map((kg) => (
+                <button
+                  key={kg}
+                  type="button"
+                  className="segment num"
+                  aria-pressed={set.addedWeightKg === kg}
+                  onClick={() => onChange({ addedWeightKg: kg })}
+                >
+                  +{formatKg(kg)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
+        </>
       )}
-      {tracking === 'duration' && (
-        <Stepper label="Durée" unit="secondes" value={set.durationSec} step={5} decimals={0} max={36000} onChange={(durationSec) => onChange({ durationSec })} />
+
+      {mode === 'timed' && (
+        <>
+          <div className={`stopwatch${stopwatch.running ? ' stopwatch--running' : ''}`}>
+            <button
+              type="button"
+              className="icon-btn stepper-btn"
+              onClick={() => {
+                stopwatch.cancel();
+                onChange({ durationSec: 0 });
+              }}
+              aria-label="Remettre le chrono à zéro"
+            >
+              <RotateCcw size={22} />
+            </button>
+            <span className="stopwatch-time num" aria-live="off">
+              {formatChrono(displaySec)}
+            </span>
+            <button
+              type="button"
+              className={`stopwatch-toggle ${stopwatch.running ? 'stopwatch-toggle--stop' : ''}`}
+              onClick={() => {
+                if (stopwatch.running) {
+                  // Arrêt : durée enregistrée + série validée (déclenche le minuteur de repos).
+                  onToggleComplete({ durationSec: stopwatch.stop() });
+                } else {
+                  stopwatch.start();
+                }
+              }}
+              aria-label={stopwatch.running ? 'Arrêter le chrono et valider' : 'Démarrer le chrono'}
+            >
+              {stopwatch.running ? <Pause size={26} /> : <Play size={26} />}
+            </button>
+          </div>
+          {!stopwatch.running && (
+            <Stepper
+              label="Durée"
+              unit="secondes"
+              value={set.durationSec}
+              step={5}
+              decimals={1}
+              max={36000}
+              onChange={(durationSec) => onChange({ durationSec })}
+            />
+          )}
+          {tracksDistance && (
+            <Stepper
+              label="Distance"
+              unit="mètres"
+              value={set.distanceMeters ?? 0}
+              step={(set.distanceMeters ?? 0) >= 1000 ? 100 : 10}
+              decimals={0}
+              max={100000}
+              onChange={(distanceMeters) => onChange({ distanceMeters: distanceMeters > 0 ? distanceMeters : null })}
+            />
+          )}
+        </>
       )}
 
       {set.completed ? (
-        <button type="button" className="btn btn-ghost btn-block" onClick={() => setExpanded(false)}>
+        <button type="button" className="btn btn-ghost btn-block" onClick={() => setManualOpen(false)}>
           Fermer
         </button>
       ) : (
-        <button type="button" className="btn btn-success btn-block" onClick={onToggleComplete}>
-          <Check size={22} strokeWidth={3} />
-          Valider la série
-        </button>
+        !stopwatch.running && (
+          <button type="button" className="btn btn-success btn-block" onClick={() => onToggleComplete()}>
+            <Check size={22} strokeWidth={3} />
+            Valider la série
+          </button>
+        )
       )}
     </div>
   );

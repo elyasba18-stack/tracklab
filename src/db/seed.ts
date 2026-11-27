@@ -1,16 +1,25 @@
-import type { Exercise, ExerciseCategory, MuscleGroup, TrackingMode } from '../types/workout';
+import type {
+  Exercise,
+  ExerciseCategory,
+  MuscleGroup,
+  TemplateEnvironment,
+  TemplateItem,
+  TrackingMode,
+  WorkoutTemplate,
+} from '../types/workout';
 
 /**
  * Bibliothèque initiale : machines courantes des salles grand public (type Basic-Fit),
- * poids libres, poids du corps et cardio. Identifiants stables (`seed-…`) pour que
- * les exports / imports restent cohérents d'un appareil à l'autre.
+ * poids libres, poids du corps et cardio. Identifiants stables (`seed-…`, `tpl-…`) pour
+ * que les exports / imports restent cohérents d'un appareil à l'autre.
  */
 
-const DEFAULT_TRACKING: Record<ExerciseCategory, TrackingMode> = {
-  machine: 'weight-reps',
-  'free-weight': 'weight-reps',
-  bodyweight: 'reps',
-  cardio: 'duration',
+/** Modalité par défaut d'une catégorie (utilisée aussi pour les exercices créés). */
+export const DEFAULT_MODE_BY_CATEGORY: Readonly<Record<ExerciseCategory, TrackingMode>> = {
+  machine: 'weighted',
+  'free-weight': 'weighted',
+  bodyweight: 'bodyweight',
+  cardio: 'timed',
 };
 
 function ex(
@@ -18,9 +27,10 @@ function ex(
   name: string,
   category: ExerciseCategory,
   muscles: MuscleGroup[],
-  tracking: TrackingMode = DEFAULT_TRACKING[category],
+  trackingMode: TrackingMode = DEFAULT_MODE_BY_CATEGORY[category],
+  tracksDistance = false,
 ): Exercise {
-  return { id: `seed-${slug}`, name, category, muscles, tracking, isCustom: false, createdAt: 0 };
+  return { id: `seed-${slug}`, name, category, muscles, trackingMode, tracksDistance, isCustom: false, createdAt: 0 };
 }
 
 /**
@@ -78,16 +88,105 @@ export const SEED_EXERCISES: readonly Exercise[] = [
   ex('hanging-leg-raise', 'Relevés de jambes suspendu', 'bodyweight', ['abs', 'forearms']),
   ex('crunch', 'Crunchs', 'bodyweight', ['abs']),
   ex('burpee', 'Burpees', 'bodyweight', ['quads', 'chest', 'shoulders']),
-  ex('plank', 'Gainage', 'bodyweight', ['abs'], 'duration'),
-  ex('side-plank', 'Gainage latéral', 'bodyweight', ['abs'], 'duration'),
-  ex('mountain-climber', 'Mountain climbers', 'bodyweight', ['abs', 'shoulders'], 'duration'),
+  ex('plank', 'Gainage', 'bodyweight', ['abs'], 'timed'),
+  ex('side-plank', 'Gainage latéral', 'bodyweight', ['abs'], 'timed'),
+  ex('mountain-climber', 'Mountain climbers', 'bodyweight', ['abs', 'shoulders'], 'timed'),
 
   // Cardio
   ex('jump-rope', 'Corde à sauter', 'cardio', ['calves']),
-  ex('sprint', 'Sprint', 'cardio', ['quads', 'hamstrings', 'glutes', 'calves']),
-  ex('treadmill', 'Tapis de course', 'cardio', ['quads', 'calves', 'hamstrings']),
-  ex('bike', 'Vélo', 'cardio', ['quads']),
-  ex('rower', 'Rameur', 'cardio', ['back_upper', 'lats', 'quads']),
+  ex('sprint', 'Sprint', 'cardio', ['quads', 'hamstrings', 'glutes', 'calves'], 'timed', true),
+  ex('treadmill', 'Tapis de course', 'cardio', ['quads', 'calves', 'hamstrings'], 'timed', true),
+  ex('bike', 'Vélo', 'cardio', ['quads'], 'timed', true),
+  ex('rower', 'Rameur', 'cardio', ['back_upper', 'lats', 'quads'], 'timed', true),
   ex('elliptical', 'Vélo elliptique', 'cardio', ['quads', 'glutes']),
   ex('stair-climber', 'Escalier (stepper)', 'cardio', ['glutes', 'quads', 'calves']),
+];
+
+// ───────────────────────────── Modèles de séances (V4) ─────────────────────────────
+
+const reps = (exercise: string, sets: number, min: number, max: number, restSec: number): TemplateItem => ({
+  exerciseId: `seed-${exercise}`,
+  sets,
+  repsMin: min,
+  repsMax: max,
+  durationSec: null,
+  distanceMeters: null,
+  restSec,
+});
+
+const timed = (
+  exercise: string,
+  sets: number,
+  durationSec: number | null,
+  restSec: number,
+  distanceMeters: number | null = null,
+): TemplateItem => ({
+  exerciseId: `seed-${exercise}`,
+  sets,
+  repsMin: null,
+  repsMax: null,
+  durationSec,
+  distanceMeters,
+  restSec,
+});
+
+const tpl = (
+  slug: string,
+  name: string,
+  environment: TemplateEnvironment,
+  estimatedMinutes: number,
+  items: TemplateItem[],
+): WorkoutTemplate => ({ id: `tpl-${slug}`, name, environment, estimatedMinutes, items, isCustom: false });
+
+export const SEED_TEMPLATES: readonly WorkoutTemplate[] = [
+  // Salle
+  tpl('gym-push', 'Haut du corps · Poussée', 'gym', 50, [
+    reps('bench-press', 4, 6, 10, 150),
+    reps('incline-db-press', 3, 8, 12, 120),
+    reps('shoulder-press-machine', 3, 8, 12, 90),
+    reps('db-lateral-raise', 3, 12, 15, 60),
+    reps('triceps-pushdown', 3, 10, 15, 60),
+  ]),
+  tpl('gym-pull', 'Haut du corps · Tirage', 'gym', 50, [
+    reps('lat-pulldown', 4, 8, 12, 120),
+    reps('seated-row', 3, 8, 12, 90),
+    reps('pull-up', 3, 5, 10, 120),
+    reps('reverse-fly-machine', 3, 12, 15, 60),
+    reps('db-curl', 3, 10, 12, 60),
+  ]),
+  tpl('gym-legs', 'Jambes', 'gym', 55, [
+    reps('back-squat', 4, 5, 8, 180),
+    reps('leg-press', 3, 10, 12, 120),
+    reps('romanian-deadlift', 3, 8, 10, 120),
+    reps('seated-leg-curl', 3, 10, 15, 60),
+    reps('calf-raise-machine', 4, 12, 15, 60),
+  ]),
+
+  // Maison
+  tpl('home-full-body', 'Poids du corps · Full body', 'home', 30, [
+    reps('push-up', 4, 10, 20, 60),
+    reps('air-squat', 4, 15, 25, 60),
+    reps('dip', 3, 8, 15, 90),
+    timed('plank', 3, 45, 45),
+    reps('burpee', 3, 10, 15, 60),
+  ]),
+  tpl('home-core', 'Gainage express', 'home', 15, [
+    timed('plank', 3, 60, 30),
+    timed('side-plank', 3, 30, 30),
+    timed('mountain-climber', 3, 40, 30),
+    reps('crunch', 3, 15, 20, 30),
+  ]),
+
+  // Extérieur
+  tpl('outdoor-sprint-rope', 'Sprint & corde à sauter', 'outdoor', 25, [
+    timed('jump-rope', 5, 60, 60),
+    timed('sprint', 6, null, 120, 100),
+    timed('mountain-climber', 3, 30, 45),
+  ]),
+  tpl('outdoor-street', 'Street workout', 'outdoor', 35, [
+    reps('pull-up', 5, 5, 10, 120),
+    reps('dip', 4, 8, 15, 90),
+    reps('push-up', 3, 15, 25, 60),
+    reps('hanging-leg-raise', 3, 10, 15, 60),
+  ]),
 ];

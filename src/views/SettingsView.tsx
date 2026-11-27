@@ -123,9 +123,20 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       </div>
 
       <div className="section">
-        <h2 className="section-title">Objectif de poids de corps</h2>
+        <h2 className="section-title">Poids de corps</h2>
         <div className="panel">
-          <ul className="list">
+          <div className="panel-pad">
+            <Stepper
+              label="Poids de corps par défaut"
+              unit={latestWeight !== null && latestWeight !== undefined ? 'kg · remplacé par vos mesures' : 'kg · utilisé sans mesure'}
+              value={settings.defaultBodyweightKg}
+              step={0.5}
+              decimals={1}
+              max={250}
+              onChange={(defaultBodyweightKg) => update({ defaultBodyweightKg })}
+            />
+          </div>
+          <ul className="list list--bordered">
             <li>
               <button
                 type="button"
@@ -157,7 +168,10 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
             </div>
           )}
         </div>
-        <p className="section-note">Affiché en pointillés vert sur la courbe de l'onglet Progression.</p>
+        <p className="section-note">
+          Le poids de corps sert à la charge effective des exercices au poids du corps (PDC + lest). L'objectif s'affiche en
+          pointillés verts dans Progression.
+        </p>
       </div>
 
       <div className="section">
@@ -187,7 +201,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         {pending && (
           <div className="panel panel-pad import-preview">
             <p className="num">
-              {pending.exercises.length} exercices, {pending.workouts.length} séances, {pending.sets.length} séries, {pending.bodyMetrics.length} mesures
+              {pending.exercises.length} exercices, {pending.workouts.length} séances, {pending.sets.length} séries, {pending.bodyMetrics.length} mesures, {pending.templates.length} modèles
               <span className="muted"> · exporté le {pending.exportedAt.slice(0, 10)}</span>
             </p>
             <p className="muted">Les données actuelles de l'appareil seront remplacées.</p>

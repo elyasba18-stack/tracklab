@@ -35,16 +35,30 @@ export const LEGACY_MUSCLE_MAP: Readonly<Record<string, readonly MuscleGroup[]>>
   'full-body': [],
 };
 
-/** Ce que l'on saisit pour une série. */
-export const TRACKING_MODES = ['weight-reps', 'reps', 'duration'] as const;
+/**
+ * Modalité d'un exercice (V4) :
+ *  - `weighted`   : charge externe + répétitions ;
+ *  - `bodyweight` : poids du corps + lest optionnel (`addedWeightKg`) + répétitions ;
+ *  - `timed`      : durée (`durationSec`) + distance optionnelle (`distanceMeters`).
+ */
+export const TRACKING_MODES = ['weighted', 'bodyweight', 'timed'] as const;
 export type TrackingMode = (typeof TRACKING_MODES)[number];
+
+/** Valeurs V1–V3 du champ `tracking`, converties à la migration et à l'import. */
+export const LEGACY_TRACKING_MAP: Readonly<Record<string, TrackingMode>> = {
+  'weight-reps': 'weighted',
+  reps: 'bodyweight',
+  duration: 'timed',
+};
 
 export interface Exercise {
   id: string;
   name: string;
   category: ExerciseCategory;
   muscles: MuscleGroup[];
-  tracking: TrackingMode;
+  trackingMode: TrackingMode;
+  /** Exercice chronométré sur une distance (sprint, rameur…) : saisie de la distance. */
+  tracksDistance: boolean;
   /** `true` pour un exercice créé par l'utilisateur. */
   isCustom: boolean;
   /** Horodatage ms (0 pour la bibliothèque initiale). */
@@ -56,6 +70,8 @@ export interface Workout {
   startedAt: number;
   /** `null` tant que la séance est en cours. */
   endedAt: number | null;
+  /** Modèle d'origine (V4), `null` pour une séance libre. */
+  templateId: string | null;
 }
 
 export interface WorkoutSet {
@@ -64,16 +80,26 @@ export interface WorkoutSet {
   exerciseId: string;
   /** Ordre de création dans la séance. */
   order: number;
+  /** Charge externe (`weighted`). Toujours 0 pour `bodyweight` et `timed`. */
   weightKg: number;
+  /** Lest ajouté au poids du corps (`bodyweight`). */
+  addedWeightKg: number;
   reps: number;
+  /** Durée en secondes, au dixième (`timed`). */
   durationSec: number;
+  /** Distance parcourue (`timed` avec distance), sinon `null`. */
+  distanceMeters: number | null;
+  /** Poids de corps au moment de la validation (`bodyweight`), sinon `null`. */
+  bodyweightKg: number | null;
   completed: boolean;
   completedAt: number | null;
 }
 
 /** Champs modifiables d'une série depuis l'UI. */
-export type SetPatch = Partial<Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec' | 'completed'>>;
-export type SetValues = Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec'>;
+export type SetPatch = Partial<
+  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'completed'>
+>;
+export type SetValues = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'>;
 
 /** Mesure de poids de corps (V3). Une mesure par jour au plus. */
 export interface BodyMetric {
@@ -84,12 +110,44 @@ export interface BodyMetric {
   note: string;
 }
 
+export const TEMPLATE_ENVIRONMENTS = ['gym', 'home', 'outdoor'] as const;
+export type TemplateEnvironment = (typeof TEMPLATE_ENVIRONMENTS)[number];
+
+/** Une ligne de modèle : un exercice et ses cibles. */
+export interface TemplateItem {
+  exerciseId: string;
+  /** Nombre de séries cibles. */
+  sets: number;
+  /** Fourchette de répétitions (`weighted` / `bodyweight`). */
+  repsMin: number | null;
+  repsMax: number | null;
+  /** Durée cible en secondes (`timed`). */
+  durationSec: number | null;
+  /** Distance cible en mètres (`timed` avec distance). */
+  distanceMeters: number | null;
+  /** Repos recommandé entre les séries, en secondes. */
+  restSec: number;
+}
+
+/** Modèle de séance réutilisable (V4). */
+export interface WorkoutTemplate {
+  id: string;
+  name: string;
+  environment: TemplateEnvironment;
+  estimatedMinutes: number;
+  items: TemplateItem[];
+  /** `true` pour un modèle créé par l'utilisateur (seuls ceux-là sont supprimables). */
+  isCustom: boolean;
+}
+
 export interface AppSettings {
   restSeconds: number;
   vibration: boolean;
   sound: boolean;
   /** Objectif de poids de corps (V3), `null` si non défini. */
   targetWeightKg: number | null;
+  /** Poids de corps utilisé tant qu'aucune mesure n'est enregistrée (V4). */
+  defaultBodyweightKg: number;
 }
 
 export interface SettingsEntry {
@@ -97,9 +155,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 3 as const;
+export const EXPORT_SCHEMA_VERSION = 4 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -110,6 +168,8 @@ export interface ExportPayload {
   sets: WorkoutSet[];
   /** Absent des exports V1 / V2 : restauré comme liste vide. */
   bodyMetrics: BodyMetric[];
+  /** Absent des exports V1 – V3 : restauré comme liste vide. */
+  templates: WorkoutTemplate[];
   settings: AppSettings;
 }
 
@@ -118,6 +178,12 @@ export const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
   'free-weight': 'Poids libres',
   bodyweight: 'Poids du corps',
   cardio: 'Cardio',
+};
+
+export const ENVIRONMENT_LABELS: Record<TemplateEnvironment, string> = {
+  gym: 'Salle',
+  home: 'Maison',
+  outdoor: 'Extérieur',
 };
 
 export const MUSCLE_LABELS: Record<MuscleGroup, string> = {

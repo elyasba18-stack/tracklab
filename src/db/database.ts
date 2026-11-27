@@ -3,8 +3,10 @@ import {
   EXERCISE_CATEGORIES,
   EXPORT_SCHEMA_VERSION,
   LEGACY_MUSCLE_MAP,
+  LEGACY_TRACKING_MAP,
   MUSCLE_GROUPS,
   SUPPORTED_EXPORT_VERSIONS,
+  TEMPLATE_ENVIRONMENTS,
   TRACKING_MODES,
   type AppSettings,
   type BodyMetric,
@@ -14,11 +16,15 @@ import {
   type SetPatch,
   type SetValues,
   type SettingsEntry,
+  type TemplateItem,
+  type TrackingMode,
   type Workout,
   type WorkoutSet,
+  type WorkoutTemplate,
 } from '../types/workout';
-import { SEED_EXERCISES } from './seed';
+import { SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -33,10 +39,11 @@ export class TrackLabDB extends Dexie {
   declare sets: Table<WorkoutSet, string>;
   declare settings: Table<SettingsEntry, string>;
   declare bodyMetrics: Table<BodyMetric, string>;
+  declare templates: Table<WorkoutTemplate, string>;
 
   constructor(name = 'tracklab') {
     super(name);
-    // Toute évolution du schéma = nouveau this.version(n), ne jamais modifier la v1.
+    // Toute évolution du schéma = nouveau this.version(n), ne jamais modifier une version existante.
     this.version(1).stores({
       exercises: 'id, name, category',
       workouts: 'id, startedAt',
@@ -71,20 +78,55 @@ export class TrackLabDB extends Dexie {
       settings: 'key',
       bodyMetrics: 'id, &date',
     });
+
+    // v4 (TrackLab 4.0) : modalités hybrides + modèles de séances. Migration en place :
+    //  - exercices : `tracking` (V1–V3) → `trackingMode`, `tracksDistance` ajouté ;
+    //  - séries : lest des exercices au poids du corps déplacé de `weightKg` vers
+    //    `addedWeightKg`, champs `distanceMeters` / `bodyweightKg` ajoutés (null) ;
+    //  - séances : `templateId` ajouté (null).
+    this.version(4)
+      .stores({
+        exercises: 'id, name, category, *muscles',
+        workouts: 'id, startedAt',
+        sets: 'id, workoutId, exerciseId, completedAt',
+        settings: 'key',
+        bodyMetrics: 'id, &date',
+        templates: 'id, environment',
+      })
+      .upgrade(async (tx) => {
+        const modes = new Map<string, TrackingMode>();
+        await tx
+          .table('exercises')
+          .toCollection()
+          .modify((e: Record<string, unknown>) => {
+            const mode = normalizeTrackingMode(e.trackingMode ?? e.tracking) ?? 'weighted';
+            e.trackingMode = mode;
+            delete e.tracking;
+            if (typeof e.tracksDistance !== 'boolean') e.tracksDistance = false;
+            modes.set(String(e.id), mode);
+          });
+        await tx
+          .table('sets')
+          .toCollection()
+          .modify((s: Record<string, unknown>) => {
+            const bodyweight = modes.get(String(s.exerciseId)) === 'bodyweight';
+            const weight = typeof s.weightKg === 'number' ? s.weightKg : 0;
+            if (typeof s.addedWeightKg !== 'number') {
+              s.addedWeightKg = bodyweight ? Math.max(0, weight) : 0;
+              if (bodyweight) s.weightKg = 0;
+            }
+            if (s.distanceMeters === undefined) s.distanceMeters = null;
+            if (s.bodyweightKg === undefined) s.bodyweightKg = null;
+          });
+        await tx
+          .table('workouts')
+          .toCollection()
+          .modify((w: Record<string, unknown>) => {
+            if (w.templateId === undefined) w.templateId = null;
+          });
+      });
   }
 }
-
-/** Jour local `YYYY-MM-DD` d'un horodatage. */
-export function toDayKey(timestamp: number): string {
-  const d = new Date(timestamp);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-export const isDayKey = (v: unknown): v is string => typeof v === 'string' && DAY_KEY_RE.test(v);
-
-const clampWeight = (kg: number): number => Math.round(Math.min(400, Math.max(20, kg)) * 10) / 10;
 
 /**
  * Convertit une liste d'identifiants musculaires (V1 ou V2) vers les identifiants V2,
@@ -104,6 +146,25 @@ export function normalizeMuscleIds(ids: readonly unknown[], strict = false): Mus
   return result;
 }
 
+/** Modalité V4 depuis une valeur V4 ou V1–V3 (`weight-reps`, `reps`, `duration`), `null` si inconnue. */
+export function normalizeTrackingMode(value: unknown): TrackingMode | null {
+  if (isOneOf(TRACKING_MODES, value)) return value;
+  if (typeof value === 'string' && value in LEGACY_TRACKING_MAP) return LEGACY_TRACKING_MAP[value] ?? null;
+  return null;
+}
+
+/** Jour local `YYYY-MM-DD` d'un horodatage. */
+export function toDayKey(timestamp: number): string {
+  const d = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const isDayKey = (v: unknown): v is string => typeof v === 'string' && DAY_KEY_RE.test(v);
+
+const clampWeight = (kg: number): number => Math.round(Math.min(400, Math.max(20, kg)) * 10) / 10;
+
 export const db = new TrackLabDB();
 
 export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
@@ -111,6 +172,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   vibration: true,
   sound: true,
   targetWeightKg: null,
+  defaultBodyweightKg: DEFAULT_BODYWEIGHT_KG,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -118,6 +180,7 @@ const byOrder = (a: WorkoutSet, b: WorkoutSet): number => a.order - b.order;
 
 function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings {
   const rest = value?.restSeconds;
+  const bw = value?.defaultBodyweightKg;
   return {
     restSeconds:
       typeof rest === 'number' && Number.isFinite(rest)
@@ -129,8 +192,35 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
       typeof value?.targetWeightKg === 'number' && Number.isFinite(value.targetWeightKg)
         ? clampWeight(value.targetWeightKg)
         : null,
+    defaultBodyweightKg:
+      typeof bw === 'number' && Number.isFinite(bw) ? clampWeight(bw) : DEFAULT_SETTINGS.defaultBodyweightKg,
   };
 }
+
+function buildSet(workoutId: string, exerciseId: string, order: number, values: Partial<SetValues>): WorkoutSet {
+  return {
+    id: newId(),
+    workoutId,
+    exerciseId,
+    order,
+    weightKg: values.weightKg ?? 0,
+    addedWeightKg: values.addedWeightKg ?? 0,
+    reps: values.reps ?? 0,
+    durationSec: values.durationSec ?? 0,
+    distanceMeters: values.distanceMeters ?? null,
+    bodyweightKg: null,
+    completed: false,
+    completedAt: null,
+  };
+}
+
+const valuesOf = (s: SetValues): SetValues => ({
+  weightKg: s.weightKg,
+  addedWeightKg: s.addedWeightKg,
+  reps: s.reps,
+  durationSec: s.durationSec,
+  distanceMeters: s.distanceMeters,
+});
 
 // ───────────────────────────── Lecture ─────────────────────────────
 
@@ -223,29 +313,44 @@ export async function getLatestBodyMetric(): Promise<BodyMetric | undefined> {
   return db.bodyMetrics.orderBy('date').last();
 }
 
-/** Fatigue musculaire à l'instant `now` (fenêtre glissante de 7 jours). */
-export async function getMuscleFatigue(now: number = Date.now()): Promise<MuscleFatigueMap> {
-  const [sets, exercises, latest] = await Promise.all([
-    getRecentCompletedSets(now - FATIGUE_WINDOW_HOURS * 3_600_000),
-    db.exercises.toArray(),
-    getLatestBodyMetric(),
-  ]);
-  // V3 : le vrai poids de corps remplace la valeur par défaut pour les exercices au poids du corps.
-  const options = latest ? { bodyweightKg: latest.weightKg } : {};
-  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, options);
-}
-
 export async function getSettings(): Promise<AppSettings> {
   const entry = await db.settings.get('app');
   return sanitizeSettings(entry?.value);
 }
 
+/** Poids de corps à utiliser : dernière mesure, sinon le poids par défaut des réglages. */
+export async function getEffectiveBodyweight(): Promise<number> {
+  const latest = await getLatestBodyMetric();
+  return latest?.weightKg ?? (await getSettings()).defaultBodyweightKg;
+}
+
+/** Fatigue musculaire à l'instant `now` (fenêtre glissante de 7 jours). */
+export async function getMuscleFatigue(now: number = Date.now()): Promise<MuscleFatigueMap> {
+  const [sets, exercises, bodyweightKg] = await Promise.all([
+    getRecentCompletedSets(now - FATIGUE_WINDOW_HOURS * 3_600_000),
+    db.exercises.toArray(),
+    getEffectiveBodyweight(),
+  ]);
+  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, { bodyweightKg });
+}
+
+/** Modèles de séances : par environnement puis par nom. */
+export async function getTemplates(): Promise<WorkoutTemplate[]> {
+  const all = await db.templates.toArray();
+  const rank = (t: WorkoutTemplate) => TEMPLATE_ENVIRONMENTS.indexOf(t.environment);
+  return all.sort((a, b) => rank(a) - rank(b) || Number(a.isCustom) - Number(b.isCustom) || a.name.localeCompare(b.name, 'fr'));
+}
+
+export async function getTemplate(templateId: string): Promise<WorkoutTemplate | undefined> {
+  return db.templates.get(templateId);
+}
+
 // ───────────────────────── Écriture / suppression ─────────────────────────
 
 /**
- * Synchronisation non destructive de la bibliothèque initiale :
+ * Synchronisation non destructive de la bibliothèque d'exercices :
  *  - ajoute les exercices de la bibliothèque absents de la base ;
- *  - met à jour les muscles des exercices de la bibliothèque déjà présents ;
+ *  - met à jour muscles, modalité et distance des exercices de la bibliothèque ;
  *  - ne touche jamais aux exercices personnalisés, aux séances ni aux séries.
  */
 export async function syncSeedExercises(): Promise<{ added: number; updated: number }> {
@@ -258,8 +363,38 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
       if (!current) {
         await db.exercises.add({ ...seed, muscles: [...seed.muscles] });
         added++;
-      } else if (!current.isCustom && current.muscles.join() !== seed.muscles.join()) {
-        await db.exercises.update(seed.id, { muscles: [...seed.muscles] });
+      } else if (
+        !current.isCustom &&
+        (current.muscles.join() !== seed.muscles.join() ||
+          current.trackingMode !== seed.trackingMode ||
+          current.tracksDistance !== seed.tracksDistance)
+      ) {
+        await db.exercises.update(seed.id, {
+          muscles: [...seed.muscles],
+          trackingMode: seed.trackingMode,
+          tracksDistance: seed.tracksDistance,
+        });
+        updated++;
+      }
+    }
+    return { added, updated };
+  });
+}
+
+/** Synchronisation non destructive des modèles fournis (les modèles personnels ne sont jamais touchés). */
+export async function syncSeedTemplates(): Promise<{ added: number; updated: number }> {
+  return db.transaction('rw', db.templates, async () => {
+    const existing = await db.templates.bulkGet(SEED_TEMPLATES.map((t) => t.id));
+    let added = 0;
+    let updated = 0;
+    for (const [i, seed] of SEED_TEMPLATES.entries()) {
+      const current = existing[i];
+      const copy: WorkoutTemplate = { ...seed, items: seed.items.map((item) => ({ ...item })) };
+      if (!current) {
+        await db.templates.add(copy);
+        added++;
+      } else if (!current.isCustom && JSON.stringify(current) !== JSON.stringify(copy)) {
+        await db.templates.put(copy);
         updated++;
       }
     }
@@ -268,11 +403,12 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
 }
 
 export async function addExercise(
-  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'tracking'>,
+  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'trackingMode'> & Partial<Pick<Exercise, 'tracksDistance'>>,
 ): Promise<Exercise> {
   const exercise: Exercise = {
     ...input,
     name: input.name.trim(),
+    tracksDistance: input.tracksDistance ?? false,
     id: newId(),
     isCustom: true,
     createdAt: Date.now(),
@@ -281,13 +417,51 @@ export async function addExercise(
   return exercise;
 }
 
-/** Démarre une séance, ou renvoie celle déjà en cours (une seule à la fois). */
+/** Démarre une séance libre, ou renvoie celle déjà en cours (une seule à la fois). */
 export async function startWorkout(): Promise<Workout> {
   return db.transaction('rw', db.workouts, async () => {
     const existing = await getActiveWorkout();
     if (existing) return existing;
-    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null };
+    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId: null };
     await db.workouts.add(workout);
+    return workout;
+  });
+}
+
+/**
+ * Démarre une séance depuis un modèle : toutes les séries prévues sont créées
+ * (non validées), pré-remplies avec la dernière performance de chaque exercice,
+ * sinon avec les cibles du modèle. Renvoie la séance en cours si elle existe déjà.
+ */
+export async function startWorkoutFromTemplate(templateId: string): Promise<Workout> {
+  return db.transaction('rw', [db.workouts, db.sets, db.exercises, db.templates], async () => {
+    const existing = await getActiveWorkout();
+    if (existing) return existing;
+    const template = await db.templates.get(templateId);
+    if (!template) throw new Error('Modèle introuvable.');
+
+    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId };
+    await db.workouts.add(workout);
+
+    let order = 0;
+    for (const item of template.items) {
+      const exercise = await db.exercises.get(item.exerciseId);
+      if (!exercise) continue;
+      const timedMode = exercise.trackingMode === 'timed';
+      const previous = await getLastPerformance(exercise.id);
+      for (let i = 0; i < item.sets; i++) {
+        const source = previous[i] ?? previous[previous.length - 1];
+        const base = source ? valuesOf(source) : defaultSetValues(exercise.trackingMode, exercise.tracksDistance);
+        await db.sets.add(
+          buildSet(workout.id, exercise.id, order++, {
+            ...base,
+            reps: timedMode ? 0 : (source?.reps ?? item.repsMax ?? item.repsMin ?? base.reps),
+            durationSec: timedMode ? (item.durationSec ?? source?.durationSec ?? base.durationSec) : 0,
+            distanceMeters: exercise.tracksDistance ? (item.distanceMeters ?? source?.distanceMeters ?? base.distanceMeters) : null,
+          }),
+        );
+      }
+    }
     return workout;
   });
 }
@@ -318,26 +492,31 @@ export async function addSet(
   return db.transaction('rw', db.sets, async () => {
     const existing = await db.sets.where('workoutId').equals(workoutId).toArray();
     const order = existing.reduce((max, s) => Math.max(max, s.order), -1) + 1;
-    const set: WorkoutSet = {
-      id: newId(),
-      workoutId,
-      exerciseId,
-      order,
-      weightKg: values.weightKg ?? 0,
-      reps: values.reps ?? 0,
-      durationSec: values.durationSec ?? 0,
-      completed: false,
-      completedAt: null,
-    };
+    const set = buildSet(workoutId, exerciseId, order, values);
     await db.sets.add(set);
     return set;
   });
 }
 
+/**
+ * Met à jour une série. À la validation d'un exercice au poids du corps, le poids
+ * de corps du moment est relevé sur la série : son volume et ses records restent
+ * fidèles même si le poids change ensuite.
+ */
 export async function updateSet(setId: string, patch: SetPatch): Promise<void> {
-  const changes: Partial<WorkoutSet> = { ...patch };
-  if (patch.completed !== undefined) changes.completedAt = patch.completed ? Date.now() : null;
-  await db.sets.update(setId, changes);
+  await db.transaction('rw', [db.sets, db.exercises, db.bodyMetrics, db.settings], async () => {
+    const changes: Partial<WorkoutSet> = { ...patch };
+    if (patch.completed !== undefined) {
+      changes.completedAt = patch.completed ? Date.now() : null;
+      changes.bodyweightKg = null;
+      if (patch.completed) {
+        const set = await db.sets.get(setId);
+        const exercise = set ? await db.exercises.get(set.exerciseId) : undefined;
+        if (exercise?.trackingMode === 'bodyweight') changes.bodyweightKg = await getEffectiveBodyweight();
+      }
+    }
+    await db.sets.update(setId, changes);
+  });
 }
 
 export async function deleteSet(setId: string): Promise<void> {
@@ -375,14 +554,68 @@ export async function deleteBodyMetric(id: string): Promise<void> {
   await db.bodyMetrics.delete(id);
 }
 
+const longDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
+
+/** Crée un modèle personnel à partir des séries validées d'une séance. */
+export async function saveWorkoutAsTemplate(workoutId: string, name?: string): Promise<WorkoutTemplate> {
+  return db.transaction('rw', [db.templates, db.workouts, db.sets, db.exercises, db.settings], async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout) throw new Error('Séance introuvable.');
+    const sets = (await getSetsForWorkout(workoutId)).filter((s) => s.completed);
+    if (sets.length === 0) throw new Error('Aucune série validée dans cette séance.');
+    const { restSeconds } = await getSettings();
+    const groups = groupSetsByExercise(sets);
+    const exercises = await db.exercises.bulkGet(groups.map((g) => g.exerciseId));
+
+    const items: TemplateItem[] = groups.map((g, i) => {
+      const exercise = exercises[i];
+      const timedMode = exercise?.trackingMode === 'timed';
+      const reps = g.sets.map((s) => s.reps).filter((r) => r > 0);
+      const longest = Math.max(0, ...g.sets.map((s) => s.durationSec));
+      return {
+        exerciseId: g.exerciseId,
+        sets: g.sets.length,
+        repsMin: !timedMode && reps.length > 0 ? Math.min(...reps) : null,
+        repsMax: !timedMode && reps.length > 0 ? Math.max(...reps) : null,
+        durationSec: timedMode && longest > 0 && !exercise?.tracksDistance ? Math.round(longest) : null,
+        distanceMeters: timedMode ? (g.sets.find((s) => s.distanceMeters)?.distanceMeters ?? null) : null,
+        restSec: restSeconds,
+      };
+    });
+    const atGym = exercises.some((e) => e?.category === 'machine' || e?.category === 'free-weight');
+    const minutes = workout.endedAt ? Math.round((workout.endedAt - workout.startedAt) / 60_000) : sets.length * 3;
+
+    const template: WorkoutTemplate = {
+      id: newId(),
+      name: name?.trim() || `Séance du ${longDate.format(workout.startedAt)}`,
+      environment: atGym ? 'gym' : 'home',
+      estimatedMinutes: Math.max(5, minutes),
+      items,
+      isCustom: true,
+    };
+    await db.templates.add(template);
+    return template;
+  });
+}
+
+/** Supprime un modèle personnel (les modèles fournis ne sont pas supprimables). */
+export async function deleteTemplate(templateId: string): Promise<void> {
+  await db.transaction('rw', db.templates, async () => {
+    const template = await db.templates.get(templateId);
+    if (template && !template.isCustom) throw new Error('Les modèles fournis ne peuvent pas être supprimés.');
+    await db.templates.delete(templateId);
+  });
+}
+
 // ───────────────────────────── Export / import JSON ─────────────────────────────
 
 export async function exportAll(): Promise<ExportPayload> {
-  const [exercises, workouts, sets, bodyMetrics, settings] = await Promise.all([
+  const [exercises, workouts, sets, bodyMetrics, templates, settings] = await Promise.all([
     db.exercises.toArray(),
     db.workouts.toArray(),
     db.sets.toArray(),
     getBodyMetrics(),
+    db.templates.toArray(),
     getSettings(),
   ]);
   return {
@@ -393,31 +626,46 @@ export async function exportAll(): Promise<ExportPayload> {
     workouts,
     sets,
     bodyMetrics,
+    templates,
     settings,
   };
 }
 
 /**
- * Remplace (par défaut) ou fusionne les données locales avec un export validé.
+ * Remplace (par défaut) ou fusionne les données locales avec un export validé,
+ * puis resynchronise la bibliothèque fournie (exercices et modèles).
  * À n'appeler qu'après une confirmation explicite de l'utilisateur dans l'UI.
  */
 export async function importAll(
   payload: ExportPayload,
   mode: 'replace' | 'merge' = 'replace',
 ): Promise<void> {
-  await db.transaction('rw', [db.exercises, db.workouts, db.sets, db.settings, db.bodyMetrics], async () => {
-    if (mode === 'replace') {
-      await Promise.all([db.exercises.clear(), db.workouts.clear(), db.sets.clear(), db.bodyMetrics.clear()]);
-    } else {
-      // Fusion : la mesure importée remplace celle du même jour (index unique sur date).
-      await db.bodyMetrics.where('date').anyOf(payload.bodyMetrics.map((m) => m.date)).delete();
-    }
-    await db.exercises.bulkPut(payload.exercises);
-    await db.workouts.bulkPut(payload.workouts);
-    await db.sets.bulkPut(payload.sets);
-    await db.bodyMetrics.bulkPut(payload.bodyMetrics);
-    await db.settings.put({ key: 'app', value: sanitizeSettings(payload.settings) });
-  });
+  await db.transaction(
+    'rw',
+    [db.exercises, db.workouts, db.sets, db.settings, db.bodyMetrics, db.templates],
+    async () => {
+      if (mode === 'replace') {
+        await Promise.all([
+          db.exercises.clear(),
+          db.workouts.clear(),
+          db.sets.clear(),
+          db.bodyMetrics.clear(),
+          db.templates.clear(),
+        ]);
+      } else {
+        // Fusion : la mesure importée remplace celle du même jour (index unique sur date).
+        await db.bodyMetrics.where('date').anyOf(payload.bodyMetrics.map((m) => m.date)).delete();
+      }
+      await db.exercises.bulkPut(payload.exercises);
+      await db.workouts.bulkPut(payload.workouts);
+      await db.sets.bulkPut(payload.sets);
+      await db.bodyMetrics.bulkPut(payload.bodyMetrics);
+      await db.templates.bulkPut(payload.templates);
+      await db.settings.put({ key: 'app', value: sanitizeSettings(payload.settings) });
+    },
+  );
+  await syncSeedExercises();
+  await syncSeedTemplates();
 }
 
 // Validation stricte d'un fichier importé (donnée non fiable).
@@ -432,16 +680,19 @@ const isRecord = (v: unknown): v is UnknownRecord =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+const numberOrNull = (v: unknown): number | null => (isNumber(v) ? v : null);
+const positiveOrNull = (v: unknown): number | null => (isNumber(v) && v > 0 ? v : null);
 function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v);
 }
 
 function parseExercise(v: unknown, i: number): Exercise {
   if (!isRecord(v)) fail(`exercice n° ${i + 1}`);
-  const { id, name, category, muscles, tracking, isCustom, createdAt } = v;
+  const { id, name, category, muscles, isCustom, createdAt, tracksDistance } = v;
   if (!isNonEmptyString(id) || !isNonEmptyString(name)) fail(`exercice n° ${i + 1} (id ou nom)`);
   if (!isOneOf(EXERCISE_CATEGORIES, category)) fail(`catégorie de « ${name} »`);
-  if (!isOneOf(TRACKING_MODES, tracking)) fail(`mode de saisie de « ${name} »`);
+  const trackingMode = normalizeTrackingMode(v.trackingMode ?? v.tracking); // accepte aussi les valeurs V1–V3
+  if (!trackingMode) fail(`mode de saisie de « ${name} »`);
   if (!Array.isArray(muscles)) fail(`muscles de « ${name} »`);
   let normalized: MuscleGroup[];
   try {
@@ -453,7 +704,8 @@ function parseExercise(v: unknown, i: number): Exercise {
     id,
     name,
     category,
-    tracking,
+    trackingMode,
+    tracksDistance: tracksDistance === true,
     muscles: normalized,
     isCustom: isCustom === true,
     createdAt: isNumber(createdAt) ? createdAt : 0,
@@ -462,13 +714,14 @@ function parseExercise(v: unknown, i: number): Exercise {
 
 function parseWorkout(v: unknown, i: number): Workout {
   if (!isRecord(v)) fail(`séance n° ${i + 1}`);
-  const { id, startedAt, endedAt } = v;
+  const { id, startedAt, endedAt, templateId } = v;
   if (!isNonEmptyString(id) || !isNumber(startedAt)) fail(`séance n° ${i + 1}`);
   if (endedAt !== null && !isNumber(endedAt)) fail(`fin de la séance n° ${i + 1}`);
-  return { id, startedAt, endedAt };
+  return { id, startedAt, endedAt, templateId: isNonEmptyString(templateId) ? templateId : null };
 }
 
-function parseSet(v: unknown, i: number): WorkoutSet {
+/** `legacyBodyweight` : export V1–V3 d'un exercice au poids du corps (lest stocké dans `weightKg`). */
+function parseSet(v: unknown, i: number, modeOf: (exerciseId: string) => TrackingMode | undefined, legacy: boolean): WorkoutSet {
   if (!isRecord(v)) fail(`série n° ${i + 1}`);
   const { id, workoutId, exerciseId, order, weightKg, reps, durationSec, completed, completedAt } = v;
   if (!isNonEmptyString(id) || !isNonEmptyString(workoutId) || !isNonEmptyString(exerciseId)) {
@@ -476,14 +729,18 @@ function parseSet(v: unknown, i: number): WorkoutSet {
   }
   if (!isNumber(order) || !isNumber(weightKg) || !isNumber(reps)) fail(`série n° ${i + 1} (valeurs)`);
   if (typeof completed !== 'boolean') fail(`série n° ${i + 1} (statut)`);
+  const legacyBodyweight = legacy && modeOf(exerciseId) === 'bodyweight';
   return {
     id,
     workoutId,
     exerciseId,
     order,
-    weightKg,
+    weightKg: legacyBodyweight ? 0 : weightKg,
+    addedWeightKg: legacyBodyweight ? Math.max(0, weightKg) : Math.max(0, numberOrNull(v.addedWeightKg) ?? 0),
     reps,
     durationSec: isNumber(durationSec) ? durationSec : 0,
+    distanceMeters: positiveOrNull(v.distanceMeters),
+    bodyweightKg: positiveOrNull(v.bodyweightKg),
     completed,
     completedAt: isNumber(completedAt) ? completedAt : null,
   };
@@ -496,27 +753,67 @@ function parseBodyMetric(v: unknown, i: number): BodyMetric {
   return { id, date, weightKg: clampWeight(weightKg), note: typeof note === 'string' ? note : '' };
 }
 
-/** Valide un JSON importé et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>): WorkoutTemplate {
+  if (!isRecord(v)) fail(`modèle n° ${i + 1}`);
+  const { id, name, environment, estimatedMinutes, items, isCustom } = v;
+  if (!isNonEmptyString(id) || !isNonEmptyString(name)) fail(`modèle n° ${i + 1} (id ou nom)`);
+  if (!isOneOf(TEMPLATE_ENVIRONMENTS, environment)) fail(`environnement du modèle « ${name} »`);
+  if (!Array.isArray(items)) fail(`exercices du modèle « ${name} »`);
+  return {
+    id,
+    name,
+    environment,
+    estimatedMinutes: isNumber(estimatedMinutes) && estimatedMinutes > 0 ? Math.round(estimatedMinutes) : 30,
+    isCustom: isCustom !== false,
+    items: items.map((item: unknown, j: number): TemplateItem => {
+      if (!isRecord(item) || !isNonEmptyString(item.exerciseId) || !exerciseIds.has(item.exerciseId)) {
+        fail(`exercice n° ${j + 1} du modèle « ${name} »`);
+      }
+      const sets = isNumber(item.sets) ? Math.round(item.sets) : 0;
+      if (sets < 1 || sets > 20) fail(`nombre de séries du modèle « ${name} »`);
+      return {
+        exerciseId: item.exerciseId,
+        sets,
+        repsMin: positiveOrNull(item.repsMin),
+        repsMax: positiveOrNull(item.repsMax),
+        durationSec: positiveOrNull(item.durationSec),
+        distanceMeters: positiveOrNull(item.distanceMeters),
+        restSec: isNumber(item.restSec) && item.restSec >= 0 ? Math.round(item.restSec) : 90,
+      };
+    }),
+  };
+}
+
+/** Valide un JSON importé (formats V1 à V4) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
-  if (raw.app !== 'TrackLab') fail("ce fichier ne provient pas de TrackLab");
-  if (typeof raw.schemaVersion !== 'number' || !SUPPORTED_EXPORT_VERSIONS.includes(raw.schemaVersion)) {
-    fail(`version de format ${String(raw.schemaVersion)} non prise en charge`);
+  if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');
+  const version = raw.schemaVersion;
+  if (typeof version !== 'number' || !SUPPORTED_EXPORT_VERSIONS.includes(version)) {
+    fail(`version de format ${String(version)} non prise en charge`);
   }
   if (!Array.isArray(raw.exercises) || !Array.isArray(raw.workouts) || !Array.isArray(raw.sets)) {
     fail('listes exercises / workouts / sets manquantes');
   }
 
   const exercises = raw.exercises.map(parseExercise);
+  const modes = new Map(exercises.map((e) => [e.id, e.trackingMode]));
   const workouts = raw.workouts.map(parseWorkout);
-  const sets = raw.sets.map(parseSet);
-  // Les exports V1 / V2 n'ont pas de mesures corporelles.
+  const sets = raw.sets.map((s: unknown, i: number) => parseSet(s, i, (id) => modes.get(id), version < 4));
+
+  // Les exports V1 / V2 n'ont pas de mesures, les V1 – V3 pas de modèles.
   const rawMetrics = raw.bodyMetrics;
   if (rawMetrics !== undefined && !Array.isArray(rawMetrics)) fail('liste bodyMetrics invalide');
   const bodyMetrics = (Array.isArray(rawMetrics) ? rawMetrics : []).map(parseBodyMetric);
   if (new Set(bodyMetrics.map((m) => m.date)).size !== bodyMetrics.length) fail('deux mesures pour le même jour');
 
   const exerciseIds = new Set(exercises.map((e) => e.id));
+  const rawTemplates = raw.templates;
+  if (rawTemplates !== undefined && !Array.isArray(rawTemplates)) fail('liste templates invalide');
+  const templates = (Array.isArray(rawTemplates) ? rawTemplates : []).map((t: unknown, i: number) =>
+    parseTemplate(t, i, exerciseIds),
+  );
+
   const workoutIds = new Set(workouts.map((w) => w.id));
   sets.forEach((s, i) => {
     if (!workoutIds.has(s.workoutId) || !exerciseIds.has(s.exerciseId)) {
@@ -532,6 +829,7 @@ export function parseExportPayload(raw: unknown): ExportPayload {
     workouts,
     sets,
     bodyMetrics,
+    templates,
     settings: sanitizeSettings(isRecord(raw.settings) ? (raw.settings as Partial<AppSettings>) : undefined),
   };
 }

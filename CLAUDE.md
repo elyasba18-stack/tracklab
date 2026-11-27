@@ -46,10 +46,10 @@ src/
 ├── main.tsx           Point d'entrée + enregistrement du Service Worker
 ├── App.tsx            Onglets bas (Séance / Anatomie / Progression / Historique / Réglages) + minuteur global
 ├── index.css          Tokens et composants visuels
-├── types/workout.ts   Types stricts du domaine + 12 groupes musculaires standardisés (+ table des identifiants V1)
-├── db/database.ts     Schéma Dexie (v3, + bodyMetrics), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
-├── db/seed.ts         Bibliothèque initiale d'exercices (1er muscle = principal)
-├── utils/metrics.ts   Fonctions pures (volume, tonnage, formatage)
+├── types/workout.ts   Types stricts du domaine : 12 groupes musculaires, modalités weighted / bodyweight / timed, modèles de séances
+├── db/database.ts     Schéma Dexie (v4 : + bodyMetrics, templates), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
+├── db/seed.ts         Bibliothèque initiale d'exercices (1er muscle = principal) + modèles salle / maison / extérieur
+├── utils/metrics.ts   Fonctions pures (charge effective PDC + lest, volume, tonnage, formatage chrono / distance)
 ├── utils/muscleFatigue.ts  Moteur de fatigue (7 j glissants, récupération 72 h, 4 états, couleurs)
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
 ├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG, ProgressChart (courbes SVG tactiles)
@@ -61,6 +61,7 @@ src/
 - Toute évolution du schéma IndexedDB passe par un nouveau `this.version(n)` dans `database.ts`, jamais par une modification de la version existante.
 - Toute évolution du format d'export incrémente `EXPORT_SCHEMA_VERSION` et garde l'import des versions précédentes.
 - Les calculs vont dans `src/utils/` sous forme de fonctions pures testées.
+- Modalités (V4) : la charge effective d'un exercice `bodyweight` = poids de corps relevé à la validation de la série (sinon dernière mesure, sinon réglage par défaut) + lest. Un exercice `timed` ne compte jamais dans le tonnage en kg.
 
 ## 5. Feuille de route incrémentale
 
