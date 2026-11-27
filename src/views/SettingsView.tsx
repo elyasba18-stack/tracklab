@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Upload } from 'lucide-react';
-import { exportAll, importAll, parseExportPayload, saveSettings } from '../db/database';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { exportAll, getLatestBodyMetric, importAll, parseExportPayload, saveSettings } from '../db/database';
 import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
-import { useTwoStepConfirm } from '../components/SetLoggerRow';
+import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
@@ -16,6 +17,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const importConfirm = useTwoStepConfirm(5000);
   const fileInput = useRef<HTMLInputElement>(null);
+  const latestWeight = useLiveQuery(async () => (await getLatestBodyMetric())?.weightKg ?? null, []);
 
   useEffect(() => {
     navigator.storage
@@ -121,6 +123,44 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       </div>
 
       <div className="section">
+        <h2 className="section-title">Objectif de poids de corps</h2>
+        <div className="panel">
+          <ul className="list">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.targetWeightKg !== null}
+                className="list-row"
+                onClick={() =>
+                  update({ targetWeightKg: settings.targetWeightKg === null ? Math.round(latestWeight ?? 70) : null })
+                }
+              >
+                <span className="list-row-main">
+                  <span className="list-row-title">Suivre un objectif</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          {settings.targetWeightKg !== null && (
+            <div className="panel-pad list--bordered">
+              <Stepper
+                label="Objectif"
+                unit="kg"
+                value={settings.targetWeightKg}
+                step={0.5}
+                decimals={1}
+                max={400}
+                onChange={(targetWeightKg) => update({ targetWeightKg })}
+              />
+            </div>
+          )}
+        </div>
+        <p className="section-note">Affiché en pointillés vert sur la courbe de l'onglet Progression.</p>
+      </div>
+
+      <div className="section">
         <h2 className="section-title">Données</h2>
         <ul className="panel list">
           <li>
@@ -147,7 +187,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         {pending && (
           <div className="panel panel-pad import-preview">
             <p className="num">
-              {pending.exercises.length} exercices, {pending.workouts.length} séances, {pending.sets.length} séries
+              {pending.exercises.length} exercices, {pending.workouts.length} séances, {pending.sets.length} séries, {pending.bodyMetrics.length} mesures
               <span className="muted"> · exporté le {pending.exportedAt.slice(0, 10)}</span>
             </p>
             <p className="muted">Les données actuelles de l'appareil seront remplacées.</p>

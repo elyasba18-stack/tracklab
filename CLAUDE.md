@@ -44,15 +44,16 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 ```text
 src/
 ├── main.tsx           Point d'entrée + enregistrement du Service Worker
-├── App.tsx            Onglets bas (Séance / Anatomie / Historique / Réglages) + minuteur global
+├── App.tsx            Onglets bas (Séance / Anatomie / Progression / Historique / Réglages) + minuteur global
 ├── index.css          Tokens et composants visuels
 ├── types/workout.ts   Types stricts du domaine + 12 groupes musculaires standardisés (+ table des identifiants V1)
-├── db/database.ts     Schéma Dexie (v2), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
+├── db/database.ts     Schéma Dexie (v3, + bodyMetrics), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
 ├── db/seed.ts         Bibliothèque initiale d'exercices (1er muscle = principal)
 ├── utils/metrics.ts   Fonctions pures (volume, tonnage, formatage)
 ├── utils/muscleFatigue.ts  Moteur de fatigue (7 j glissants, récupération 72 h, 4 états, couleurs)
-├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG (carte face / dos + liste + légende)
-├── views/             WorkoutActiveView, AnatomyView, HistoryView, SettingsView
+├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
+├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG, ProgressChart (courbes SVG tactiles)
+├── views/             WorkoutActiveView, AnatomyView, ProgressionView, HistoryView, SettingsView
 ├── copilot/           [V5] adaptateur en lecture seule
 └── __tests__/         Tests unitaires
 ```

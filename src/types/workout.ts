@@ -75,10 +75,21 @@ export interface WorkoutSet {
 export type SetPatch = Partial<Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec' | 'completed'>>;
 export type SetValues = Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec'>;
 
+/** Mesure de poids de corps (V3). Une mesure par jour au plus. */
+export interface BodyMetric {
+  id: string;
+  /** Jour local au format `YYYY-MM-DD`. */
+  date: string;
+  weightKg: number;
+  note: string;
+}
+
 export interface AppSettings {
   restSeconds: number;
   vibration: boolean;
   sound: boolean;
+  /** Objectif de poids de corps (V3), `null` si non défini. */
+  targetWeightKg: number | null;
 }
 
 export interface SettingsEntry {
@@ -86,9 +97,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 2 as const;
+export const EXPORT_SCHEMA_VERSION = 3 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -97,6 +108,8 @@ export interface ExportPayload {
   exercises: Exercise[];
   workouts: Workout[];
   sets: WorkoutSet[];
+  /** Absent des exports V1 / V2 : restauré comme liste vide. */
+  bodyMetrics: BodyMetric[];
   settings: AppSettings;
 }
 

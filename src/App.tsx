@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, type LucideIcon } from 'lucide-react';
+import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
 import { DEFAULT_SETTINGS, syncSeedExercises, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
 import { AnatomyView } from './views/AnatomyView';
+import { ProgressionView } from './views/ProgressionView';
 import { SettingsView } from './views/SettingsView';
 
-type Tab = 'workout' | 'anatomy' | 'history' | 'settings';
+type Tab = 'workout' | 'anatomy' | 'progression' | 'history' | 'settings';
 
 const TABS: ReadonlyArray<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: 'workout', label: 'Séance', Icon: Dumbbell },
   { id: 'anatomy', label: 'Anatomie', Icon: PersonStanding },
+  { id: 'progression', label: 'Progression', Icon: TrendingUp },
   { id: 'history', label: 'Historique', Icon: History },
   { id: 'settings', label: 'Réglages', Icon: SettingsIcon },
 ];
@@ -36,6 +38,7 @@ export default function App() {
       <main className="app-main">
         {tab === 'workout' && <WorkoutActiveView settings={settings} />}
         {tab === 'anatomy' && <AnatomyView />}
+        {tab === 'progression' && <ProgressionView settings={settings} />}
         {tab === 'history' && <HistoryView />}
         {tab === 'settings' && <SettingsView settings={settings} />}
       </main>

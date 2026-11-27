@@ -1,0 +1,352 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Trash2 } from 'lucide-react';
+import {
+  deleteBodyMetric,
+  getBodyMetrics,
+  getExerciseHistory,
+  getExercises,
+  getFinishedWorkouts,
+  getSetsForWorkouts,
+  saveBodyMetric,
+  toDayKey,
+} from '../db/database';
+import type { AppSettings, BodyMetric, TrackingMode } from '../types/workout';
+import { formatDuration, formatKg } from '../utils/metrics';
+import {
+  computePersonalRecords,
+  dayIndex,
+  exerciseProgression,
+  RECORD_LABELS,
+  rollingAverage,
+  summarizeProgression,
+  weightGap,
+  type ProgressPoint,
+  type RecordKind,
+} from '../utils/progression';
+import { ProgressChart } from '../components/ProgressChart';
+import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
+
+const COLORS = { blue: '#007AFF', green: '#34C759', grey: '#8E8E93' } as const;
+
+const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const shortDateUtc = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const formatDay = (day: number) => shortDateUtc.format(day * 86_400_000);
+const formatDayKey = (key: string) => formatDay(dayIndex(key));
+
+const RANGES = [
+  { days: 30, label: '30 j' },
+  { days: 90, label: '90 j' },
+  { days: 0, label: 'Tout' },
+] as const;
+
+type Metric = 'oneRepMax' | 'maxWeight' | 'tonnage' | 'bestReps' | 'bestDuration';
+
+const METRICS: Record<Metric, { label: string; format: (v: number) => string }> = {
+  oneRepMax: { label: '1RM est.', format: (v) => `${formatKg(Math.round(v * 10) / 10)} kg` },
+  maxWeight: { label: 'Charge', format: (v) => `${formatKg(v)} kg` },
+  tonnage: { label: 'Tonnage', format: (v) => `${formatKg(Math.round(v))} kg` },
+  bestReps: { label: 'Reps', format: (v) => `${v} reps` },
+  bestDuration: { label: 'Durée', format: (v) => formatDuration(v) },
+};
+
+const METRICS_BY_TRACKING: Record<TrackingMode, readonly Metric[]> = {
+  'weight-reps': ['oneRepMax', 'maxWeight', 'tonnage'],
+  reps: ['bestReps'],
+  duration: ['bestDuration'],
+};
+
+function formatRecord(kind: RecordKind, value: number): string {
+  switch (kind) {
+    case 'oneRepMax':
+      return `${formatKg(Math.round(value * 10) / 10)} kg`;
+    case 'maxWeight':
+    case 'setVolume':
+      return `${formatKg(value)} kg`;
+    case 'maxReps':
+      return `${value} reps`;
+    case 'maxDuration':
+      return formatDuration(value);
+  }
+}
+
+// ───────────────────────────── Biométrie ─────────────────────────────
+
+function BodyMetricRow({ metric }: { metric: BodyMetric }) {
+  const confirm = useTwoStepConfirm();
+  return (
+    <li className="list-row list-row--static">
+      <span className="list-row-main">
+        <span className="list-row-title num">{formatKg(metric.weightKg)} kg</span>
+        <span className="list-row-sub num">{formatDayKey(metric.date)}</span>
+      </span>
+      <button
+        type="button"
+        className={`icon-btn ${confirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
+        onClick={() => confirm.trigger(() => void deleteBodyMetric(metric.id))}
+        aria-label={confirm.armed ? 'Confirmer la suppression' : `Supprimer la mesure du ${formatDayKey(metric.date)}`}
+      >
+        <Trash2 size={18} />
+      </button>
+    </li>
+  );
+}
+
+function BodyweightSection({ targetKg }: { targetKg: number | null }) {
+  const metrics = useLiveQuery(getBodyMetrics, []);
+  const [draft, setDraft] = useState<number | null>(null);
+  const [range, setRange] = useState<number>(90);
+
+  const today = toDayKey(Date.now());
+  const todayMetric = metrics?.find((m) => m.date === today);
+  const latest = metrics?.[metrics.length - 1];
+  const value = draft ?? todayMetric?.weightKg ?? latest?.weightKg ?? 70;
+  const gap = weightGap(latest?.weightKg ?? null, targetKg);
+
+  const points = useMemo(() => rollingAverage(metrics ?? []), [metrics]);
+  const visible = range > 0 ? points.filter((p) => p.day > dayIndex(today) - range) : points;
+
+  async function save() {
+    await saveBodyMetric(today, value);
+    setDraft(null);
+  }
+
+  return (
+    <div className="section">
+      <h2 className="section-title">Poids de corps</h2>
+      <div className="panel">
+        <div className="panel-pad bio-head">
+          <div>
+            <span className="bio-current num">{latest ? `${formatKg(latest.weightKg)} kg` : '—'}</span>
+            <span className="muted bio-sub num">
+              {latest ? formatDayKey(latest.date) : 'Aucune mesure'}
+              {targetKg !== null && ` · objectif ${formatKg(targetKg)} kg`}
+            </span>
+          </div>
+          {gap !== null && (
+            <span className={`bio-gap num${gap === 0 ? ' bio-gap--reached' : ''}`}>
+              {gap === 0 ? 'Objectif atteint' : `${gap > 0 ? '+' : '−'}${formatKg(Math.abs(gap))} kg`}
+            </span>
+          )}
+        </div>
+
+        <div className="panel-pad bio-entry">
+          <Stepper label="Poids du jour" unit="kg · aujourd'hui" value={value} step={0.1} decimals={1} max={400} onChange={setDraft} />
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            onClick={() => void save()}
+            disabled={todayMetric !== undefined && todayMetric.weightKg === value}
+          >
+            {todayMetric ? 'Mettre à jour' : 'Enregistrer'}
+          </button>
+        </div>
+
+        <div className="panel-pad bio-chart">
+          <div className="segmented" role="group" aria-label="Période">
+            {RANGES.map((r) => (
+              <button key={r.days} type="button" className="segment" aria-pressed={range === r.days} onClick={() => setRange(r.days)}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <ProgressChart
+            ariaLabel="Courbe du poids de corps"
+            series={[
+              { id: 'daily', points: visible.map((p) => ({ x: p.day, y: p.weightKg })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
+              { id: 'average', points: visible.map((p) => ({ x: p.day, y: p.average })), color: COLORS.blue, strokeWidth: 2.5 },
+            ]}
+            interactiveSeriesId="average"
+            target={targetKg !== null ? { y: targetKg, color: COLORS.green, label: 'Objectif' } : null}
+            formatY={(y) => `${formatKg(Math.round(y * 10) / 10)}`}
+            formatX={formatDay}
+          />
+          <ul className="chart-legend">
+            <li>
+              <span className="legend-line" style={{ background: COLORS.grey }} />
+              Mesures
+            </li>
+            <li>
+              <span className="legend-line legend-line--thick" style={{ background: COLORS.blue }} />
+              Moyenne 7 j
+            </li>
+            {targetKg !== null && (
+              <li>
+                <span className="legend-line legend-line--dashed" style={{ color: COLORS.green }} />
+                Objectif
+              </li>
+            )}
+          </ul>
+        </div>
+
+        {metrics && metrics.length > 0 && (
+          <ul className="list list--bordered">
+            {[...metrics]
+              .reverse()
+              .slice(0, 5)
+              .map((m) => (
+                <BodyMetricRow key={m.id} metric={m} />
+              ))}
+          </ul>
+        )}
+      </div>
+      {targetKg === null && <p className="section-note">Définissez un objectif de poids dans Réglages.</p>}
+    </div>
+  );
+}
+
+// ───────────────────────────── Performances ─────────────────────────────
+
+function PerformanceSection() {
+  const exercises = useLiveQuery(getExercises, []);
+  const trained = useLiveQuery(async () => {
+    const workouts = await getFinishedWorkouts();
+    const sets = await getSetsForWorkouts(workouts.map((w) => w.id));
+    const lastUse = new Map<string, number>();
+    for (const s of sets) {
+      if (s.completed) lastUse.set(s.exerciseId, Math.max(lastUse.get(s.exerciseId) ?? 0, s.completedAt ?? 0));
+    }
+    return lastUse;
+  }, []);
+
+  const options = useMemo(
+    () => (exercises ?? []).filter((e) => trained?.has(e.id)).sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    [exercises, trained],
+  );
+  const mostRecentId = useMemo(() => {
+    let best: string | null = null;
+    let time = -1;
+    for (const [id, t] of trained ?? []) {
+      if (t > time) {
+        time = t;
+        best = id;
+      }
+    }
+    return best;
+  }, [trained]);
+
+  const [exerciseId, setExerciseId] = useState<string | null>(null);
+  const selectedId = exerciseId ?? mostRecentId;
+  const exercise = options.find((e) => e.id === selectedId);
+  const tracking = exercise?.tracking ?? 'weight-reps';
+
+  const sessions = useLiveQuery(async () => (selectedId ? getExerciseHistory(selectedId) : []), [selectedId]);
+  const points: ProgressPoint[] = useMemo(() => exerciseProgression(sessions ?? []), [sessions]);
+  const summary = summarizeProgression(points);
+  const records = useMemo(
+    () => computePersonalRecords((sessions ?? []).flatMap((s) => s.sets), tracking),
+    [sessions, tracking],
+  );
+
+  const metrics = METRICS_BY_TRACKING[tracking];
+  const [metric, setMetric] = useState<Metric>('oneRepMax');
+  useEffect(() => {
+    if (!metrics.includes(metric)) setMetric(metrics[0] ?? 'oneRepMax');
+  }, [metrics, metric]);
+  const activeMetric = metrics.includes(metric) ? metric : (metrics[0] ?? 'oneRepMax');
+
+  if (options.length === 0) {
+    return (
+      <div className="section">
+        <h2 className="section-title">Performances</h2>
+        <div className="panel empty">
+          <p className="muted">Terminez une séance pour suivre votre progression.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const kpis =
+    tracking === 'weight-reps'
+      ? [
+          { label: '1RM est. max', value: METRICS.oneRepMax.format(summary.bestOneRepMax) },
+          { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` },
+          { label: 'Tonnage total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` },
+        ]
+      : [
+          {
+            label: tracking === 'reps' ? 'Reps max' : 'Durée max',
+            value:
+              tracking === 'reps'
+                ? String(Math.max(0, ...points.map((p) => p.bestReps)))
+                : formatDuration(Math.max(0, ...points.map((p) => p.bestDuration))),
+          },
+          { label: 'Séances', value: String(summary.sessions) },
+          { label: 'Tonnage total', value: summary.totalTonnage > 0 ? `${formatKg(Math.round(summary.totalTonnage))} kg` : '—' },
+        ];
+
+  return (
+    <div className="section">
+      <h2 className="section-title">Performances</h2>
+      <select className="select" value={selectedId ?? ''} onChange={(e) => setExerciseId(e.target.value)} aria-label="Exercice">
+        {options.map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.name}
+          </option>
+        ))}
+      </select>
+
+      <div className="panel kpis">
+        {kpis.map((k) => (
+          <div key={k.label} className="kpi">
+            <span className="kpi-value num">{k.value}</span>
+            <span className="kpi-label">{k.label}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="panel panel-pad bio-chart">
+        {metrics.length > 1 && (
+          <div className="segmented" role="group" aria-label="Indicateur">
+            {metrics.map((m) => (
+              <button key={m} type="button" className="segment" aria-pressed={activeMetric === m} onClick={() => setMetric(m)}>
+                {METRICS[m].label}
+              </button>
+            ))}
+          </div>
+        )}
+        <ProgressChart
+          ariaLabel={`Progression ${METRICS[activeMetric].label}`}
+          series={[
+            {
+              id: activeMetric,
+              points: points.map((p) => ({ x: p.date, y: p[activeMetric] })),
+              color: COLORS.blue,
+              strokeWidth: 2.5,
+              showDots: true,
+            },
+          ]}
+          formatY={METRICS[activeMetric].format}
+          formatX={(x) => shortDate.format(x)}
+        />
+      </div>
+
+      {records.length > 0 && (
+        <ul className="panel list">
+          {records.map((r) => (
+            <li key={r.kind} className="list-row list-row--static">
+              <span className="pr-badge">PR</span>
+              <span className="list-row-main">
+                <span className="list-row-title">{RECORD_LABELS[r.kind]}</span>
+                <span className="list-row-sub num">{r.achievedAt ? shortDate.format(r.achievedAt) : '—'}</span>
+              </span>
+              <span className="list-row-value num">{formatRecord(r.kind, r.value)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function ProgressionView({ settings }: { settings: AppSettings }) {
+  return (
+    <section className="view">
+      <header className="view-header">
+        <h1 className="title">Progression</h1>
+      </header>
+      <BodyweightSection targetKg={settings.targetWeightKg} />
+      <PerformanceSection />
+    </section>
+  );
+}

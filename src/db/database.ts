@@ -7,6 +7,7 @@ import {
   SUPPORTED_EXPORT_VERSIONS,
   TRACKING_MODES,
   type AppSettings,
+  type BodyMetric,
   type Exercise,
   type ExportPayload,
   type MuscleGroup,
@@ -31,6 +32,7 @@ export class TrackLabDB extends Dexie {
   declare workouts: Table<Workout, string>;
   declare sets: Table<WorkoutSet, string>;
   declare settings: Table<SettingsEntry, string>;
+  declare bodyMetrics: Table<BodyMetric, string>;
 
   constructor(name = 'tracklab') {
     super(name);
@@ -59,8 +61,30 @@ export class TrackLabDB extends Dexie {
             exercise.muscles = normalizeMuscleIds(Array.isArray(exercise.muscles) ? exercise.muscles : []);
           }),
       );
+
+    // v3 (TrackLab 3.0) : ajout de la table bodyMetrics. Les tables existantes sont
+    // redéclarées à l'identique (aucune modification, aucune donnée touchée).
+    this.version(3).stores({
+      exercises: 'id, name, category, *muscles',
+      workouts: 'id, startedAt',
+      sets: 'id, workoutId, exerciseId, completedAt',
+      settings: 'key',
+      bodyMetrics: 'id, &date',
+    });
   }
 }
+
+/** Jour local `YYYY-MM-DD` d'un horodatage. */
+export function toDayKey(timestamp: number): string {
+  const d = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const isDayKey = (v: unknown): v is string => typeof v === 'string' && DAY_KEY_RE.test(v);
+
+const clampWeight = (kg: number): number => Math.round(Math.min(400, Math.max(20, kg)) * 10) / 10;
 
 /**
  * Convertit une liste d'identifiants musculaires (V1 ou V2) vers les identifiants V2,
@@ -86,6 +110,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   restSeconds: 90,
   vibration: true,
   sound: true,
+  targetWeightKg: null,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -100,6 +125,10 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
         : DEFAULT_SETTINGS.restSeconds,
     vibration: typeof value?.vibration === 'boolean' ? value.vibration : DEFAULT_SETTINGS.vibration,
     sound: typeof value?.sound === 'boolean' ? value.sound : DEFAULT_SETTINGS.sound,
+    targetWeightKg:
+      typeof value?.targetWeightKg === 'number' && Number.isFinite(value.targetWeightKg)
+        ? clampWeight(value.targetWeightKg)
+        : null,
   };
 }
 
@@ -174,13 +203,36 @@ export async function getRecentCompletedSets(sinceMs: number): Promise<WorkoutSe
   return sets.filter((s) => s.completed);
 }
 
+/** Toutes les séries validées d'un exercice (séance en cours comprise), par date de validation. */
+export async function getCompletedSetsForExercise(exerciseId: string): Promise<WorkoutSet[]> {
+  const sets = await db.sets
+    .where('exerciseId')
+    .equals(exerciseId)
+    .filter((s) => s.completed)
+    .toArray();
+  return sets.sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0) || a.order - b.order);
+}
+
+/** Mesures de poids de corps, de la plus ancienne à la plus récente. */
+export async function getBodyMetrics(): Promise<BodyMetric[]> {
+  return db.bodyMetrics.orderBy('date').toArray();
+}
+
+/** Dernière mesure de poids de corps connue. */
+export async function getLatestBodyMetric(): Promise<BodyMetric | undefined> {
+  return db.bodyMetrics.orderBy('date').last();
+}
+
 /** Fatigue musculaire à l'instant `now` (fenêtre glissante de 7 jours). */
 export async function getMuscleFatigue(now: number = Date.now()): Promise<MuscleFatigueMap> {
-  const [sets, exercises] = await Promise.all([
+  const [sets, exercises, latest] = await Promise.all([
     getRecentCompletedSets(now - FATIGUE_WINDOW_HOURS * 3_600_000),
     db.exercises.toArray(),
+    getLatestBodyMetric(),
   ]);
-  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now);
+  // V3 : le vrai poids de corps remplace la valeur par défaut pour les exercices au poids du corps.
+  const options = latest ? { bodyweightKg: latest.weightKg } : {};
+  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, options);
 }
 
 export async function getSettings(): Promise<AppSettings> {
@@ -299,17 +351,38 @@ export async function deleteWorkout(workoutId: string): Promise<void> {
   });
 }
 
-export async function saveSettings(settings: AppSettings): Promise<void> {
+/** Enregistre les réglages (les champs absents reprennent leur valeur par défaut). */
+export async function saveSettings(settings: Partial<AppSettings>): Promise<void> {
   await db.settings.put({ key: 'app', value: sanitizeSettings(settings) });
+}
+
+/**
+ * Enregistre le poids du jour `date` : met à jour la mesure existante de ce jour
+ * ou en crée une (une mesure par jour au plus).
+ */
+export async function saveBodyMetric(date: string, weightKg: number, note = ''): Promise<BodyMetric> {
+  if (!isDayKey(date)) throw new Error(`Date invalide : ${date}`);
+  if (!Number.isFinite(weightKg)) throw new Error('Poids invalide');
+  return db.transaction('rw', db.bodyMetrics, async () => {
+    const existing = await db.bodyMetrics.where('date').equals(date).first();
+    const metric: BodyMetric = { id: existing?.id ?? newId(), date, weightKg: clampWeight(weightKg), note: note.trim() };
+    await db.bodyMetrics.put(metric);
+    return metric;
+  });
+}
+
+export async function deleteBodyMetric(id: string): Promise<void> {
+  await db.bodyMetrics.delete(id);
 }
 
 // ───────────────────────────── Export / import JSON ─────────────────────────────
 
 export async function exportAll(): Promise<ExportPayload> {
-  const [exercises, workouts, sets, settings] = await Promise.all([
+  const [exercises, workouts, sets, bodyMetrics, settings] = await Promise.all([
     db.exercises.toArray(),
     db.workouts.toArray(),
     db.sets.toArray(),
+    getBodyMetrics(),
     getSettings(),
   ]);
   return {
@@ -319,6 +392,7 @@ export async function exportAll(): Promise<ExportPayload> {
     exercises,
     workouts,
     sets,
+    bodyMetrics,
     settings,
   };
 }
@@ -331,13 +405,17 @@ export async function importAll(
   payload: ExportPayload,
   mode: 'replace' | 'merge' = 'replace',
 ): Promise<void> {
-  await db.transaction('rw', db.exercises, db.workouts, db.sets, db.settings, async () => {
+  await db.transaction('rw', [db.exercises, db.workouts, db.sets, db.settings, db.bodyMetrics], async () => {
     if (mode === 'replace') {
-      await Promise.all([db.exercises.clear(), db.workouts.clear(), db.sets.clear()]);
+      await Promise.all([db.exercises.clear(), db.workouts.clear(), db.sets.clear(), db.bodyMetrics.clear()]);
+    } else {
+      // Fusion : la mesure importée remplace celle du même jour (index unique sur date).
+      await db.bodyMetrics.where('date').anyOf(payload.bodyMetrics.map((m) => m.date)).delete();
     }
     await db.exercises.bulkPut(payload.exercises);
     await db.workouts.bulkPut(payload.workouts);
     await db.sets.bulkPut(payload.sets);
+    await db.bodyMetrics.bulkPut(payload.bodyMetrics);
     await db.settings.put({ key: 'app', value: sanitizeSettings(payload.settings) });
   });
 }
@@ -411,6 +489,13 @@ function parseSet(v: unknown, i: number): WorkoutSet {
   };
 }
 
+function parseBodyMetric(v: unknown, i: number): BodyMetric {
+  if (!isRecord(v)) fail(`mesure n° ${i + 1}`);
+  const { id, date, weightKg, note } = v;
+  if (!isNonEmptyString(id) || !isDayKey(date) || !isNumber(weightKg)) fail(`mesure n° ${i + 1}`);
+  return { id, date, weightKg: clampWeight(weightKg), note: typeof note === 'string' ? note : '' };
+}
+
 /** Valide un JSON importé et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
@@ -425,6 +510,11 @@ export function parseExportPayload(raw: unknown): ExportPayload {
   const exercises = raw.exercises.map(parseExercise);
   const workouts = raw.workouts.map(parseWorkout);
   const sets = raw.sets.map(parseSet);
+  // Les exports V1 / V2 n'ont pas de mesures corporelles.
+  const rawMetrics = raw.bodyMetrics;
+  if (rawMetrics !== undefined && !Array.isArray(rawMetrics)) fail('liste bodyMetrics invalide');
+  const bodyMetrics = (Array.isArray(rawMetrics) ? rawMetrics : []).map(parseBodyMetric);
+  if (new Set(bodyMetrics.map((m) => m.date)).size !== bodyMetrics.length) fail('deux mesures pour le même jour');
 
   const exerciseIds = new Set(exercises.map((e) => e.id));
   const workoutIds = new Set(workouts.map((w) => w.id));
@@ -441,6 +531,7 @@ export function parseExportPayload(raw: unknown): ExportPayload {
     exercises,
     workouts,
     sets,
+    bodyMetrics,
     settings: sanitizeSettings(isRecord(raw.settings) ? (raw.settings as Partial<AppSettings>) : undefined),
   };
 }

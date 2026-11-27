@@ -9,14 +9,23 @@
  *    validation manuelle de l'utilisateur dans l'UI.
  */
 import {
+  getBodyMetrics,
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
   getMuscleFatigue,
   getSetsForWorkouts,
 } from '../db/database';
-import type { Exercise, MuscleGroup, Workout, WorkoutSet } from '../types/workout';
+import type { BodyMetric, Exercise, MuscleGroup, Workout, WorkoutSet } from '../types/workout';
 import type { MuscleFatigue } from '../utils/muscleFatigue';
+import {
+  computePersonalRecords,
+  exerciseProgression,
+  rollingAverage,
+  type BodyweightPoint,
+  type PersonalRecord,
+  type ProgressPoint,
+} from '../utils/progression';
 
 export type FrozenList<T> = ReadonlyArray<Readonly<T>>;
 
@@ -32,6 +41,14 @@ export interface CopilotReadonlyAdapter {
   readonly getExerciseHistory: (exerciseId: string) => Promise<ReadonlyArray<ReadonlyExerciseSession>>;
   /** Fatigue musculaire (7 jours glissants) : instantané gelé, en lecture seule. */
   readonly getMuscleFatigue: (now?: number) => Promise<Readonly<Record<MuscleGroup, Readonly<MuscleFatigue>>>>;
+  /** V3 — progression séance par séance d'un exercice (1RM estimé, tonnage…). */
+  readonly getExerciseProgression: (exerciseId: string) => Promise<FrozenList<ProgressPoint>>;
+  /** V3 — records personnels d'un exercice. */
+  readonly getPersonalRecords: (exerciseId: string) => Promise<FrozenList<PersonalRecord>>;
+  /** V3 — mesures de poids de corps brutes. */
+  readonly getBodyMetrics: () => Promise<FrozenList<BodyMetric>>;
+  /** V3 — poids de corps lissé (moyenne glissante 7 jours). */
+  readonly getBodyweightTrend: () => Promise<FrozenList<BodyweightPoint>>;
 }
 
 /** Une suggestion n'est jamais appliquée automatiquement. */
@@ -65,4 +82,13 @@ export const copilotReadonlyAdapter: CopilotReadonlyAdapter = Object.freeze({
     for (const entry of Object.values(fatigue)) Object.freeze(entry);
     return Object.freeze(fatigue);
   },
+  getExerciseProgression: async (exerciseId: string) =>
+    freezeList(exerciseProgression(await getExerciseHistory(exerciseId))),
+  getPersonalRecords: async (exerciseId: string) => {
+    const [sessions, exercises] = await Promise.all([getExerciseHistory(exerciseId), getExercises()]);
+    const tracking = exercises.find((e) => e.id === exerciseId)?.tracking ?? 'weight-reps';
+    return freezeList(computePersonalRecords(sessions.flatMap((s) => s.sets), tracking));
+  },
+  getBodyMetrics: async () => freezeList(await getBodyMetrics()),
+  getBodyweightTrend: async () => freezeList(rollingAverage(await getBodyMetrics())),
 });

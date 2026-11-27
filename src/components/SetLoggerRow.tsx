@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Minus, Plus, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
 import { formatKg, formatSetSummary } from '../utils/metrics';
+import { RECORD_LABELS, type RecordKind } from '../utils/progression';
 
 /**
  * Confirmation en deux touches sur le même bouton (pas de modale).
@@ -29,7 +30,7 @@ export function useTwoStepConfirm(timeoutMs = 3000) {
   return { armed, trigger, reset };
 }
 
-interface StepperProps {
+export interface StepperProps {
   label: string;
   unit: string;
   value: number;
@@ -39,7 +40,7 @@ interface StepperProps {
   onChange: (value: number) => void;
 }
 
-function Stepper({ label, unit, value, step, decimals, max, onChange }: StepperProps) {
+export function Stepper({ label, unit, value, step, decimals, max, onChange }: StepperProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (v: number) => Math.min(max, Math.max(0, Number(v.toFixed(decimals))));
   const formatted = decimals > 0 ? formatKg(value) : String(value);
@@ -90,10 +91,12 @@ interface SetLoggerRowProps {
   onChange: (patch: SetPatch) => void;
   onToggleComplete: () => void;
   onDelete: () => void;
+  /** Records battus par cette série (badge PR). */
+  records?: readonly RecordKind[] | undefined;
 }
 
 /** Saisie rapide d'une série, pensée pour le pouce : gros boutons ±, validation pleine largeur. */
-export function SetLoggerRow({ set, index, tracking, previous, onChange, onToggleComplete, onDelete }: SetLoggerRowProps) {
+export function SetLoggerRow({ set, index, tracking, previous, onChange, onToggleComplete, onDelete, records }: SetLoggerRowProps) {
   const [expanded, setExpanded] = useState(!set.completed);
   const deleteConfirm = useTwoStepConfirm();
 
@@ -106,6 +109,11 @@ export function SetLoggerRow({ set, index, tracking, previous, onChange, onToggl
         <button type="button" className="set-summary num" onClick={() => setExpanded(true)} aria-label={`Modifier la série ${index + 1}`}>
           {formatSetSummary(set, tracking)}
         </button>
+        {records && records.length > 0 && (
+          <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
+            PR
+          </span>
+        )}
         <button type="button" className="check-btn" aria-pressed={set.completed} onClick={onToggleComplete} aria-label="Annuler la validation">
           <Check size={24} strokeWidth={3} />
         </button>

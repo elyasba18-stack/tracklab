@@ -945,6 +945,208 @@ button.list-row:active {
   gap: 6px;
 }
 
+/* ───────────── Progression & biométrie (V3) ───────────── */
+.bio-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bio-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bio-current {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.bio-sub {
+  font-size: 14px;
+}
+
+.bio-gap {
+  flex: none;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.bio-gap--reached {
+  color: var(--green);
+}
+
+.bio-entry,
+.bio-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: var(--border);
+}
+
+.panel > .bio-chart:first-child {
+  border-top: 0;
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chart-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.chart-readout-value {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.chart-readout-date {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+.chart-grid {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.chart-label {
+  fill: var(--text-2);
+  font-size: 10px;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-label--target {
+  font-weight: 600;
+}
+
+.chart-target {
+  stroke-width: 1.2;
+  stroke-dasharray: 4 4;
+}
+
+.chart-line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-cursor {
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 1;
+}
+
+.chart-focus {
+  fill: var(--bg);
+  stroke-width: 2.5;
+}
+
+.chart-empty {
+  padding: 32px 0;
+  text-align: center;
+  font-size: 15px;
+}
+
+.chart-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-line {
+  width: 16px;
+  height: 1.5px;
+  border-radius: 1px;
+}
+
+.legend-line--thick {
+  height: 3px;
+}
+
+.legend-line--dashed {
+  height: 0;
+  border-top: 1.5px dashed currentColor;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 12px;
+  min-width: 0;
+}
+
+.kpi + .kpi {
+  border-left: var(--border);
+}
+
+.kpi-value {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.pr-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 199, 89, 0.5);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
 /* ───────────── Barre d'onglets (seule couche en verre : elle recouvre le contenu) ───────────── */
 .tabbar {
   position: fixed;

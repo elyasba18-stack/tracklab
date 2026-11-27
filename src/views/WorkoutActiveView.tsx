@@ -7,6 +7,7 @@ import {
   deleteSet,
   finishWorkout,
   getActiveWorkout,
+  getCompletedSetsForExercise,
   getExercises,
   getLastPerformance,
   getSetsForWorkout,
@@ -24,6 +25,7 @@ import {
   tonnageByExercise,
   totalVolume,
 } from '../utils/metrics';
+import { markRecordSets, type RecordKind } from '../utils/progression';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
@@ -74,6 +76,21 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     }
     return result;
   }, [groupKey, workout?.id]);
+
+  // Records : historique complet + séries validées de la séance, re-évalué à chaque validation.
+  const completedByExercise = useLiveQuery(async () => {
+    const result = new Map<string, WorkoutSet[]>();
+    for (const id of groupKey ? groupKey.split('|') : []) result.set(id, await getCompletedSetsForExercise(id));
+    return result;
+  }, [groupKey]);
+  const recordSets = useMemo(() => {
+    const result = new Map<string, RecordKind[]>();
+    for (const [id, list] of completedByExercise ?? []) {
+      const tracking = exerciseById.get(id)?.tracking ?? 'weight-reps';
+      for (const [setId, kinds] of markRecordSets(list, tracking)) result.set(setId, kinds);
+    }
+    return result;
+  }, [completedByExercise, exerciseById]);
 
   if (workout === undefined) return <section className="view" />;
 
@@ -179,6 +196,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 index={i}
                 tracking={tracking}
                 previous={prev[i]}
+                records={recordSets.get(set.id)}
                 onChange={(patch) => void updateSet(set.id, patch)}
                 onToggleComplete={() => void handleToggle(set)}
                 onDelete={() => void deleteSet(set.id)}

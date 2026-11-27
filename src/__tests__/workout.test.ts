@@ -8,6 +8,8 @@ import {
   exportAll,
   finishWorkout,
   getActiveWorkout,
+  getBodyMetrics,
+  getCompletedSetsForExercise,
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
@@ -18,12 +20,24 @@ import {
   importAll,
   normalizeMuscleIds,
   parseExportPayload,
+  saveBodyMetric,
   saveSettings,
   startWorkout,
   syncSeedExercises,
+  toDayKey,
   TrackLabDB,
   updateSet,
 } from '../db/database';
+import {
+  computePersonalRecords,
+  dayIndex,
+  estimateOneRepMax,
+  exerciseProgression,
+  markRecordSets,
+  rollingAverage,
+  summarizeProgression,
+  weightGap,
+} from '../utils/progression';
 import { SEED_EXERCISES } from '../db/seed';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
@@ -216,7 +230,7 @@ describe('persistance IndexedDB', () => {
   it('enregistre les réglages en bornant les valeurs', async () => {
     expect((await getSettings()).restSeconds).toBe(90);
     await saveSettings({ restSeconds: 5000, vibration: false, sound: true });
-    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true });
+    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null });
   });
 });
 
@@ -243,7 +257,7 @@ describe('export / import JSON', () => {
     expect(sortById(restored.exercises)).toEqual(sortById(exported.exercises));
     expect(sortById(restored.workouts)).toEqual(sortById(exported.workouts));
     expect(sortById(restored.sets)).toEqual(sortById(exported.sets));
-    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false });
+    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null });
   });
 
   it('le mode « replace » efface les données absentes du fichier', async () => {
@@ -331,7 +345,7 @@ describe('copilote en lecture seule', () => {
 
 // ───────────────────────────── V2 : migration & référentiel musculaire ─────────────────────────────
 
-describe('migration Dexie v1 → v2', () => {
+describe('migration Dexie v1 → dernière version', () => {
   it('conserve toutes les données V1 et convertit les identifiants musculaires', async () => {
     const name = `tracklab-migration-${crypto.randomUUID()}`;
     const legacy = new Dexie(name);
@@ -365,7 +379,7 @@ describe('migration Dexie v1 → v2', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(2);
+      expect(upgraded.verno).toBe(3);
       expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
       expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs'] });
       expect(await upgraded.workouts.get('w1')).toEqual(v1Workout);
@@ -395,7 +409,7 @@ describe('migration Dexie v1 → v2', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(2);
+    expect(payload.schemaVersion).toBe(3);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -551,5 +565,226 @@ describe('fatigue musculaire', () => {
     const fatigue = await getMuscleFatigue();
     expect(fatigue.quads.percent).toBe(20);
     expect(fatigue.quads.lastWorkoutId).toBe(workout.id);
+  });
+});
+
+// ───────────────────────────── V3 : progression & biométrie ─────────────────────────────
+
+describe('1RM estimé (Epley)', () => {
+  it('applique w × (1 + r / 30) avec garde-fous', () => {
+    expect(estimateOneRepMax(100, 10)).toBe(133.33);
+    expect(estimateOneRepMax(60, 5)).toBe(70);
+    expect(estimateOneRepMax(140, 1)).toBe(140); // 1 rép. = charge réelle
+    expect(estimateOneRepMax(0, 15)).toBe(0); // poids du corps pur
+    expect(estimateOneRepMax(80, 0)).toBe(0);
+    expect(estimateOneRepMax(-10, 5)).toBe(0);
+    expect(estimateOneRepMax(Number.NaN, 5)).toBe(0);
+  });
+});
+
+describe('records personnels', () => {
+  const at = (minutes: number, weightKg: number, reps: number, extra: Partial<WorkoutSet> = {}) =>
+    makeSet({ weightKg, reps, completedAt: minutes * 60_000, order: minutes, ...extra });
+
+  it('calcule meilleur 1RM, charge max et meilleur volume sur une série', () => {
+    const sets = [at(1, 100, 5, { id: 'a' }), at(2, 90, 10, { id: 'b' }), at(3, 110, 1, { id: 'c' })];
+    expect(computePersonalRecords(sets, 'weight-reps')).toEqual([
+      { kind: 'oneRepMax', value: 120, setId: 'b', workoutId: 'w1', achievedAt: 120_000 },
+      { kind: 'maxWeight', value: 110, setId: 'c', workoutId: 'w1', achievedAt: 180_000 },
+      { kind: 'setVolume', value: 900, setId: 'b', workoutId: 'w1', achievedAt: 120_000 },
+    ]);
+    expect(computePersonalRecords([at(1, 0, 12)], 'reps').map((r) => [r.kind, r.value])).toEqual([['maxReps', 12]]);
+    expect(computePersonalRecords([], 'weight-reps')).toEqual([]);
+  });
+
+  it('marque PR une série qui bat un record établi (jamais la première, jamais une égalité)', () => {
+    const sets = [
+      at(1, 100, 5, { id: 'first' }), // rien à battre
+      at(2, 100, 5, { id: 'equal' }), // égalité
+      at(3, 102.5, 5, { id: 'heavier' }), // 1RM + charge + volume
+      at(4, 80, 8, { id: 'volume' }), // volume 640 > 512,5 seulement
+      at(5, 150, 5, { id: 'pending', completed: false }), // non validée
+    ];
+    const marks = markRecordSets(sets, 'weight-reps');
+    expect(marks.has('first')).toBe(false);
+    expect(marks.has('equal')).toBe(false);
+    expect(marks.get('heavier')).toEqual(['oneRepMax', 'maxWeight', 'setVolume']);
+    expect(marks.get('volume')).toEqual(['setVolume']);
+    expect(marks.has('pending')).toBe(false);
+  });
+
+  it('suit l’ordre chronologique de validation, pas l’ordre du tableau', () => {
+    const marks = markRecordSets([at(5, 120, 3, { id: 'late' }), at(1, 100, 3, { id: 'early' })], 'weight-reps');
+    expect(marks.has('late')).toBe(true);
+    expect(marks.has('early')).toBe(false);
+  });
+
+  it('détecte un PR en séance active depuis la base', async () => {
+    await syncSeedExercises();
+    await logWorkout('seed-bench-press', 80, 8);
+    const workout = await startWorkout();
+    const s1 = await addSet(workout.id, 'seed-bench-press', { weightKg: 80, reps: 8 });
+    const s2 = await addSet(workout.id, 'seed-bench-press', { weightKg: 85, reps: 8 });
+    await updateSet(s1.id, { completed: true });
+    await new Promise((r) => setTimeout(r, 2)); // validations à des instants distincts
+    await updateSet(s2.id, { completed: true });
+    const marks = markRecordSets(await getCompletedSetsForExercise('seed-bench-press'), 'weight-reps');
+    expect(marks.has(s1.id)).toBe(false); // égale le record, ne le bat pas
+    expect(marks.get(s2.id)).toEqual(['oneRepMax', 'maxWeight', 'setVolume']);
+  });
+});
+
+describe('séries temporelles', () => {
+  it('agrège 1RM estimé et tonnage par séance, dans l’ordre chronologique', () => {
+    const points = exerciseProgression([
+      { workout: { id: 'w2', startedAt: 2000 }, sets: [makeSet({ weightKg: 100, reps: 5 }), makeSet({ weightKg: 90, reps: 8 })] },
+      { workout: { id: 'w1', startedAt: 1000 }, sets: [makeSet({ weightKg: 80, reps: 10 })] },
+      { workout: { id: 'w0', startedAt: 500 }, sets: [makeSet({ weightKg: 80, reps: 10, completed: false })] },
+    ]);
+    expect(points.map((p) => p.workoutId)).toEqual(['w1', 'w2']);
+    expect(points[0]).toMatchObject({ oneRepMax: 106.67, maxWeight: 80, tonnage: 800 });
+    expect(points[1]).toMatchObject({ oneRepMax: 116.67, maxWeight: 100, tonnage: 1220 });
+    expect(summarizeProgression(points)).toEqual({ bestOneRepMax: 116.67, maxWeight: 100, totalTonnage: 2020, sessions: 2 });
+  });
+
+  it('lisse le poids de corps sur 7 jours calendaires', () => {
+    const points = rollingAverage([
+      { date: '2026-11-10', weightKg: 80 },
+      { date: '2026-11-01', weightKg: 82 },
+      { date: '2026-11-07', weightKg: 81 },
+      { date: '2026-11-08', weightKg: 79 },
+    ]);
+    expect(points.map((p) => p.date)).toEqual(['2026-11-01', '2026-11-07', '2026-11-08', '2026-11-10']);
+    // 01 → 07 : 6 jours d'écart (dans la fenêtre) ; 01 → 08 : 7 jours (hors fenêtre)
+    expect(points.map((p) => p.average)).toEqual([82, 81.5, 80, 80]);
+    expect(dayIndex('2026-11-08') - dayIndex('2026-11-01')).toBe(7);
+    expect(dayIndex('2026-03-30') - dayIndex('2026-03-29')).toBe(1); // changement d'heure sans effet
+  });
+
+  it('calcule l’écart à l’objectif', () => {
+    expect(weightGap(82.4, 80)).toBe(2.4);
+    expect(weightGap(78, 80)).toBe(-2);
+    expect(weightGap(80, 80)).toBe(0);
+    expect(weightGap(null, 80)).toBeNull();
+    expect(weightGap(80, null)).toBeNull();
+  });
+});
+
+describe('biométrie en base', () => {
+  it('migre une base v2 vers v3 sans toucher aux données', async () => {
+    const name = `tracklab-v2-${crypto.randomUUID()}`;
+    const v2 = new Dexie(name);
+    v2.version(1).stores({ exercises: 'id, name, category', workouts: 'id, startedAt', sets: 'id, workoutId, exerciseId', settings: 'key' });
+    v2.version(2).stores({
+      exercises: 'id, name, category, *muscles',
+      workouts: 'id, startedAt',
+      sets: 'id, workoutId, exerciseId, completedAt',
+      settings: 'key',
+    });
+    const exercise = { id: 'seed-dip', name: 'Dips', category: 'bodyweight', muscles: ['chest', 'triceps'], tracking: 'reps', isCustom: false, createdAt: 0 };
+    const workout = { id: 'w1', startedAt: 1000, endedAt: 2000 };
+    const set = { id: 's1', workoutId: 'w1', exerciseId: 'seed-dip', order: 0, weightKg: 0, reps: 12, durationSec: 0, completed: true, completedAt: 1500 };
+    await v2.table('exercises').add(exercise);
+    await v2.table('workouts').add(workout);
+    await v2.table('sets').add(set);
+    await v2.table('settings').put({ key: 'app', value: { restSeconds: 60, vibration: true, sound: false } });
+    v2.close();
+
+    const upgraded = new TrackLabDB(name);
+    await upgraded.open();
+    try {
+      expect(upgraded.verno).toBe(3);
+      expect(await upgraded.exercises.get('seed-dip')).toEqual(exercise);
+      expect(await upgraded.workouts.get('w1')).toEqual(workout);
+      expect(await upgraded.sets.get('s1')).toEqual(set);
+      expect(await upgraded.bodyMetrics.count()).toBe(0);
+      expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 60, vibration: true, sound: false });
+    } finally {
+      upgraded.close();
+      await Dexie.delete(name);
+    }
+  });
+
+  it('enregistre une mesure par jour (mise à jour du jour existant)', async () => {
+    const first = await saveBodyMetric('2026-11-20', 80.04);
+    const again = await saveBodyMetric('2026-11-20', 79.6, ' après footing ');
+    await saveBodyMetric('2026-11-18', 81);
+    expect(first.weightKg).toBe(80); // arrondi au dixième
+    expect(again.id).toBe(first.id);
+    expect(await getBodyMetrics()).toEqual([
+      expect.objectContaining({ date: '2026-11-18', weightKg: 81 }),
+      { id: first.id, date: '2026-11-20', weightKg: 79.6, note: 'après footing' },
+    ]);
+    await expect(saveBodyMetric('20/11/2026', 80)).rejects.toThrow(/Date invalide/);
+    expect(toDayKey(new Date(2026, 0, 5, 23, 30).getTime())).toBe('2026-01-05');
+  });
+
+  it('stocke l’objectif de poids dans les réglages', async () => {
+    await saveSettings({ restSeconds: 90, vibration: true, sound: true, targetWeightKg: 74.26 });
+    expect((await getSettings()).targetWeightKg).toBe(74.3);
+    await saveSettings({ ...(await getSettings()), targetWeightKg: null });
+    expect((await getSettings()).targetWeightKg).toBeNull();
+  });
+
+  it('inclut mesures et objectif dans l’export / import JSON', async () => {
+    await saveBodyMetric('2026-11-01', 82);
+    await saveBodyMetric('2026-11-02', 81.5);
+    await saveSettings({ restSeconds: 90, vibration: true, sound: true, targetWeightKg: 78 });
+    const json = JSON.stringify(await exportAll());
+    await Promise.all(db.tables.map((t) => t.clear()));
+
+    await importAll(parseExportPayload(JSON.parse(json)));
+    expect((await getBodyMetrics()).map((m) => [m.date, m.weightKg])).toEqual([
+      ['2026-11-01', 82],
+      ['2026-11-02', 81.5],
+    ]);
+    expect((await getSettings()).targetWeightKg).toBe(78);
+  });
+
+  it('importe un export V1 / V2 sans mesures et rejette les mesures invalides', () => {
+    const base = { app: 'TrackLab', exercises: [], workouts: [], sets: [] };
+    expect(parseExportPayload({ ...base, schemaVersion: 2 }).bodyMetrics).toEqual([]);
+    expect(parseExportPayload({ ...base, schemaVersion: 1, settings: { restSeconds: 60 } }).settings.targetWeightKg).toBeNull();
+    expect(() => parseExportPayload({ ...base, schemaVersion: 3, bodyMetrics: [{ id: 'x', date: '2026-13', weightKg: 80 }] })).toThrow(
+      /mesure/,
+    );
+    expect(() =>
+      parseExportPayload({
+        ...base,
+        schemaVersion: 3,
+        bodyMetrics: [
+          { id: 'a', date: '2026-11-01', weightKg: 80 },
+          { id: 'b', date: '2026-11-01', weightKg: 81 },
+        ],
+      }),
+    ).toThrow(/même jour/);
+  });
+
+  it('utilise le vrai poids de corps dans la fatigue des exercices au poids du corps', async () => {
+    await syncSeedExercises();
+    const workout = await startWorkout();
+    const set = await addSet(workout.id, 'seed-dip', { weightKg: 0, reps: 20 });
+    await updateSet(set.id, { completed: true });
+    const before = (await getMuscleFatigue()).chest.percent; // 70 kg par défaut
+    await saveBodyMetric(toDayKey(Date.now()), 100);
+    expect((await getMuscleFatigue()).chest.percent).toBeGreaterThan(before);
+  });
+
+  it('expose progression, records et biométrie au copilote, gelés', async () => {
+    await syncSeedExercises();
+    await logWorkout('seed-bench-press', 80, 8);
+    await saveBodyMetric('2026-11-01', 82);
+    const progression = await copilotReadonlyAdapter.getExerciseProgression('seed-bench-press');
+    const records = await copilotReadonlyAdapter.getPersonalRecords('seed-bench-press');
+    const metrics = await copilotReadonlyAdapter.getBodyMetrics();
+    const trend = await copilotReadonlyAdapter.getBodyweightTrend();
+    expect(progression).toHaveLength(1);
+    expect(records.map((r) => r.kind)).toEqual(['oneRepMax', 'maxWeight', 'setVolume']);
+    expect(metrics[0]?.weightKg).toBe(82);
+    expect(trend[0]?.average).toBe(82);
+    for (const list of [progression, records, metrics, trend]) {
+      expect(Object.isFrozen(list)).toBe(true);
+      expect(Object.isFrozen(list[0])).toBe(true);
+    }
   });
 });
