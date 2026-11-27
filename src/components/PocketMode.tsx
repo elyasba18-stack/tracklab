@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
- * Mode Poche OLED (V8.1) : écran noir pur (pixels AMOLED éteints) pendant la course,
+ * Mode Poche (V8.1) : écran noir pur (pixels AMOLED éteints) pendant la course,
  * Wake Lock conservé pour que le GPS continue, et verrouillage tactile contre les
  * appuis accidentels. Déverrouillage : double-tap, ou glisser vers le haut.
  */
@@ -30,7 +30,7 @@ export function PocketMode({ chrono, distance, onExit }: { chrono: string; dista
       className="pocket"
       role="dialog"
       aria-modal="true"
-      aria-label="Mode Poche OLED : écran verrouillé. Double-taper ou glisser vers le haut pour déverrouiller."
+      aria-label="Mode Poche : écran verrouillé. Double-taper ou glisser vers le haut pour déverrouiller."
       tabIndex={-1}
       onPointerDown={(e) => {
         startY.current = e.clientY;

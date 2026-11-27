@@ -2776,7 +2776,7 @@ button.list-row:active {
   gap: 8px;
 }
 
-/* ───────────── V8.1 : Mode Poche OLED ───────────── */
+/* ───────────── V8.1 : Mode Poche ───────────── */
 .pocket {
   position: fixed;
   inset: 0;

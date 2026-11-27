@@ -15,7 +15,7 @@ import { finishRun, pauseRun, resetRun, resumeRun, runElapsedSec, startRun, useR
 
 /**
  * Onglet Parcours (V8, V8.1) : carte sombre centrée sur l'utilisateur, tracé manuel de
- * boucles, course suivie au GPS (écran maintenu allumé, Mode Poche OLED) et synthèse
+ * boucles, course suivie au GPS (écran maintenu allumé, Mode Poche) et synthèse
  * télémétrique (vitesse moyenne / de pointe, tracé coloré, graphique vitesse / temps).
  * Positions et tracés restent sur l'appareil ; seules les tuiles de carte sont téléchargées.
  */
@@ -326,11 +326,11 @@ export function RouteView() {
         />
         {running && !bannerHidden && (
           <div className="gps-banner glass" role="status">
-            <p className="gps-banner-text">Gardez votre écran allumé pour un suivi GPS continu (activez le Mode Poche OLED dans votre poche).</p>
+            <p className="gps-banner-text">Gardez votre écran allumé pour un suivi GPS continu (activez le Mode Poche dans votre poche).</p>
             {run.screenLock === 'unavailable' && <p className="gps-banner-note">Maintien de l’écran indisponible sur cet appareil : laissez-le allumé.</p>}
             <div className="gps-banner-actions">
               <button type="button" className="btn btn-primary btn-compact" onClick={() => setPocket(true)}>
-                <MoonStar size={18} aria-hidden="true" /> Mode Poche OLED
+                <MoonStar size={18} aria-hidden="true" /> Mode Poche
               </button>
               <button type="button" className="icon-btn icon-btn--plain" onClick={() => setBannerHidden(true)} aria-label="Masquer ce conseil">
                 <X size={20} />
@@ -450,7 +450,7 @@ export function RouteView() {
                 </button>
               </div>
               <button type="button" className="btn btn-ghost btn-block" onClick={() => setPocket(true)}>
-                <MoonStar size={18} aria-hidden="true" /> Mode Poche OLED
+                <MoonStar size={18} aria-hidden="true" /> Mode Poche
               </button>
             </>
           )}
