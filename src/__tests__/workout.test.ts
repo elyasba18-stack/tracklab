@@ -1888,3 +1888,41 @@ describe('modèles personnels & carnet rétroactif', () => {
     expect(parseExportPayload(v6).workouts.find((w) => w.id === workout.id)?.title).toBeNull();
   });
 });
+
+// ───────────────────────────── V7.1 : circuits ─────────────────────────────
+
+describe('modèles en circuit', () => {
+  const item = (exerciseId: string, circuit: boolean, restSec = 90) => ({
+    exerciseId, sets: 3, repsMin: 10, repsMax: 15, durationSec: null, distanceMeters: null, restSec, circuit,
+  });
+
+  it('enchaîne les exercices sans repos, repos en fin de tour, jamais de lien après le dernier', async () => {
+    await syncSeedExercises();
+    const saved = await saveTemplate({
+      name: 'Circuit poids du corps',
+      environment: 'outdoor',
+      estimatedMinutes: 25,
+      items: [item('seed-push-up', true, 60), item('seed-air-squat', true, 60), item('seed-pull-up', true, 120)],
+    });
+    expect(saved.items.map((i) => [i.circuit ?? false, i.restSec])).toEqual([
+      [true, 0],
+      [true, 0],
+      [false, 120], // dernier : pas de lien, repos de fin de tour conservé
+    ]);
+    expect(saved.environment).toBe('outdoor');
+  });
+
+  it('conserve les circuits à l export / import et les normalise', async () => {
+    await syncSeedExercises();
+    await saveTemplate({ name: 'Tour', environment: 'home', estimatedMinutes: 20, items: [item('seed-push-up', true), item('seed-crunch', false)] });
+    const file = JSON.parse(JSON.stringify(await exportAll()));
+    const parsed = parseExportPayload(file).templates.find((t) => t.name === 'Tour');
+    expect(parsed?.items.map((i) => i.circuit ?? false)).toEqual([true, false]);
+
+    const tampered = JSON.parse(JSON.stringify(file));
+    const tour = tampered.templates.find((t: { name: string }) => t.name === 'Tour');
+    tour.items[1].circuit = true; // lien sur le dernier exercice : ignoré
+    tampered.checksum = computeChecksum(tampered);
+    expect(parseExportPayload(tampered).templates.find((t) => t.name === 'Tour')?.items[1]?.circuit).toBeUndefined();
+  });
+});

@@ -685,8 +685,10 @@ export async function saveTemplate(input: TemplateInput, id?: string): Promise<W
   if (input.items.length === 0) throw new Error('Ajoutez au moins un exercice.');
   return db.transaction('rw', [db.templates, db.exercises], async () => {
     const known = new Set((await db.exercises.bulkGet(input.items.map((i) => i.exerciseId))).filter(Boolean).map((e) => e!.id));
-    const items: TemplateItem[] = input.items.map((item) => {
+    const items: TemplateItem[] = input.items.map((item, index) => {
       if (!known.has(item.exerciseId)) throw new Error('Exercice introuvable dans le modèle.');
+      // Le dernier exercice ne peut pas « enchaîner » ; un exercice enchaîné n'a pas de repos.
+      const circuit = item.circuit === true && index < input.items.length - 1;
       const repsMin = item.repsMin !== null && item.repsMin > 0 ? Math.round(item.repsMin) : null;
       const repsMax = item.repsMax !== null && item.repsMax > 0 ? Math.round(item.repsMax) : repsMin;
       return {
@@ -696,7 +698,8 @@ export async function saveTemplate(input: TemplateInput, id?: string): Promise<W
         repsMax: repsMin !== null && repsMax !== null ? Math.max(repsMin, repsMax) : repsMax,
         durationSec: item.durationSec !== null && item.durationSec > 0 ? Math.round(item.durationSec) : null,
         distanceMeters: item.distanceMeters !== null && item.distanceMeters > 0 ? Math.round(item.distanceMeters) : null,
-        restSec: Math.min(600, Math.max(0, Math.round(item.restSec))),
+        restSec: circuit ? 0 : Math.min(600, Math.max(0, Math.round(item.restSec))),
+        ...(circuit ? { circuit: true } : {}),
       };
     });
     const existing = id ? await db.templates.get(id) : undefined;
@@ -963,6 +966,7 @@ function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>):
         durationSec: positiveOrNull(item.durationSec),
         distanceMeters: positiveOrNull(item.distanceMeters),
         restSec: isNumber(item.restSec) && item.restSec >= 0 ? Math.round(item.restSec) : 90,
+        ...(item.circuit === true && j < items.length - 1 ? { circuit: true } : {}),
       };
     }),
   };

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronUp, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronUp, Link2, Plus, X } from 'lucide-react';
 import { addExercise, saveTemplate } from '../db/database';
 import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
 import {
@@ -120,12 +120,23 @@ export function TemplateEditor({ initial, exercises, defaultRestSec, onClose }: 
         <div className="section">
           <span className="section-title">Exercices</span>
           {items.length === 0 && <p className="section-note">Ajoutez les exercices dans l'ordre de la séance.</p>}
+          {items.length > 1 && (
+            <p className="section-note">
+              Circuit : enchaînez plusieurs exercices sans pause ; le repos du dernier s'applique en fin de tour.
+            </p>
+          )}
           <ul className="panel list">
             {items.map((item, index) => {
               const exercise = byId.get(item.exerciseId);
               const timed = exercise?.trackingMode === 'timed';
+              const isLast = index === items.length - 1;
+              const chained = Boolean(item.circuit) && !isLast;
+              const endsCircuit = !chained && Boolean(items[index - 1]?.circuit);
               return (
-                <li key={`${item.exerciseId}-${index}`} className="editor-item">
+                <li
+                  key={`${item.exerciseId}-${index}`}
+                  className={`editor-item${chained || endsCircuit ? ' editor-item--circuit' : ''}`}
+                >
                   <div className="editor-item-head">
                     <span className="set-index num">{index + 1}</span>
                     <span className="editor-item-name">{exercise?.name ?? 'Exercice supprimé'}</span>
@@ -145,8 +156,27 @@ export function TemplateEditor({ initial, exercises, defaultRestSec, onClose }: 
                     {!timed && <NumberField label="reps max" value={item.repsMax} allowEmpty onChange={(v) => update(index, { repsMax: v === null ? null : Math.round(v) })} />}
                     {timed && !exercise?.tracksDistance && <NumberField label="durée s" value={item.durationSec} allowEmpty onChange={(v) => update(index, { durationSec: v })} />}
                     {timed && exercise?.tracksDistance && <NumberField label="dist. m" value={item.distanceMeters} allowEmpty onChange={(v) => update(index, { distanceMeters: v })} />}
-                    <NumberField label="repos s" value={item.restSec} onChange={(v) => update(index, { restSec: Math.round(v ?? item.restSec) })} />
+                    {!chained && (
+                      <NumberField
+                        label={endsCircuit ? 'repos fin de tour s' : 'repos s'}
+                        value={item.restSec}
+                        onChange={(v) => update(index, { restSec: Math.round(v ?? item.restSec) })}
+                      />
+                    )}
                   </div>
+                  {!isLast && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={chained}
+                      className="circuit-toggle"
+                      onClick={() => update(index, { circuit: !chained })}
+                    >
+                      <Link2 size={16} aria-hidden="true" />
+                      <span>Enchaîner avec le suivant (circuit)</span>
+                      <span className="switch" aria-hidden="true" />
+                    </button>
+                  )}
                 </li>
               );
             })}

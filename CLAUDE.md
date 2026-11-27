@@ -46,13 +46,14 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - Le copilote ne fait que **proposer** (`requiresHumanApproval: true`). Toute modification de programme ou suppression de donnée exige une validation manuelle dans l'UI.
   - `src/copilot/analyzer.ts` (V5) ne lit **que** `readonly-adapter.ts` (jamais `src/db/`), n'écrit rien et ne fait aucun appel réseau : moteur local et déterministe (surcharge progressive, stagnation, alerte de fatigue > 80 %). L'endpoint externe (`COPILOT_ENGINE.remoteEndpoint`) est désactivé par défaut.
   - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
-  - Interface (V6.1) : bouton flottant Liquid Glass 52 px en bas à droite (`CopilotDock.tsx`), rangé en languette au défilement vers le bas (zone de toucher ≥ 48 px), panneau qui s'ouvre vers le haut sans couvrir la pilule de navigation.
+  - Interface (V7.1) : bouton flottant Liquid Glass 52 px en bas à droite (`CopilotDock.tsx`), rangé en languette au défilement vers le bas (zone de toucher ≥ 48 px). Au toucher, un point lumineux apparaît en haut au centre (`env(safe-area-inset-top) + 12px`, indépendant de toute caméra ou Dynamic Island) et s'étire en barre Liquid Glass (courbe `cubic-bezier(0.22, 1, 0.36, 1)`, liseré titane, pulsation pendant la dictée), carte d'alertes et d'aperçu en dessous ; rien de tout cela avec Reduce Motion.
   - Saisie en langage naturel : parseur **local** `src/copilot/nlParser.ts` (« 3x10 développé couché 75kg », plusieurs exercices, « hier »), toujours disponible hors ligne.
 - **Copilote IA Google Gemini (V7, opt-in) :**
   - Seul `src/copilot/gemini-parser.ts` peut accéder au réseau, et uniquement à `https://generativelanguage.googleapis.com` (API REST officielle, JSON structuré). Aucun autre fichier de l'app ne fait d'appel réseau (vérifié par les tests).
   - Actif seulement si l'utilisateur a enregistré **sa propre clé** Google AI Studio dans Réglages. Clé stockée uniquement dans le `localStorage` de l'appareil (`src/geminiConfig.ts`) : jamais dans le code, jamais dans IndexedDB, donc jamais dans les sauvegardes. Elle part dans l'en-tête `x-goog-api-key`, jamais dans l'URL.
   - Données envoyées : la phrase saisie et la liste des exercices (identifiant, nom, modalité, synonymes). Ni historique, ni poids de corps, ni autre donnée.
   - Gemini ne renvoie que des propositions (`ParsedWorkoutAction[]`) validées et bornées ; rien n'est écrit avant « Valider et enregistrer ». Hors ligne, sans clé ou en cas d'échec : parseur local, sans erreur bloquante.
+- **Modèles en circuit (V7.1) :** un exercice peut « enchaîner » avec le suivant (`TemplateItem.circuit`) ; repos nul entre exercices enchaînés, repos du dernier en fin de tour. Le dernier exercice ne porte jamais de lien.
 - **Carnet (V7) :** une séance passée se consigne sans chrono (`logPastWorkout`) ; ses séries sont validées et datées, le poids de corps retenu est la dernière mesure à cette date.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
@@ -93,4 +94,4 @@ src/
 
 On ne commence une version qu'une fois la précédente stable et testée.
 
-**État :** V1 à V7 livrées (v7.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V7.1 livrées (v7.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

@@ -42,7 +42,7 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
   const exactMatch = exercises.some((e) => normalize(e.name) === normalize(trimmed));
 
   return (
-    <div className="sheet" role="dialog" aria-modal="true" aria-label="Choisir un exercice">
+    <div className="sheet sheet--picker" role="dialog" aria-modal="true" aria-label="Choisir un exercice">
       <div className="sheet-head">
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Retour">
           <ChevronLeft size={24} />

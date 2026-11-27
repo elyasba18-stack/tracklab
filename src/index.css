@@ -1523,71 +1523,6 @@ button.list-row:active {
   cursor: default;
 }
 
-.copilot-panel {
-  position: fixed;
-  z-index: 22;
-  right: 16px;
-  bottom: calc(var(--fab-bottom) + var(--fab-size) + 8px);
-  width: min(calc(100% - 32px), 380px);
-  max-height: calc(100dvh - var(--safe-t) - var(--fab-bottom) - var(--fab-size) - 32px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 24px;
-  background: rgba(28, 28, 30, 0.9); /* verre « regular » : beaucoup de texte, lisibilité d'abord */
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transform-origin: calc(100% - 26px) 100%;
-  animation: copilot-open 260ms var(--nav-ease);
-  overflow: hidden;
-}
-
-@keyframes copilot-open {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.92);
-  }
-}
-
-.copilot-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 4px 8px 16px;
-  border-bottom: var(--border);
-}
-
-.copilot-panel-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--accent);
-}
-
-.copilot-panel-title h2 {
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.copilot-panel-title p {
-  font-size: 12px;
-  color: var(--text-2);
-}
-
-.copilot-panel-body {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px 16px;
-}
-
 .copilot-section {
   font-size: 12px;
   font-weight: 700;
@@ -1623,28 +1558,6 @@ button.list-row:active {
 
 .copilot-item--fatigue-warning {
   border-color: rgba(255, 149, 0, 0.35);
-}
-
-.copilot-input {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.copilot-input input {
-  flex: 1;
-  min-width: 0;
-  min-height: var(--touch);
-  padding: 0 14px;
-  border: var(--border);
-  border-radius: var(--radius-pill);
-  background: rgba(0, 0, 0, 0.45);
-  color: var(--text);
-  font-size: 16px; /* évite le zoom automatique des navigateurs mobiles */
-}
-
-.copilot-input input::placeholder {
-  color: var(--text-3);
 }
 
 .copilot-send {
@@ -1687,8 +1600,7 @@ button.list-row:active {
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .copilot-fab,
-  .copilot-panel {
+  .copilot-fab {
     background: #1c1c1e;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1696,8 +1608,7 @@ button.list-row:active {
 }
 
 @media (prefers-contrast: more) {
-  .copilot-fab,
-  .copilot-panel {
+  .copilot-fab {
     background: #1c1c1e;
     border-color: rgba(255, 255, 255, 0.45);
   }
@@ -1707,6 +1618,254 @@ button.list-row:active {
   .copilot-fab--tucked,
   .copilot-fab--tucked:active {
     transform: translateX(40px);
+  }
+}
+
+/* ───────────── V7.1 : sélecteur opaque & circuit ───────────── */
+/* Sélecteur d'exercice : fond plein et au-dessus de tout formulaire (aucune transparence). */
+.sheet--picker {
+  z-index: 40;
+  background: #0a0a0c;
+  isolation: isolate;
+}
+
+.editor-item--circuit {
+  box-shadow: inset 3px 0 0 var(--steel);
+}
+
+.circuit-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch);
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.circuit-toggle > span:nth-of-type(1) {
+  flex: 1;
+}
+
+.circuit-toggle[aria-checked='true'] {
+  color: var(--steel);
+}
+
+/* ───────────── V7.1 : copilote en barre Liquid Glass en haut ─────────────
+   Un point lumineux apparaît en haut au centre puis s'étire en barre (courbe ressort
+   Apple). Position indépendante du matériel : sous la zone sûre, jamais calée sur une
+   caméra ou une Dynamic Island. Carte (alertes, aperçu) juste en dessous. */
+.copilot-top {
+  --island-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: fixed;
+  z-index: 22;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  width: min(calc(100% - 24px), 560px);
+  max-height: calc(100dvh - var(--safe-t) - var(--nav-offset) - 36px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.copilot-top > * {
+  pointer-events: auto;
+}
+
+.copilot-island {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 60px;
+  padding: 0 6px 0 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(28, 28, 30, 0.82);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  /* Liseré lumineux sobre, titane / argent */
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(229, 229, 234, 0.1),
+    0 0 18px rgba(199, 204, 214, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  animation: island-open 560ms var(--island-ease) both;
+}
+
+/* Le point lumineux : visible pendant la phase « point », puis absorbé par la barre. */
+.copilot-island::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #d1d5dd 55%, rgba(209, 213, 221, 0) 72%);
+  box-shadow: 0 0 16px 4px rgba(229, 229, 234, 0.55);
+  pointer-events: none;
+  animation: island-dot 560ms var(--island-ease) both;
+}
+
+.copilot-island > * {
+  animation: island-content 560ms var(--island-ease) both;
+}
+
+@keyframes island-open {
+  0% {
+    clip-path: inset(24px calc(50% - 6px) 24px calc(50% - 6px) round 999px);
+    opacity: 0;
+  }
+  18% {
+    clip-path: inset(24px calc(50% - 6px) 24px calc(50% - 6px) round 999px);
+    opacity: 1;
+  }
+  100% {
+    clip-path: inset(0 0 0 0 round 999px);
+    opacity: 1;
+  }
+}
+
+@keyframes island-dot {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes island-content {
+  0%,
+  45% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* En écoute vocale ou en analyse : liseré plus présent, pulsation lente. */
+.copilot-top--listening .copilot-island,
+.copilot-top--busy .copilot-island {
+  animation: island-glow 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes island-glow {
+  from {
+    box-shadow:
+      0 12px 32px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(229, 229, 234, 0.25),
+      0 0 16px rgba(199, 204, 214, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  to {
+    box-shadow:
+      0 12px 32px rgba(0, 0, 0, 0.55),
+      0 0 0 1.5px rgba(229, 229, 234, 0.6),
+      0 0 30px rgba(229, 229, 234, 0.38),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+}
+
+.copilot-island-icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.copilot-island input {
+  flex: 1;
+  min-width: 0;
+  height: var(--touch);
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px; /* évite le zoom automatique des navigateurs mobiles */
+}
+
+.copilot-island input:focus {
+  outline: none;
+}
+
+.copilot-island input::placeholder {
+  color: var(--text-3);
+}
+
+.copilot-close {
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+}
+
+.copilot-card-top {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+  border-radius: 24px;
+  background: rgba(28, 28, 30, 0.9);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+  animation: card-in 420ms var(--island-ease) 200ms both;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+
+.copilot-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--steel);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-island,
+  .copilot-island > *,
+  .copilot-card-top,
+  .copilot-top--listening .copilot-island,
+  .copilot-top--busy .copilot-island {
+    animation: none !important;
+  }
+
+  .copilot-island::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .copilot-island,
+  .copilot-card-top {
+    background: #1c1c1e;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 

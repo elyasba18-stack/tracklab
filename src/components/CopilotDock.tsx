@@ -244,55 +244,14 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
       {open && <button type="button" className="copilot-backdrop" aria-label="Fermer le copilote" onClick={() => setOpen(false)} />}
 
       {open && (
-        <section id={panelId} className="copilot-panel" role="dialog" aria-label="Copilote">
-          <header className="copilot-panel-head">
-            <div className="copilot-panel-title">
-              <Sparkles size={18} aria-hidden="true" />
-              <div>
-                <h2>Copilote</h2>
-                <p>{usesGemini ? `Gemini · ${gemini.model} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}</p>
-              </div>
-            </div>
-            <button type="button" className="icon-btn icon-btn--plain" onClick={() => setOpen(false)} aria-label="Fermer">
-              <X size={20} />
-            </button>
-          </header>
-
-          <div className="copilot-panel-body">
-            <h3 className="copilot-section">Recommandations</h3>
-            {items.length === 0 ? (
-              <p className="copilot-empty">{workout ? 'Rien à signaler sur les exercices de cette séance.' : 'Rien à signaler : aucun muscle en surcharge.'}</p>
-            ) : (
-              <ul className="copilot-items">
-                {items.map((item) => (
-                  <li key={item.id} className={`copilot-item copilot-item--${item.kind}`}>
-                    <p className="copilot-title">{item.title}</p>
-                    <p className="copilot-message num">{item.message}</p>
-                    <div className="copilot-actions">
-                      {decisions[item.id] === 'applied' ? (
-                        <span className="copilot-applied">
-                          <Check size={16} strokeWidth={3} aria-hidden="true" /> Appliqué aux séries restantes
-                        </span>
-                      ) : (
-                        <>
-                          {item.target && workout && (
-                            <button type="button" className="btn btn-primary btn-compact" onClick={() => void apply(item)}>
-                              Appliquer
-                            </button>
-                          )}
-                          <button type="button" className="btn btn-ghost btn-compact" onClick={() => decide(item.id, 'dismissed')}>
-                            Ignorer
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <h3 className="copilot-section">Dites ce que vous avez fait</h3>
-            <form className="copilot-input" onSubmit={(e) => void analyse(e)}>
+        <section
+          id={panelId}
+          className={`copilot-top${dictation.listening ? ' copilot-top--listening' : ''}${busy ? ' copilot-top--busy' : ''}`}
+          role="dialog"
+          aria-label="Copilote"
+        >
+            <form className="copilot-island" onSubmit={(e) => void analyse(e)}>
+              <Sparkles size={18} className="copilot-island-icon" aria-hidden="true" />
               <input
                 type="text"
                 value={text}
@@ -319,9 +278,15 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
               <button type="submit" className="copilot-send" aria-label="Analyser" disabled={text.trim() === '' || busy}>
                 <ArrowUp size={20} strokeWidth={2.5} />
               </button>
+              <button type="button" className="copilot-close" onClick={() => setOpen(false)} aria-label="Fermer le copilote">
+                <X size={20} />
+              </button>
             </form>
+          <div className="copilot-card-top">
+            <p className="copilot-status">
+              {usesGemini ? `Gemini · ${gemini.model} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}
+            </p>
             {busy && <p className="copilot-empty">{usesGemini ? 'Gemini analyse la phrase…' : 'Analyse…'}</p>}
-
             {result && actions.length > 0 && (
               <div className="copilot-preview">
                 <p className="copilot-source">
@@ -407,6 +372,38 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
               <Sparkles size={12} aria-hidden="true" />
               {usesGemini ? 'Gemini actif · seule la phrase est envoyée' : gemini.apiKey ? 'Hors ligne : parseur local' : 'API Gemini à configurer dans Réglages'}
             </p>
+            <h3 className="copilot-section">Recommandations</h3>
+            {items.length === 0 ? (
+              <p className="copilot-empty">{workout ? 'Rien à signaler sur les exercices de cette séance.' : 'Rien à signaler : aucun muscle en surcharge.'}</p>
+            ) : (
+              <ul className="copilot-items">
+                {items.map((item) => (
+                  <li key={item.id} className={`copilot-item copilot-item--${item.kind}`}>
+                    <p className="copilot-title">{item.title}</p>
+                    <p className="copilot-message num">{item.message}</p>
+                    <div className="copilot-actions">
+                      {decisions[item.id] === 'applied' ? (
+                        <span className="copilot-applied">
+                          <Check size={16} strokeWidth={3} aria-hidden="true" /> Appliqué aux séries restantes
+                        </span>
+                      ) : (
+                        <>
+                          {item.target && workout && (
+                            <button type="button" className="btn btn-primary btn-compact" onClick={() => void apply(item)}>
+                              Appliquer
+                            </button>
+                          )}
+                          <button type="button" className="btn btn-ghost btn-compact" onClick={() => decide(item.id, 'dismissed')}>
+                            Ignorer
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
           </div>
         </section>
       )}

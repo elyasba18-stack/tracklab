@@ -140,6 +140,7 @@ function formatTarget(item: TemplateItem): string {
   else if (item.durationSec) target = formatDuration(item.durationSec);
   else if (item.repsMin && item.repsMax && item.repsMin !== item.repsMax) target = `${item.repsMin}–${item.repsMax} reps`;
   else target = `${item.repsMax ?? item.repsMin ?? '?'} reps`;
+  if (item.circuit) return `Circuit · ${item.sets} × ${target} · enchaîner avec l'exercice suivant`;
   return `Objectif ${item.sets} × ${target} · repos ${formatDuration(item.restSec)}`;
 }
 
@@ -169,6 +170,7 @@ function TemplateRow({ template, warning, alternativeName, onStart, onEdit }: Te
             <span className="list-row-title">{template.name}</span>
             <span className="list-row-sub num">
               {template.estimatedMinutes} min · {template.items.length} exercice{template.items.length > 1 ? 's' : ''}
+              {template.items.some((i) => i.circuit) ? ' · circuit' : ''}
               {template.isCustom ? ' · personnel' : ''}
             </span>
           </span>
@@ -373,7 +375,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     const completed = !set.completed;
     await updateSet(set.id, { ...patch, completed });
     if (!completed) return;
-    startRestTimer(restFor(set.exerciseId));
+    // Circuit : pas de repos entre deux exercices enchaînés, seulement en fin de tour.
+    if (!itemFor(set.exerciseId)?.circuit) startRestTimer(restFor(set.exerciseId));
     // Retour haptique : bref à la validation, double si la série bat un record.
     const marks = markRecordSets(await getCompletedSetsForExercise(set.exerciseId), modeOf(set.exerciseId), bodyweightKg);
     haptic(settings.vibration, marks.has(set.id) ? [12, 60, 12] : 10);

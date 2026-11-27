@@ -148,6 +148,11 @@ export interface TemplateItem {
   durationSec: number | null;
   /** Distance cible en mètres (`timed` avec distance). */
   distanceMeters: number | null;
+  /**
+   * Circuit (V7.1) : enchaîner avec l'exercice suivant sans repos. Le repos (`restSec`)
+   * du dernier exercice du circuit s'applique en fin de tour. Absent = `false`.
+   */
+  circuit?: boolean;
   /** Repos recommandé entre les séries, en secondes. */
   restSec: number;
 }
