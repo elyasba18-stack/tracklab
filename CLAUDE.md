@@ -5,7 +5,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 ## 1. Identité & stack
 
 - **Produit :** Progressive Web App (PWA) mobile-first de suivi d'entraînement physique, conçue pour Android. Elle s'installe sur l'écran d'accueil et fonctionne **100 % hors ligne** (offline-first), en salle, sans réseau.
-- **Stack :** React 18+, TypeScript strict (`strict: true`), Vite, `vite-plugin-pwa` (Workbox, stratégie `generateSW`), `dexie` (IndexedDB local) + `dexie-react-hooks`, `lucide-react`. Tests : Vitest + `fake-indexeddb`.
+- **Stack :** React 18+, TypeScript strict (`strict: true`), Vite, `vite-plugin-pwa` (Workbox, stratégie `generateSW`), `dexie` (IndexedDB local) + `dexie-react-hooks`, `lucide-react`, `leaflet` (carte, V8, JavaScript pur). Tests : Vitest + `fake-indexeddb`.
 - **Environnement Windows ARM :** uniquement des dépendances JavaScript pures. Aucun binaire natif lourd (pas de `sharp`, `canvas`, `node-gyp`, `@swc/*`, Electron, etc.). Les seuls binaires tolérés sont ceux qu'impose Vite lui-même (esbuild / rollup, qui publient des builds `win32-arm64`).
 - **Commandes :**
   - `npm run dev` : serveur de développement
@@ -29,7 +29,8 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - accents (V5, instrumentation Porsche / titane) : `#E5E5EA` titane glacé pour les actions primaires (texte `#000000`), `#8E9BAE` bleu-gris acier pour les courbes, icônes et états secondaires, `#34C759` (série validée / PR), `#FF9500` (minuteur actif / alerte), `#FF3B30` (suppression / échec)
   - le bleu système `#007AFF` est proscrit
 - **Retenue :** un panneau unique avec séparateurs fins plutôt qu'une pile de cartes. L'effet verre (`backdrop-filter`) est réservé aux couches qui se superposent au contenu (barre d'onglets). Pas d'icône, de chiffre ou de couleur décorative.
-- **Navigation (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
+- **Navigation (V8) :** pilule basse à 5 onglets exactement : Séance, Parcours, Anatomie, Progression, Carnet. Réglages devient un bouton rond Liquid Glass 48 px en haut à gauche (`env(safe-area-inset-top) + 12px`, `left: 16px`) ; quand Réglages est ouvert, aucun onglet n'est sélectionné.
+- **Pilule (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
 - **Terminologie :** l'interface et les exports disent « Volume total » (jamais « tonnage », qui reste un nom interne de variable).
 - **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
 - **Terrain (V6) :** mode salle (Wake Lock `screen`, activé par défaut, ré-acquis au retour au premier plan) ; retour haptique bref à la validation d'une série (`vibrate(10)`), double sur un PR, si la vibration est activée ; états vides avec une action ; arrière-plans primaires en `#000000` pur.
@@ -37,8 +38,12 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 ## 3. Sécurité & garde-fous (« Jarvis bridé »)
 
 - **Zéro OpenAI :** aucune dépendance, SDK, endpoint ou référence à OpenAI dans le code, la config ou les dépendances.
-- **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données, à une seule exception, décidée par l'utilisateur en V7 (voir « Copilote IA » ci-dessous). La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
-- **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` au format 6, signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
+- **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données, à une seule exception, décidée par l'utilisateur en V7 (voir « Copilote IA » ci-dessous). Les tuiles de carte (V8) ne transportent aucune donnée de l'app (voir « Parcours »). La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
+- **Parcours & GPS (V8) :**
+  - Fond de carte (`src/mapConfig.ts`, seul fichier autorisé à nommer un serveur de tuiles, vérifié par les tests) : CARTO Dark Matter exige désormais une clé gratuite ; sans clé, tuiles standard OpenStreetMap assombries en CSS (`.dark-map--filtered`). La clé CARTO facultative se saisit dans Réglages et reste dans le `localStorage` (jamais dans IndexedDB ni les sauvegardes). Attribution OpenStreetMap (et CARTO) obligatoire et visible. Le serveur de tuiles voit l'IP et la zone affichée, rien d'autre : ni trace GPS, ni séance. Cache Workbox des tuiles vues : `map-tiles-osm` (StaleWhileRevalidate, 7 j) et `map-tiles` (CARTO, CacheFirst, 30 j).
+  - Les positions GPS (`watchPosition`, haute précision, filtrées : précision ≤ 35 m, pas ≥ 3 m, vitesse ≤ 12 m/s) et les parcours tracés restent dans IndexedDB (table `routes`). Wake Lock pendant la course.
+  - Une course terminée s'enregistre dans le Carnet (`saveRun` : exercice `seed-run`, durée + distance, RPE facultatif) et dans les records chronométrés.
+- **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` (format 8 depuis V8 : + parcours et préférences d'exercice), signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
 - **Exports CSV (V6) :** UTF-8 avec BOM écrit `'﻿'` (jamais en caractère littéral), séparateur `;`, virgule décimale, fins de ligne CRLF ; toute cellule texte commençant par `= + - @` est neutralisée (injection de formule).
 - **Copilote en lecture seule (`src/copilot/`, V5) :**
   - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
@@ -55,6 +60,9 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - Gemini ne renvoie que des propositions (`ParsedWorkoutAction[]`) validées et bornées ; rien n'est écrit avant « Valider et enregistrer ». Hors ligne, sans clé ou en cas d'échec : parseur local, sans erreur bloquante.
 - **Modèles en circuit (V7.1) :** un exercice peut « enchaîner » avec le suivant (`TemplateItem.circuit`) ; repos nul entre exercices enchaînés, repos du dernier en fin de tour. Le dernier exercice ne porte jamais de lien.
 - **Carnet (V7) :** une séance passée se consigne sans chrono (`logPastWorkout`) ; ses séries sont validées et datées, le poids de corps retenu est la dernière mesure à cette date.
+- **Édition du Carnet (V8) :** toute séance terminée se modifie (`updatePastWorkout` : charges, lest, reps, temps, RPE, ajout ou suppression de séries) ou se supprime ; PR et fatigue sont recalculés à partir des séries, jamais stockés. Une séance en cours ne se modifie pas par ce biais.
+- **Outils terrain (V8) :** exercices personnalisés (nom, lieu, muscles principal et secondaires reliés à la carte 72 h, modalité) ; note technique et repos propres à chaque exercice (table `exercisePrefs`) ; priorité du repos : exercice > modèle > réglage global (`effectiveRestSec`) ; calculateur de disques (barres 20 / 15 / EZ 10, disques 20 → 1,25 kg par côté) ; RPE de séance 1 à 10 en fin de séance ou de course.
+- **Cycle (V8) :** bloc configurable (Force / Volume / Affûtage, 4 à 12 semaines) dans les réglages (`AppSettings.cycle`), bandeau « Semaine X/N » avec volume total et fréquence de la semaine.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
 ## 4. Architecture
@@ -63,17 +71,21 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 src/
 ├── main.tsx           Point d'entrée + enregistrement du Service Worker
 ├── pwa.ts             État du Service Worker (mode « prompt » : mise à jour appliquée à la demande)
-├── App.tsx            Onglets bas (Séance / Anatomie / Progression / Historique / Réglages) + minuteur global
+├── App.tsx            Onglets bas (Séance / Parcours / Anatomie / Progression / Carnet), bouton Réglages + minuteur global
+├── runTracker.ts      Course GPS (watchPosition, Wake Lock, chrono, pause)
 ├── index.css          Tokens et composants visuels
 ├── types/workout.ts   Types stricts du domaine : 12 groupes musculaires, modalités weighted / bodyweight / timed, modèles de séances
-├── db/database.ts     Schéma Dexie (v4 : + bodyMetrics, templates), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
+├── db/database.ts     Schéma Dexie (v7 : + routes, exercisePrefs), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
 ├── db/seed.ts         Bibliothèque initiale d'exercices (1er muscle = principal) + modèles salle / maison / extérieur
 ├── utils/metrics.ts   Fonctions pures (charge effective PDC + lest, volume, tonnage, formatage chrono / distance)
 ├── utils/muscleFatigue.ts  Moteur de fatigue (7 j glissants, récupération 72 h, 4 états, couleurs)
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
 ├── utils/export.ts         Sauvegarde JSON signée, exports CSV séances / biométrie, rappel de sauvegarde
-├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG, ProgressChart (courbes SVG tactiles)
-├── views/             WorkoutActiveView, AnatomyView, ProgressionView, HistoryView, SettingsView
+├── utils/geo.ts            Haversine, distance d'un tracé, filtre GPS, allure / vitesse
+├── utils/plates.ts         Calculateur de disques par côté
+├── utils/cycle.ts          Semaine de cycle, bilan hebdomadaire, priorité du repos
+├── components/        RestTimer, SetLoggerRow, ExercisePicker, ExerciseCreator, PlateCalculator, DarkMap, MuscleMapSVG, ProgressChart
+├── views/             WorkoutActiveView, RouteView, AnatomyView, ProgressionView, HistoryView, SettingsView
 ├── copilot/           Adaptateur en lecture seule + moteur d'analyse local (analyzer.ts)
 └── __tests__/         Tests unitaires
 ```
@@ -94,4 +106,7 @@ src/
 
 On ne commence une version qu'une fois la précédente stable et testée.
 
-**État :** V1 à V7.1 livrées (v7.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+- **V7 / V7.1 :** copilote Gemini opt-in, créateur de modèles, Carnet rétroactif, circuits, déploiement GitHub Pages.
+- **V8 :** navigation à 5 onglets, Parcours (carte sombre, tracé, course GPS), outils terrain, édition du Carnet, records chronos et cycle.
+
+**État :** V1 à V8 livrées (v8.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

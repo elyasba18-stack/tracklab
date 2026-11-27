@@ -1,3 +1,5 @@
+import type { TrainingCycle } from '../utils/cycle';
+
 /**
  * Types stricts du domaine TrackLab.
  * Les listes `as const` servent à la fois de types et de référentiel de validation (import JSON).
@@ -59,6 +61,8 @@ export interface Exercise {
   trackingMode: TrackingMode;
   /** Exercice chronométré sur une distance (sprint, rameur…) : saisie de la distance. */
   tracksDistance: boolean;
+  /** Lieu habituel (V8) : Salle, Maison ou Extérieur. */
+  environment: TemplateEnvironment;
   /** `true` pour un exercice créé par l'utilisateur. */
   isCustom: boolean;
   /** Horodatage ms (0 pour la bibliothèque initiale). */
@@ -74,6 +78,8 @@ export interface Workout {
   templateId: string | null;
   /** Titre libre (V7, séances consignées a posteriori), `null` sinon. */
   title: string | null;
+  /** Sensation globale de fin de séance (RPE 1 à 10, V8), `null` si non renseignée. */
+  sessionRpe: number | null;
 }
 
 export interface WorkoutSet {
@@ -116,6 +122,33 @@ export interface PastWorkoutDraft {
   title: string | null;
   templateId: string | null;
   entries: Array<{ exerciseId: string; sets: SetDraft[] }>;
+  /** Sensation globale (RPE 1 à 10), facultative. */
+  sessionRpe?: number | null;
+}
+
+/** Parcours enregistré (V8) : tracé posé à la main ou course suivie au GPS. */
+export interface SavedRoute {
+  id: string;
+  name: string;
+  kind: 'drawn' | 'recorded';
+  /** Points [latitude, longitude]. */
+  points: Array<[number, number]>;
+  distanceMeters: number;
+  /** Durée de la course (tracé GPS), `null` pour un tracé manuel. */
+  durationSec: number | null;
+  /** Séance du Carnet créée par la course, `null` sinon. */
+  workoutId: string | null;
+  createdAt: number;
+}
+
+/** Préférences persistantes d'un exercice (V8) : note technique et repos propre. */
+export interface ExercisePref {
+  exerciseId: string;
+  /** Note courte (« Banc cran 4 »), réaffichée à chaque séance. */
+  note: string;
+  /** Repos propre à l'exercice (s), prioritaire sur le modèle et le réglage global. */
+  restSec: number | null;
+  updatedAt: number;
 }
 
 /** Champs modifiables d'une série depuis l'UI. */
@@ -180,6 +213,8 @@ export interface AppSettings {
   keepScreenOn: boolean;
   /** Dernière sauvegarde JSON exportée (V6), `null` si jamais. */
   lastBackupAt: number | null;
+  /** Cycle d'entraînement suivi (V8), `null` si aucun. */
+  cycle: TrainingCycle | null;
 }
 
 export interface SettingsEntry {
@@ -187,9 +222,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 7 as const;
+export const EXPORT_SCHEMA_VERSION = 8 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -202,6 +237,9 @@ export interface ExportPayload {
   bodyMetrics: BodyMetric[];
   /** Absent des exports V1 – V3 : restauré comme liste vide. */
   templates: WorkoutTemplate[];
+  /** Absents des exports V1 – V7 : restaurés comme listes vides. */
+  routes: SavedRoute[];
+  exercisePrefs: ExercisePref[];
   settings: AppSettings;
   /** Somme de contrôle du contenu (V6, obligatoire à partir du format 6). */
   checksum?: string;

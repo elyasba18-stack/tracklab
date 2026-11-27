@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Dumbbell, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
+import { Activity, BookOpen, Dumbbell, Map as MapIcon, Settings as SettingsIcon, TrendingUp, X, type LucideIcon } from 'lucide-react';
 import type { PastWorkoutDraft } from './types/workout';
 import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
@@ -10,15 +10,21 @@ import { HistoryView } from './views/HistoryView';
 import { AnatomyView } from './views/AnatomyView';
 import { ProgressionView } from './views/ProgressionView';
 import { SettingsView } from './views/SettingsView';
+import { useRun } from './runTracker';
 
-type Tab = 'workout' | 'anatomy' | 'progression' | 'journal' | 'settings';
+// Parcours + Leaflet chargés à la demande (chunk séparé, précaché pour le hors-ligne).
+const RouteView = lazy(() => import('./views/RouteView').then((m) => ({ default: m.RouteView })));
+
+/** Onglets de la pilule (V8). Réglages vit à part, en haut à gauche. */
+type Tab = 'workout' | 'route' | 'anatomy' | 'progression' | 'journal';
+type Screen = Tab | 'settings';
 
 const TABS: ReadonlyArray<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: 'workout', label: 'Séance', Icon: Dumbbell },
-  { id: 'anatomy', label: 'Anatomie', Icon: PersonStanding },
+  { id: 'route', label: 'Parcours', Icon: MapIcon },
+  { id: 'anatomy', label: 'Anatomie', Icon: Activity },
   { id: 'progression', label: 'Progression', Icon: TrendingUp },
   { id: 'journal', label: 'Carnet', Icon: BookOpen },
-  { id: 'settings', label: 'Réglages', Icon: SettingsIcon },
 ];
 
 /**
@@ -58,9 +64,12 @@ function useScrollMinimize(resetKey: string): [boolean, (value: boolean) => void
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('workout');
+  const [screen, setScreen] = useState<Screen>('workout');
   const settings = useLiveQuery(getSettings, []) ?? DEFAULT_SETTINGS;
   const hasActiveWorkout = useLiveQuery(async () => Boolean(await getActiveWorkout()), []) ?? false;
-  const [minimized, setMinimized] = useScrollMinimize(tab);
+  const run = useRun();
+  const runActive = run.phase === 'running' || run.phase === 'paused';
+  const [minimized, setMinimized] = useScrollMinimize(screen);
   const [pastDraft, setPastDraft] = useState<PastWorkoutDraft | null>(null);
   const clearPastDraft = useCallback(() => setPastDraft(null), []);
 
@@ -70,6 +79,12 @@ export default function App() {
 
   const selectTab = (next: Tab) => {
     setTab(next);
+    setScreen(next);
+    window.scrollTo({ top: 0 });
+  };
+  const inSettings = screen === 'settings';
+  const toggleSettings = () => {
+    setScreen(inSettings ? tab : 'settings');
     window.scrollTo({ top: 0 });
   };
 
@@ -77,24 +92,41 @@ export default function App() {
   const active = TABS[activeIndex] ?? TABS[0]!;
   const ActiveIcon = active.Icon;
   const navStyle = { '--tab-index': activeIndex, '--tab-count': TABS.length } as CSSProperties;
+  const show = (t: Tab) => !inSettings && tab === t;
 
   return (
     <div className={`app${minimized ? ' app--nav-minimized' : ''}`}>
       <main className="app-main">
-        {tab === 'workout' && <WorkoutActiveView settings={settings} />}
-        {tab === 'anatomy' && <AnatomyView />}
-        {tab === 'progression' && <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />}
-        {tab === 'journal' && (
+        {show('workout') && <WorkoutActiveView settings={settings} />}
+        {show('route') && (
+          <Suspense fallback={<section className="view" aria-busy="true" aria-label="Chargement du Parcours" />}>
+            <RouteView />
+          </Suspense>
+        )}
+        {show('anatomy') && <AnatomyView />}
+        {show('progression') && <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />}
+        {show('journal') && (
           <HistoryView onStartWorkout={() => selectTab('workout')} pastDraft={pastDraft} onPastDraftConsumed={clearPastDraft} />
         )}
-        {tab === 'settings' && <SettingsView settings={settings} />}
+        {inSettings && <SettingsView settings={settings} />}
       </main>
 
       <RestTimer vibration={settings.vibration} sound={settings.sound} />
 
+      {/* Réglages : bouton discret en haut à gauche, hors de la pilule (V8). */}
+      <button
+        type="button"
+        className={`settings-fab glass${inSettings ? ' settings-fab--open' : ''}`}
+        aria-pressed={inSettings}
+        aria-label={inSettings ? 'Fermer les réglages' : 'Réglages'}
+        onClick={toggleSettings}
+      >
+        {inSettings ? <X size={20} aria-hidden="true" /> : <SettingsIcon size={20} aria-hidden="true" />}
+      </button>
+
       <CopilotDock
         tucked={minimized}
-        tab={tab}
+        tab={screen}
         onEditPastSession={(draft) => {
           setPastDraft(draft);
           selectTab('journal');
@@ -104,7 +136,7 @@ export default function App() {
       <div className="scroll-edge" aria-hidden="true" />
 
       <nav className="tabbar-dock" aria-label="Navigation principale">
-        <div className="tabbar glass" style={navStyle} aria-hidden={minimized}>
+        <div className={`tabbar glass${inSettings ? ' tabbar--no-selection' : ''}`} style={navStyle} aria-hidden={minimized}>
           <span className="tabbar-indicator" aria-hidden="true" />
           {TABS.map(({ id, label, Icon }) => (
             <button
@@ -112,12 +144,13 @@ export default function App() {
               type="button"
               className="tab"
               tabIndex={minimized ? -1 : 0}
-              aria-current={tab === id ? 'page' : undefined}
+              aria-current={show(id) ? 'page' : undefined}
               onClick={() => selectTab(id)}
             >
-              <Icon size={22} strokeWidth={tab === id ? 2.4 : 1.9} aria-hidden="true" />
+              <Icon size={22} strokeWidth={show(id) ? 2.4 : 1.9} aria-hidden="true" />
               <span className="tab-label">{label}</span>
               {id === 'workout' && hasActiveWorkout && <span className="tab-dot" aria-label="Séance en cours" />}
+              {id === 'route' && runActive && <span className="tab-dot" aria-label="Course en cours" />}
             </button>
           ))}
         </div>

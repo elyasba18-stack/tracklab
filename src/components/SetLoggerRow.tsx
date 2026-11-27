@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Disc3, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
 import { formatChrono, formatKg, formatSetSummary } from '../utils/metrics';
 import { RECORD_LABELS, type RecordKind } from '../utils/progression';
 import { stopRestTimer } from './RestTimer';
+import { PlateCalculator } from './PlateCalculator';
 
 /**
  * Confirmation en deux touches sur le même bouton (pas de modale).
@@ -201,6 +202,7 @@ export function SetLoggerRow({
   records,
 }: SetLoggerRowProps) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [platesOpen, setPlatesOpen] = useState(false);
   const deleteConfirm = useTwoStepConfirm();
   const stopwatch = useStopwatch(set.id);
 
@@ -265,6 +267,15 @@ export function SetLoggerRow({
       {mode === 'weighted' && (
         <>
           <Stepper label="Poids" unit="kg" value={set.weightKg} step={2.5} decimals={2} max={1000} onChange={(weightKg) => onChange({ weightKg })} />
+          <button
+            type="button"
+            className={`btn btn-ghost btn-compact plate-toggle${platesOpen ? ' plate-toggle--open' : ''}`}
+            aria-expanded={platesOpen}
+            onClick={() => setPlatesOpen((v) => !v)}
+          >
+            <Disc3 size={18} aria-hidden="true" /> Disques à charger
+          </button>
+          {platesOpen && <PlateCalculator totalKg={set.weightKg} />}
           <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
         </>
       )}

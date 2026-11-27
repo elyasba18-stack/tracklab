@@ -10,6 +10,7 @@ import {
 } from '../types/workout';
 import { exercisesForMuscle, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { MuscleMapSVG } from './MuscleMapSVG';
+import { ExerciseCreator } from './ExerciseCreator';
 
 const normalize = (s: string): string =>
   s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
@@ -29,6 +30,7 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
   const [category, setCategory] = useState<ExerciseCategory | null>(null);
   const [muscle, setMuscle] = useState<MuscleGroup | null>(null);
   const [showMap, setShowMap] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
     const q = normalize(query);
@@ -69,7 +71,16 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
         </button>
       </div>
 
+      {creating ? (
+        <div className="sheet-body">
+          <h2 className="sheet-title">Nouvel exercice</h2>
+          <ExerciseCreator initialName={query.trim()} onCreated={onPick} onCancel={() => setCreating(false)} />
+        </div>
+      ) : (
       <div className="sheet-body">
+        <button type="button" className="btn btn-glass btn-block" onClick={() => setCreating(true)}>
+          <Plus size={20} aria-hidden="true" /> Nouvel exercice
+        </button>
         {showMap && (
           <div className="panel panel-pad">
             <MuscleMapSVG
@@ -124,6 +135,7 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
           {results.length === 0 && trimmed === '' && <li className="list-empty muted">Aucun exercice.</li>}
         </ul>
       </div>
+      )}
     </div>
   );
 }

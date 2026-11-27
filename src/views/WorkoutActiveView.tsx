@@ -10,6 +10,8 @@ import {
   getActiveWorkout,
   getCompletedSetsForExercise,
   getEffectiveBodyweight,
+  getExercisePrefs,
+  saveExercisePref,
   getExercises,
   getLastPerformance,
   getSetsForWorkout,
@@ -48,6 +50,8 @@ import {
   type VolumeContext,
 } from '../utils/metrics';
 import { markRecordSets, type RecordKind } from '../utils/progression';
+import { effectiveRestSec } from '../utils/cycle';
+import type { ExercisePref } from '../types/workout';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
@@ -287,6 +291,89 @@ function StartScreen({ defaultRestSec }: { defaultRestSec: number }) {
   );
 }
 
+// ───────────────────────────── Note & repos par exercice (V8) ─────────────────────────────
+
+const REST_CHOICES = [45, 60, 90, 120, 180, 240] as const;
+const SESSION_RPE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+function ExerciseExtras({
+  exerciseId,
+  pref,
+  restSec,
+  circuit,
+}: {
+  exerciseId: string;
+  pref: ExercisePref | undefined;
+  restSec: number;
+  circuit: boolean;
+}) {
+  const [note, setNote] = useState(pref?.note ?? '');
+  const [restOpen, setRestOpen] = useState(false);
+  useEffect(() => setNote(pref?.note ?? ''), [pref?.note]);
+  const save = () => {
+    if (note.trim() !== (pref?.note ?? '')) void saveExercisePref(exerciseId, { note });
+  };
+  return (
+    <div className="exercise-extras">
+      <div className="exercise-extras-row">
+        <input
+          className="exercise-note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          placeholder="Note technique (ex. banc cran 4)"
+          maxLength={80}
+          aria-label="Note technique de l'exercice, gardée pour les prochaines séances"
+          enterKeyHint="done"
+        />
+        {!circuit && (
+          <button
+            type="button"
+            className={`rest-chip num${pref?.restSec ? ' rest-chip--custom' : ''}`}
+            aria-expanded={restOpen}
+            onClick={() => setRestOpen((v) => !v)}
+            aria-label={`Repos ${formatDuration(restSec)}${pref?.restSec ? ', propre à cet exercice' : ''} : modifier`}
+          >
+            Repos {formatDuration(restSec)}
+          </button>
+        )}
+      </div>
+      {restOpen && (
+        <div className="segmented segmented--compact rest-choices" role="group" aria-label="Repos de cet exercice">
+          <button
+            type="button"
+            className="segment"
+            aria-pressed={!pref?.restSec}
+            onClick={() => {
+              void saveExercisePref(exerciseId, { restSec: null });
+              setRestOpen(false);
+            }}
+          >
+            Auto
+          </button>
+          {REST_CHOICES.map((sec) => (
+            <button
+              key={sec}
+              type="button"
+              className="segment num"
+              aria-pressed={pref?.restSec === sec}
+              onClick={() => {
+                void saveExercisePref(exerciseId, { restSec: sec });
+                setRestOpen(false);
+              }}
+            >
+              {sec < 60 ? `${sec}s` : formatDuration(sec)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ───────────────────────────── Séance en cours ─────────────────────────────
 
 export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
@@ -302,7 +389,9 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
 
   const [pickerOpen, setPickerOpen] = useState(false);
-  const finishConfirm = useTwoStepConfirm();
+  const [finishing, setFinishing] = useState(false);
+  const [sessionRpe, setSessionRpe] = useState<number | null>(null);
+  const prefs = useLiveQuery(getExercisePrefs, []);
   const wakeLock = useWakeLock(Boolean(workout) && settings.keepScreenOn);
   const now = useNow(1000, Boolean(workout));
   const fatigue = useMuscleFatigue();
@@ -348,7 +437,9 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const workoutId = workout.id;
   const itemFor = (exerciseId: string): TemplateItem | undefined =>
     template?.items.find((item) => item.exerciseId === exerciseId);
-  const restFor = (exerciseId: string): number => itemFor(exerciseId)?.restSec ?? settings.restSeconds;
+  // Repos : réglage de l'exercice > modèle > réglage global (V8).
+  const restFor = (exerciseId: string): number =>
+    effectiveRestSec(prefs?.get(exerciseId)?.restSec, itemFor(exerciseId)?.restSec, settings.restSeconds);
 
   async function handlePick(exercise: Exercise) {
     setPickerOpen(false);
@@ -384,7 +475,9 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
 
   async function handleFinish() {
     stopRestTimer();
-    await finishWorkout(workoutId);
+    await finishWorkout(workoutId, sessionRpe);
+    setFinishing(false);
+    setSessionRpe(null);
   }
 
   const elapsedSec = Math.floor((now - workout.startedAt) / 1000);
@@ -394,15 +487,28 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
       <header className="session-head">
         <div className="session-bar">
           <span className="eyebrow">{template ? template.name : 'Séance libre'}</span>
-          <button
-            type="button"
-            className={`btn ${finishConfirm.armed ? 'btn-warn' : 'btn-tinted'}`}
-            onClick={() => finishConfirm.trigger(() => void handleFinish())}
-          >
+          <button type="button" className={`btn ${finishing ? 'btn-warn' : 'btn-tinted'}`} aria-expanded={finishing} onClick={() => setFinishing((v) => !v)}>
             <Flag size={18} />
-            {finishConfirm.armed ? 'Confirmer' : 'Terminer'}
+            {finishing ? 'Annuler' : 'Terminer'}
           </button>
         </div>
+        {finishing && (
+          <div className="panel panel-pad finish-panel">
+            <p className="copilot-title">Sensation globale de la séance</p>
+            <p className="section-note">1 = très facile · 10 = effort maximal. Facultatif, croisé avec la fatigue 72 h.</p>
+            <div className="rpe-scale" role="group" aria-label="Sensation globale de 1 à 10">
+              {SESSION_RPE.map((v) => (
+                <button key={v} type="button" className="segment num" aria-pressed={sessionRpe === v} onClick={() => setSessionRpe(sessionRpe === v ? null : v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn btn-primary btn-block" onClick={() => void handleFinish()}>
+              <Flag size={18} aria-hidden="true" />
+              {sessionRpe ? `Terminer · RPE ${sessionRpe}` : 'Terminer sans noter'}
+            </button>
+          </div>
+        )}
         <span className="session-clock num">{formatDuration(elapsedSec)}</span>
         <div className="stats">
           <div>
@@ -448,6 +554,12 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               {exTonnage > 0 && <span className="muted num">{formatKg(exTonnage)} kg</span>}
             </header>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
+            <ExerciseExtras
+              exerciseId={group.exerciseId}
+              pref={prefs?.get(group.exerciseId)}
+              restSec={restFor(group.exerciseId)}
+              circuit={Boolean(item?.circuit)}
+            />
             <p className="exercise-prev num">
               {prev.length > 0
                 ? `Dernière fois : ${prev.map((s) => formatSetSummary(s, mode)).join(' · ')}`

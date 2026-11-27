@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookmarkPlus, CalendarPlus, ChevronDown, Trash2 } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, ChevronDown, Pencil, Trash2 } from 'lucide-react';
 import {
   deleteWorkout,
   getEffectiveBodyweight,
@@ -9,6 +9,7 @@ import {
   getFinishedWorkouts,
   getSetsForWorkouts,
   getTemplates,
+  getWorkoutDraft,
   saveWorkoutAsTemplate,
 } from '../db/database';
 import { PastWorkoutEditor } from '../components/PastWorkoutEditor';
@@ -46,7 +47,7 @@ interface HistoryViewProps {
 /** Carnet (V7, ex-Historique) : séances passées, filtre par exercice, saisie rétroactive. */
 export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: HistoryViewProps) {
   const templates = useLiveQuery(getTemplates, []);
-  const [editor, setEditor] = useState<{ draft: PastWorkoutDraft | null } | null>(null);
+  const [editor, setEditor] = useState<{ draft: PastWorkoutDraft | null; editingId?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -191,6 +192,21 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                         </div>
                       );
                     })}
+                    {workout.sessionRpe !== null && (
+                      <p className="muted num">Sensation globale : RPE {workout.sessionRpe}/10</p>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-block"
+                      onClick={() =>
+                        void getWorkoutDraft(workout.id).then((draft) => {
+                          if (draft) setEditor({ draft, editingId: workout.id });
+                        })
+                      }
+                    >
+                      <Pencil size={18} aria-hidden="true" />
+                      Modifier la séance
+                    </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-block"
@@ -218,6 +234,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
       {editor && exercises && (
         <PastWorkoutEditor
           initial={editor.draft}
+          editingId={editor.editingId ?? null}
           exercises={exercises}
           templates={templates ?? []}
           onClose={() => setEditor(null)}

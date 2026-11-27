@@ -1,7 +1,7 @@
 {
   "name": "tracklab-pwa",
   "private": true,
-  "version": "7.1.0",
+  "version": "8.0.0",
   "description": "TrackLab : PWA offline-first de suivi d'entraînement physique",
   "type": "module",
   "scripts": {
@@ -15,11 +15,13 @@
   "dependencies": {
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.81.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@types/leaflet": "1.9",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.3.0",

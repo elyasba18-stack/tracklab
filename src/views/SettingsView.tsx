@@ -25,6 +25,7 @@ import {
   type ConnectionStatus,
 } from '../copilot/gemini-parser';
 import { clearGeminiKey, looksLikeGeminiKey, saveGeminiKey, saveGeminiModel, useGeminiConfig, useOnline } from '../geminiConfig';
+import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
   backupFileName,
   backupStatus,
@@ -73,6 +74,62 @@ const CONNECTION_LABELS: Record<ConnectionStatus | 'untested', string> = {
 };
 
 /** Réglages du copilote IA : clé Google AI Studio (locale), modèle, test de connexion. */
+/** Fond de carte du Parcours (V8) : clé CARTO facultative, stockée sur l'appareil. */
+function MapSection() {
+  const key = useCartoKey();
+  const [draft, setDraft] = useState('');
+  return (
+    <div className="section">
+      <h2 className="section-title">Carte du Parcours</h2>
+      <div className="panel">
+        <div className="list-row list-row--static">
+          <span className="list-row-main">
+            <span className="list-row-title">Fond de carte</span>
+            <span className="list-row-sub">{key ? 'CARTO Dark Matter (clé enregistrée)' : 'OpenStreetMap assombri (sans clé)'}</span>
+          </span>
+        </div>
+        <form
+          className="panel-pad gemini-form list--bordered"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!draft.trim()) return;
+            saveCartoKey(draft);
+            setDraft('');
+          }}
+        >
+          <label className="gemini-key">
+            <span className="sr-only">Clé CARTO Basemaps</span>
+            <input
+              type="password"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={key ? 'Remplacer la clé CARTO' : 'Clé CARTO (facultative)'}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+          </label>
+          {draft.trim() !== '' && !looksLikeCartoKey(draft) && <p className="section-note backup-overdue">Format inhabituel pour une clé CARTO.</p>}
+          <div className="button-row">
+            <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>
+              Enregistrer la clé
+            </button>
+            {key && (
+              <button type="button" className="btn btn-danger" onClick={clearCartoKey}>
+                Supprimer
+              </button>
+            )}
+          </div>
+          <p className="section-note">
+            Clé gratuite sur carto.com/basemaps (compte requis). Elle reste sur cet appareil, hors des sauvegardes. Le serveur de tuiles voit
+            seulement la zone affichée, jamais vos traces GPS.
+          </p>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function GeminiSection() {
   const config = useGeminiConfig();
   const online = useOnline();
@@ -495,6 +552,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       </div>
 
       <GeminiSection />
+      <MapSection />
 
       <div className="section">
         <h2 className="section-title">À propos</h2>

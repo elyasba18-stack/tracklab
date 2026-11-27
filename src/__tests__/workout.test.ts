@@ -287,7 +287,7 @@ describe('persistance IndexedDB', () => {
   it('enregistre les réglages en bornant les valeurs', async () => {
     expect((await getSettings()).restSeconds).toBe(90);
     await saveSettings({ restSeconds: 5000, vibration: false, sound: true });
-    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null });
+    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null });
   });
 });
 
@@ -314,7 +314,7 @@ describe('export / import JSON', () => {
     expect(sortById(restored.exercises)).toEqual(sortById(exported.exercises));
     expect(sortById(restored.workouts)).toEqual(sortById(exported.workouts));
     expect(sortById(restored.sets)).toEqual(sortById(exported.sets));
-    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null });
+    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null });
   });
 
   it('le mode « replace » efface les données absentes du fichier', async () => {
@@ -436,10 +436,10 @@ describe('migration Dexie v1 → dernière version', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(6);
+      expect(upgraded.verno).toBe(7);
       expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
       expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs'] });
-      expect(await upgraded.workouts.get('w1')).toEqual({ ...v1Workout, templateId: null, title: null });
+      expect(await upgraded.workouts.get('w1')).toEqual({ ...v1Workout, templateId: null, title: null, sessionRpe: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...v1Set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 120, vibration: false, sound: true });
       // Nouveaux index v2 opérationnels
@@ -466,7 +466,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(7);
+    expect(payload.schemaVersion).toBe(8);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -760,10 +760,10 @@ describe('biométrie en base', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(6);
+      expect(upgraded.verno).toBe(7);
       const { tracking: _legacy, ...rest } = exercise;
-      expect(await upgraded.exercises.get('seed-dip')).toEqual({ ...rest, trackingMode: 'bodyweight', tracksDistance: false });
-      expect(await upgraded.workouts.get('w1')).toEqual({ ...workout, templateId: null, title: null });
+      expect(await upgraded.exercises.get('seed-dip')).toEqual({ ...rest, trackingMode: 'bodyweight', tracksDistance: false, environment: 'home' });
+      expect(await upgraded.workouts.get('w1')).toEqual({ ...workout, templateId: null, title: null, sessionRpe: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect(await upgraded.bodyMetrics.count()).toBe(0);
       expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 60, vibration: true, sound: false });
@@ -1002,7 +1002,7 @@ describe('modèles de séances & migration v4', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(6);
+      expect(upgraded.verno).toBe(7);
       const pull = await upgraded.exercises.get('pull');
       expect(pull).toMatchObject({ trackingMode: 'bodyweight', tracksDistance: false });
       expect(pull && 'tracking' in pull).toBe(false);
@@ -1011,7 +1011,7 @@ describe('modèles de séances & migration v4', () => {
       expect(await upgraded.sets.get('s-pull')).toMatchObject({ weightKg: 0, addedWeightKg: 10, reps: 8, distanceMeters: null, bodyweightKg: null });
       expect(await upgraded.sets.get('s-bench')).toMatchObject({ weightKg: 80, addedWeightKg: 0, reps: 5 });
       expect(await upgraded.sets.get('s-plank')).toMatchObject({ durationSec: 60, distanceMeters: null });
-      expect(await upgraded.workouts.get('w1')).toEqual({ id: 'w1', startedAt: 1000, endedAt: 2000, templateId: null, title: null });
+      expect(await upgraded.workouts.get('w1')).toEqual({ id: 'w1', startedAt: 1000, endedAt: 2000, templateId: null, title: null, sessionRpe: null });
       expect(await upgraded.bodyMetrics.get('m1')).toEqual({ id: 'm1', date: '2026-11-01', weightKg: 81, note: '' });
       expect(await upgraded.templates.count()).toBe(0);
     } finally {
@@ -1406,8 +1406,8 @@ describe('export CSV', () => {
   it('liste chaque série validée avec les 14 colonnes attendues', () => {
     const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
     const workouts = [
-      { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null },
-      { id: 'w1', startedAt: at(20, 18, 0), endedAt: at(20, 19, 0), templateId: 'tpl-gym-push', title: null },
+      { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null, sessionRpe: null },
+      { id: 'w1', startedAt: at(20, 18, 0), endedAt: at(20, 19, 0), templateId: 'tpl-gym-push', title: null, sessionRpe: null },
     ];
     const sets = [
       makeSet({ id: 'b1', workoutId: 'w1', exerciseId: 'seed-bench-press', order: 0, weightKg: 80, reps: 10, rpe: 8, completedAt: at(20, 18, 5) }),
@@ -1464,7 +1464,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(7);
+    expect(exported.schemaVersion).toBe(8);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1880,7 +1880,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(7);
+    expect(file.schemaVersion).toBe(8);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };

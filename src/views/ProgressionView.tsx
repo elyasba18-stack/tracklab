@@ -10,10 +10,13 @@ import {
   getFinishedWorkouts,
   getSetsForWorkouts,
   saveBodyMetric,
+  saveSettings,
   toDayKey,
 } from '../db/database';
-import type { AppSettings, BodyMetric, TrackingMode } from '../types/workout';
-import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
+import type { AppSettings, BodyMetric, TrackingMode, WorkoutSet } from '../types/workout';
+import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg, totalVolume } from '../utils/metrics';
+import { CYCLE_PHASE_LABELS, CYCLE_PHASES, cycleStatus, weeklyStats, type CyclePhase, type TrainingCycle } from '../utils/cycle';
+import { formatPace, formatRouteDistance, runSummaries } from '../utils/geo';
 import {
   computePersonalRecords,
   dayIndex,
@@ -360,14 +363,228 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
   );
 }
 
+// ───────────────────────────── Cycle d'entraînement (V8) ─────────────────────────────
+
+const CYCLE_WEEKS = [4, 6, 8, 12] as const;
+
+function CycleSection({ settings }: { settings: AppSettings }) {
+  const cycle = settings.cycle;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<TrainingCycle>(() => cycle ?? { startDate: toDayKey(Date.now()), weeks: 6, phase: 'force' });
+  const stats = useLiveQuery(async () => {
+    const [workouts, exercises, bodyweightKg] = await Promise.all([getFinishedWorkouts(), getExercises(), getEffectiveBodyweight()]);
+    const sets = await getSetsForWorkouts(workouts.map((w) => w.id));
+    const modes = new Map(exercises.map((e) => [e.id, e.trackingMode]));
+    const ctx = { modeOf: (id: string): TrackingMode => modes.get(id) ?? 'weighted', bodyweightKg };
+    const byWorkout = new Map<string, WorkoutSet[]>();
+    for (const set of sets) byWorkout.set(set.workoutId, [...(byWorkout.get(set.workoutId) ?? []), set]);
+    return weeklyStats(
+      workouts.map((w) => ({ startedAt: w.startedAt, volumeKg: totalVolume(byWorkout.get(w.id) ?? [], ctx) })),
+      Date.now(),
+    );
+  }, []);
+
+  const status = cycle ? cycleStatus(cycle, Date.now()) : null;
+  const save = async (next: TrainingCycle | null) => {
+    await saveSettings({ ...settings, cycle: next });
+    setEditing(false);
+  };
+
+  return (
+    <div className="section">
+      <h2 className="section-title">Cycle d'entraînement</h2>
+      <div className="panel panel-pad cycle-banner">
+        {status ? (
+          <p className="cycle-title num">
+            {status.upcoming
+              ? `Débute le ${formatDayKey(cycle?.startDate ?? '')}`
+              : status.finished
+                ? `Cycle terminé · ${status.weeks} semaines`
+                : `Semaine ${status.week}/${status.weeks}`}
+            <span className="cycle-phase"> — {CYCLE_PHASE_LABELS[status.phase]}</span>
+          </p>
+        ) : (
+          <p className="cycle-title">Aucun cycle défini</p>
+        )}
+        {stats && (
+          <div className="kpis kpis--flat">
+            <div className="kpi">
+              <span className="kpi-value num">{formatKg(stats.volumeKg)} kg</span>
+              <span className="kpi-label">Volume total semaine</span>
+            </div>
+            <div className="kpi">
+              <span className="kpi-value num">{stats.sessions}</span>
+              <span className="kpi-label">Séance{stats.sessions > 1 ? 's' : ''}</span>
+            </div>
+            <div className="kpi">
+              <span className="kpi-value num">
+                {stats.volumeChangePct === null ? '—' : `${stats.volumeChangePct > 0 ? '+' : ''}${stats.volumeChangePct} %`}
+              </span>
+              <span className="kpi-label">vs semaine passée</span>
+            </div>
+          </div>
+        )}
+        {editing ? (
+          <div className="cycle-editor">
+            <div className="segmented" role="group" aria-label="Phase du cycle">
+              {CYCLE_PHASES.map((ph: CyclePhase) => (
+                <button key={ph} type="button" className="segment" aria-pressed={draft.phase === ph} onClick={() => setDraft({ ...draft, phase: ph })}>
+                  {CYCLE_PHASE_LABELS[ph]}
+                </button>
+              ))}
+            </div>
+            <div className="segmented" role="group" aria-label="Durée du cycle">
+              {CYCLE_WEEKS.map((w) => (
+                <button key={w} type="button" className="segment num" aria-pressed={draft.weeks === w} onClick={() => setDraft({ ...draft, weeks: w })}>
+                  {w} sem.
+                </button>
+              ))}
+            </div>
+            <label className="section">
+              <span className="section-note">Premier jour</span>
+              <input
+                className="text-input num"
+                type="date"
+                value={draft.startDate}
+                onChange={(e) => e.target.value && setDraft({ ...draft, startDate: e.target.value })}
+              />
+            </label>
+            <div className="button-row">
+              <button type="button" className="btn btn-ghost" onClick={() => (cycle ? void save(null) : setEditing(false))}>
+                {cycle ? 'Retirer le cycle' : 'Annuler'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void save(draft)}>
+                Enregistrer
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-ghost btn-block"
+            onClick={() => {
+              setDraft(cycle ?? { startDate: toDayKey(Date.now()), weeks: 6, phase: 'force' });
+              setEditing(true);
+            }}
+          >
+            {cycle ? 'Modifier le cycle' : 'Définir un cycle'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────────── Records Chronos & Sprints (V8) ─────────────────────────────
+
+const RUN_EXERCISE_ID = 'seed-run';
+
+function SprintRecordsSection() {
+  const data = useLiveQuery(async () => {
+    const [workouts, exercises] = await Promise.all([getFinishedWorkouts(), getExercises()]);
+    const sets = (await getSetsForWorkouts(workouts.map((w) => w.id))).filter((x) => x.completed);
+    const startedAt = new Map(workouts.map((w) => [w.id, w.startedAt]));
+    const rows = exercises
+      .filter((e) => e.trackingMode === 'timed')
+      .map((e) => ({ exercise: e, records: computePersonalRecords(sets.filter((x) => x.exerciseId === e.id), 'timed') }))
+      .filter((r) => r.records.length > 0)
+      .sort((a, b) => a.exercise.name.localeCompare(b.exercise.name, 'fr'));
+    const runs = runSummaries(
+      sets
+        .filter((x) => x.exerciseId === RUN_EXERCISE_ID)
+        .map((x) => ({ date: startedAt.get(x.workoutId) ?? x.completedAt ?? 0, distanceMeters: x.distanceMeters, durationSec: x.durationSec })),
+    );
+    return { rows, runs };
+  }, []);
+
+  if (!data) return null;
+  const { rows, runs } = data;
+  const bestPace = runs.length ? Math.min(...runs.map((r) => r.paceSecPerKm)) : null;
+  const longest = runs.length ? Math.max(...runs.map((r) => r.distanceMeters)) : null;
+
+  return (
+    <div className="section">
+      <h2 className="section-title">Records Chronos & Sprints</h2>
+      {rows.length === 0 && runs.length === 0 ? (
+        <div className="panel empty">
+          <p className="empty-title">Aucun chrono enregistré</p>
+          <p className="muted">Sprints, corde à sauter, gainage et courses GPS apparaissent ici avec leurs meilleurs temps.</p>
+        </div>
+      ) : (
+        <>
+          {runs.length > 0 && (
+            <>
+              <div className="panel kpis">
+                <div className="kpi">
+                  <span className="kpi-value num">{bestPace !== null ? formatPace(bestPace) : '—'}</span>
+                  <span className="kpi-label">Meilleure allure /km</span>
+                </div>
+                <div className="kpi">
+                  <span className="kpi-value num">{longest !== null ? formatRouteDistance(longest) : '—'}</span>
+                  <span className="kpi-label">Plus longue course</span>
+                </div>
+                <div className="kpi">
+                  <span className="kpi-value num">{runs.length}</span>
+                  <span className="kpi-label">Course{runs.length > 1 ? 's' : ''}</span>
+                </div>
+              </div>
+              <div className="panel panel-pad bio-chart">
+                <ProgressChart
+                  ariaLabel="Tendance de la vitesse moyenne des courses"
+                  series={[
+                    {
+                      id: 'speed',
+                      points: runs.map((r) => ({ x: r.date, y: Math.round(r.speedKmh * 10) / 10 })),
+                      color: COLORS.steel,
+                      strokeWidth: 2.5,
+                      showDots: true,
+                    },
+                  ]}
+                  formatY={(v) => `${v.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km/h`}
+                  formatX={(x) => shortDate.format(x)}
+                  emptyMessage="Une course GPS suffit pour démarrer la courbe."
+                />
+                <p className="section-note">Vitesse moyenne par course (plus haut = plus rapide).</p>
+              </div>
+            </>
+          )}
+          {rows.length > 0 && (
+            <ul className="panel list">
+              {rows.flatMap(({ exercise, records }) =>
+                records.map((r) => (
+                  <li key={`${exercise.id}-${r.kind}-${r.distanceMeters ?? ''}`} className="list-row list-row--static">
+                    <span className="pr-badge">PR</span>
+                    <span className="list-row-main">
+                      <span className="list-row-title">
+                        {exercise.name}
+                        {r.distanceMeters ? ` · ${formatDistance(r.distanceMeters)}` : ''}
+                      </span>
+                      <span className="list-row-sub num">
+                        {recordLabel(r.kind, 'timed')} · {r.achievedAt ? shortDate.format(r.achievedAt) : '—'}
+                      </span>
+                    </span>
+                    <span className="list-row-value num">{formatRecord(r.kind, r.value)}</span>
+                  </li>
+                )),
+              )}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ProgressionView({ settings, onStartWorkout }: { settings: AppSettings; onStartWorkout: () => void }) {
   return (
     <section className="view">
       <header className="view-header">
         <h1 className="title">Progression</h1>
       </header>
+      <CycleSection settings={settings} />
       <BodyweightSection targetKg={settings.targetWeightKg} />
       <PerformanceSection onStartWorkout={onStartWorkout} />
+      <SprintRecordsSection />
     </section>
   );
 }

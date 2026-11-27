@@ -11,19 +11,23 @@ import {
   type AppSettings,
   type BodyMetric,
   type Exercise,
+  type ExercisePref,
   type ExportPayload,
   type MuscleGroup,
   type SetPatch,
   type SetValues,
   type SettingsEntry,
   type PastWorkoutDraft,
+  type SavedRoute,
   type TemplateItem,
   type TrackingMode,
   type Workout,
   type WorkoutSet,
   type WorkoutTemplate,
 } from '../types/workout';
-import { SEED_EXERCISES, SEED_TEMPLATES } from './seed';
+import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
+import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
+import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
@@ -42,6 +46,8 @@ export class TrackLabDB extends Dexie {
   declare settings: Table<SettingsEntry, string>;
   declare bodyMetrics: Table<BodyMetric, string>;
   declare templates: Table<WorkoutTemplate, string>;
+  declare routes: Table<SavedRoute, string>;
+  declare exercisePrefs: Table<ExercisePref, string>;
 
   constructor(name = 'tracklab') {
     super(name);
@@ -166,6 +172,36 @@ export class TrackLabDB extends Dexie {
             if (w.title === undefined) w.title = null;
           }),
       );
+
+    // v7 (TrackLab 8.0) : parcours, préférences par exercice (note, repos), RPE de
+    // fin de séance, lieu des exercices. Tables ajoutées, données existantes conservées.
+    this.version(7)
+      .stores({
+        exercises: 'id, name, category, *muscles',
+        workouts: 'id, startedAt',
+        sets: 'id, workoutId, exerciseId, completedAt',
+        settings: 'key',
+        bodyMetrics: 'id, &date',
+        templates: 'id, environment',
+        routes: 'id, createdAt, kind',
+        exercisePrefs: 'exerciseId',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('workouts')
+          .toCollection()
+          .modify((w: Record<string, unknown>) => {
+            if (w.sessionRpe === undefined) w.sessionRpe = null;
+          });
+        await tx
+          .table('exercises')
+          .toCollection()
+          .modify((e: Record<string, unknown>) => {
+            if (!isOneOf(TEMPLATE_ENVIRONMENTS, e.environment)) {
+              e.environment = isOneOf(EXERCISE_CATEGORIES, e.category) ? DEFAULT_ENVIRONMENT_BY_CATEGORY[e.category] : 'gym';
+            }
+          });
+      });
   }
 }
 
@@ -216,6 +252,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   defaultBodyweightKg: DEFAULT_BODYWEIGHT_KG,
   keepScreenOn: true,
   lastBackupAt: null,
+  cycle: null,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -240,7 +277,16 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
     keepScreenOn: typeof value?.keepScreenOn === 'boolean' ? value.keepScreenOn : DEFAULT_SETTINGS.keepScreenOn,
     lastBackupAt:
       typeof value?.lastBackupAt === 'number' && Number.isFinite(value.lastBackupAt) ? value.lastBackupAt : null,
+    cycle: sanitizeCycle(value?.cycle),
   };
+}
+
+function sanitizeCycle(value: unknown): TrainingCycle | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const c = value as Partial<TrainingCycle>;
+  if (!isDayKey(c.startDate) || !isOneOf(CYCLE_PHASES, c.phase)) return null;
+  const weeks = typeof c.weeks === 'number' && Number.isFinite(c.weeks) ? Math.round(c.weeks) : 6;
+  return { startDate: c.startDate, weeks: Math.min(16, Math.max(2, weeks)), phase: c.phase };
 }
 
 function buildSet(workoutId: string, exerciseId: string, order: number, values: Partial<SetValues>): WorkoutSet {
@@ -434,12 +480,14 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         !current.isCustom &&
         (current.muscles.join() !== seed.muscles.join() ||
           current.trackingMode !== seed.trackingMode ||
-          current.tracksDistance !== seed.tracksDistance)
+          current.tracksDistance !== seed.tracksDistance ||
+          current.environment !== seed.environment)
       ) {
         await db.exercises.update(seed.id, {
           muscles: [...seed.muscles],
           trackingMode: seed.trackingMode,
           tracksDistance: seed.tracksDistance,
+          environment: seed.environment,
         });
         updated++;
       }
@@ -470,12 +518,16 @@ export async function syncSeedTemplates(): Promise<{ added: number; updated: num
 }
 
 export async function addExercise(
-  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'trackingMode'> & Partial<Pick<Exercise, 'tracksDistance'>>,
+  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'trackingMode'> & Partial<Pick<Exercise, 'tracksDistance' | 'environment'>>,
 ): Promise<Exercise> {
+  const name = input.name.trim();
+  if (!name) throw new Error('Donnez un nom à l\u2019exercice.');
   const exercise: Exercise = {
     ...input,
-    name: input.name.trim(),
+    name: name.slice(0, 60),
+    muscles: normalizeMuscleIds(input.muscles),
     tracksDistance: input.tracksDistance ?? false,
+    environment: input.environment ?? DEFAULT_ENVIRONMENT_BY_CATEGORY[input.category],
     id: newId(),
     isCustom: true,
     createdAt: Date.now(),
@@ -489,7 +541,7 @@ export async function startWorkout(): Promise<Workout> {
   return db.transaction('rw', db.workouts, async () => {
     const existing = await getActiveWorkout();
     if (existing) return existing;
-    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId: null, title: null };
+    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId: null, title: null, sessionRpe: null };
     await db.workouts.add(workout);
     return workout;
   });
@@ -507,7 +559,7 @@ export async function startWorkoutFromTemplate(templateId: string): Promise<Work
     const template = await db.templates.get(templateId);
     if (!template) throw new Error('Modèle introuvable.');
 
-    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId, title: null };
+    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId, title: null, sessionRpe: null };
     await db.workouts.add(workout);
 
     let order = 0;
@@ -537,7 +589,7 @@ export async function startWorkoutFromTemplate(templateId: string): Promise<Work
  * Termine une séance : les séries non validées sont supprimées.
  * Une séance sans aucune série validée est abandonnée (supprimée).
  */
-export async function finishWorkout(workoutId: string): Promise<'saved' | 'discarded'> {
+export async function finishWorkout(workoutId: string, sessionRpe: number | null = null): Promise<'saved' | 'discarded'> {
   return db.transaction('rw', db.workouts, db.sets, async () => {
     const sets = await db.sets.where('workoutId').equals(workoutId).toArray();
     const pending = sets.filter((s) => !s.completed).map((s) => s.id);
@@ -546,7 +598,7 @@ export async function finishWorkout(workoutId: string): Promise<'saved' | 'disca
       await db.workouts.delete(workoutId);
       return 'discarded';
     }
-    await db.workouts.update(workoutId, { endedAt: Date.now() });
+    await db.workouts.update(workoutId, { endedAt: Date.now(), sessionRpe: validRpe(sessionRpe) });
     return 'saved';
   });
 }
@@ -716,12 +768,14 @@ export async function saveTemplate(input: TemplateInput, id?: string): Promise<W
   });
 }
 
+const validRpe = (v: number | null | undefined): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 10 ? v : null;
+
 /**
- * Consigne une séance passée (Carnet, V7) : séance terminée et séries VALIDÉES,
- * datées au moment indiqué. Pour un exercice au poids du corps, le poids relevé est
- * la dernière mesure à cette date (sinon le réglage par défaut).
+ * Écrit une séance passée et ses séries VALIDÉES (création ou remplacement complet).
+ * Pour un exercice au poids du corps, le poids retenu est la dernière mesure à cette date.
  */
-export async function logPastWorkout(draft: PastWorkoutDraft, now: number = Date.now()): Promise<Workout> {
+async function writePastWorkout(draft: PastWorkoutDraft, now: number, existingId: string | null): Promise<Workout> {
   if (!Number.isFinite(draft.startedAt)) throw new Error('Date de séance invalide.');
   if (draft.startedAt > now + 5 * 60_000) throw new Error('La séance ne peut pas être dans le futur.');
   const entries = draft.entries.filter((e) => e.sets.length > 0);
@@ -730,20 +784,29 @@ export async function logPastWorkout(draft: PastWorkoutDraft, now: number = Date
   return db.transaction('rw', [db.workouts, db.sets, db.exercises, db.bodyMetrics, db.settings], async () => {
     const exercises = await db.exercises.bulkGet(entries.map((e) => e.exerciseId));
     if (exercises.some((e) => !e)) throw new Error('Exercice introuvable.');
-    const day = toDayKey(draft.startedAt);
-    const metric = await db.bodyMetrics.where('date').belowOrEqual(day).last();
+    const metric = await db.bodyMetrics.where('date').belowOrEqual(toDayKey(draft.startedAt)).last();
     const bodyweightKg = metric?.weightKg ?? (await getSettings()).defaultBodyweightKg;
+
+    const previous = existingId ? await db.workouts.get(existingId) : undefined;
+    if (existingId && !previous) throw new Error('Séance introuvable.');
+    if (previous && previous.endedAt === null) throw new Error('Terminez la séance en cours avant de la modifier.');
 
     const totalSets = entries.reduce((n, e) => n + e.sets.length, 0);
     const workout: Workout = {
-      id: newId(),
+      id: previous?.id ?? newId(),
       startedAt: draft.startedAt,
-      // Durée estimée : 3 minutes par série (une séance consignée n'a pas de chrono réel).
-      endedAt: draft.startedAt + Math.max(1, totalSets) * 180_000,
+      // Séance consignée : 3 min par série ; séance modifiée : durée réelle conservée si elle couvre les séries.
+      endedAt: Math.max(
+        draft.startedAt + Math.max(1, totalSets) * 180_000,
+        previous?.endedAt ? draft.startedAt + (previous.endedAt - previous.startedAt) : 0,
+      ),
       templateId: draft.templateId,
       title: draft.title?.trim() ? draft.title.trim().slice(0, 80) : null,
+      // `undefined` : RPE inchangé ; `null` : RPE effacé.
+      sessionRpe: validRpe(draft.sessionRpe === undefined ? (previous?.sessionRpe ?? null) : draft.sessionRpe),
     };
-    await db.workouts.add(workout);
+    await db.workouts.put(workout);
+    if (previous) await db.sets.where('workoutId').equals(previous.id).delete();
 
     let order = 0;
     for (const [i, entry] of entries.entries()) {
@@ -758,7 +821,7 @@ export async function logPastWorkout(draft: PastWorkoutDraft, now: number = Date
         });
         await db.sets.add({
           ...set,
-          rpe: draftSet.rpe !== null && draftSet.rpe >= 1 && draftSet.rpe <= 10 ? draftSet.rpe : null,
+          rpe: validRpe(draftSet.rpe),
           bodyweightKg: mode === 'bodyweight' ? bodyweightKg : null,
           completed: true,
           completedAt: draft.startedAt + (order + 1) * 180_000,
@@ -767,6 +830,149 @@ export async function logPastWorkout(draft: PastWorkoutDraft, now: number = Date
       }
     }
     return workout;
+  });
+}
+
+/** Consigne une séance passée (Carnet, V7) : séance terminée, séries validées et datées. */
+export async function logPastWorkout(draft: PastWorkoutDraft, now: number = Date.now()): Promise<Workout> {
+  return writePastWorkout(draft, now, null);
+}
+
+/**
+ * Modifie une séance terminée du Carnet (V8) : date, titre, RPE et l'ensemble de ses
+ * séries (corriger, ajouter, supprimer). PR et fatigue se recalculent d'eux-mêmes.
+ */
+export async function updatePastWorkout(workoutId: string, draft: PastWorkoutDraft, now: number = Date.now()): Promise<Workout> {
+  return writePastWorkout(draft, now, workoutId);
+}
+
+/** Brouillon éditable d'une séance enregistrée (séries validées seulement). */
+export async function getWorkoutDraft(workoutId: string): Promise<PastWorkoutDraft | undefined> {
+  const workout = await db.workouts.get(workoutId);
+  if (!workout) return undefined;
+  const sets = (await getSetsForWorkout(workoutId)).filter((s) => s.completed);
+  const entries: PastWorkoutDraft['entries'] = [];
+  for (const set of sets) {
+    const draftSet = {
+      weightKg: set.weightKg,
+      addedWeightKg: set.addedWeightKg,
+      reps: set.reps,
+      durationSec: set.durationSec,
+      distanceMeters: set.distanceMeters,
+      rpe: set.rpe,
+    };
+    const last = entries[entries.length - 1];
+    if (last && last.exerciseId === set.exerciseId) last.sets.push(draftSet);
+    else entries.push({ exerciseId: set.exerciseId, sets: [draftSet] });
+  }
+  return { startedAt: workout.startedAt, title: workout.title, templateId: workout.templateId, entries, sessionRpe: workout.sessionRpe };
+}
+
+// ───────────────────────── Préférences par exercice (V8) ─────────────────────────
+
+export async function getExercisePrefs(): Promise<Map<string, ExercisePref>> {
+  const prefs = await db.exercisePrefs.toArray();
+  return new Map(prefs.map((p) => [p.exerciseId, p]));
+}
+
+/** Note technique et/ou repos propre à un exercice (persistants d'une séance à l'autre). */
+export async function saveExercisePref(exerciseId: string, patch: Partial<Pick<ExercisePref, 'note' | 'restSec'>>): Promise<ExercisePref> {
+  return db.transaction('rw', db.exercisePrefs, async () => {
+    const current = await db.exercisePrefs.get(exerciseId);
+    const restSec = patch.restSec === undefined ? (current?.restSec ?? null) : patch.restSec;
+    const pref: ExercisePref = {
+      exerciseId,
+      note: (patch.note ?? current?.note ?? '').trim().slice(0, 80),
+      restSec: typeof restSec === 'number' && restSec > 0 ? Math.min(900, Math.round(restSec)) : null,
+      updatedAt: Date.now(),
+    };
+    await db.exercisePrefs.put(pref);
+    return pref;
+  });
+}
+
+// ───────────────────────── Parcours (V8) ─────────────────────────
+
+/** Parcours enregistrés, du plus récent au plus ancien. */
+export async function getRoutes(): Promise<SavedRoute[]> {
+  return (await db.routes.orderBy('createdAt').toArray()).reverse();
+}
+
+const cleanPoints = (points: ReadonlyArray<readonly [number, number]>): Array<[number, number]> =>
+  points
+    .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)
+    .map(([lat, lng]) => [Math.round(lat * 1e6) / 1e6, Math.round(lng * 1e6) / 1e6]);
+
+/** Enregistre un tracé posé à la main (distance recalculée, jamais reprise de l'UI). */
+export async function saveRoute(name: string, points: ReadonlyArray<readonly [number, number]>): Promise<SavedRoute> {
+  const clean = cleanPoints(points);
+  if (clean.length < 2) throw new Error('Posez au moins deux points.');
+  const route: SavedRoute = {
+    id: newId(),
+    name: name.trim().slice(0, 60) || 'Parcours',
+    kind: 'drawn',
+    points: clean,
+    distanceMeters: Math.round(pathDistance(clean)),
+    durationSec: null,
+    workoutId: null,
+    createdAt: Date.now(),
+  };
+  await db.routes.add(route);
+  return route;
+}
+
+export async function deleteRoute(routeId: string): Promise<void> {
+  await db.routes.delete(routeId);
+}
+
+export interface RunRecord {
+  startedAt: number;
+  endedAt: number;
+  /** Temps de course (pauses exclues), en secondes. */
+  durationSec: number;
+  points: readonly TrackPoint[];
+  sessionRpe: number | null;
+  name?: string;
+}
+
+/**
+ * Enregistre une course GPS : séance dans le Carnet (série « Course à pied » validée,
+ * durée + distance, donc présente dans les records chronos) et tracé lié.
+ */
+export async function saveRun(run: RunRecord): Promise<{ workout: Workout; route: SavedRoute }> {
+  const points = cleanPoints(run.points.map((p) => [p.lat, p.lng] as const));
+  const distanceMeters = Math.round(pathDistance(points));
+  if (distanceMeters < 10 || run.durationSec <= 0) throw new Error('Course trop courte pour être enregistrée.');
+  return db.transaction('rw', [db.workouts, db.sets, db.routes, db.exercises], async () => {
+    const exercise = await db.exercises.get('seed-run');
+    if (!exercise) throw new Error('Exercice « Course à pied » introuvable.');
+    const label = distanceMeters < 1000 ? `${distanceMeters} m` : `${(distanceMeters / 1000).toFixed(2).replace('.', ',')} km`;
+    const workout: Workout = {
+      id: newId(),
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
+      templateId: null,
+      title: run.name?.trim() ? run.name.trim().slice(0, 80) : `Course · ${label}`,
+      sessionRpe: validRpe(run.sessionRpe),
+    };
+    await db.workouts.add(workout);
+    await db.sets.add({
+      ...buildSet(workout.id, exercise.id, 0, { durationSec: Math.round(run.durationSec * 10) / 10, distanceMeters }),
+      completed: true,
+      completedAt: run.endedAt,
+    });
+    const route: SavedRoute = {
+      id: newId(),
+      name: workout.title ?? 'Course',
+      kind: 'recorded',
+      points,
+      distanceMeters,
+      durationSec: Math.round(run.durationSec),
+      workoutId: workout.id,
+      createdAt: run.endedAt,
+    };
+    await db.routes.add(route);
+    return { workout, route };
   });
 }
 
@@ -782,12 +988,14 @@ export async function deleteTemplate(templateId: string): Promise<void> {
 // ───────────────────────────── Export / import JSON ─────────────────────────────
 
 export async function exportAll(): Promise<ExportPayload> {
-  const [exercises, workouts, sets, bodyMetrics, templates, settings] = await Promise.all([
+  const [exercises, workouts, sets, bodyMetrics, templates, routes, exercisePrefs, settings] = await Promise.all([
     db.exercises.toArray(),
     db.workouts.toArray(),
     db.sets.toArray(),
     getBodyMetrics(),
     db.templates.toArray(),
+    db.routes.toArray(),
+    db.exercisePrefs.toArray(),
     getSettings(),
   ]);
   const payload: ExportPayload = {
@@ -799,6 +1007,8 @@ export async function exportAll(): Promise<ExportPayload> {
     sets,
     bodyMetrics,
     templates,
+    routes,
+    exercisePrefs,
     settings,
   };
   // V6 : somme de contrôle du contenu, vérifiée à l'import.
@@ -816,7 +1026,7 @@ export async function importAll(
 ): Promise<void> {
   await db.transaction(
     'rw',
-    [db.exercises, db.workouts, db.sets, db.settings, db.bodyMetrics, db.templates],
+    [db.exercises, db.workouts, db.sets, db.settings, db.bodyMetrics, db.templates, db.routes, db.exercisePrefs],
     async () => {
       if (mode === 'replace') {
         await Promise.all([
@@ -825,6 +1035,8 @@ export async function importAll(
           db.sets.clear(),
           db.bodyMetrics.clear(),
           db.templates.clear(),
+          db.routes.clear(),
+          db.exercisePrefs.clear(),
         ]);
       } else {
         // Fusion : la mesure importée remplace celle du même jour (index unique sur date).
@@ -835,6 +1047,8 @@ export async function importAll(
       await db.sets.bulkPut(payload.sets);
       await db.bodyMetrics.bulkPut(payload.bodyMetrics);
       await db.templates.bulkPut(payload.templates);
+      await db.routes.bulkPut(payload.routes);
+      await db.exercisePrefs.bulkPut(payload.exercisePrefs);
       // La date de dernière sauvegarde est propre à l'appareil : le fichier contient celle
       // d'avant son propre export, la restaurer ferait croire à une sauvegarde plus ancienne.
       const current = await db.settings.get('app');
@@ -886,6 +1100,7 @@ function parseExercise(v: unknown, i: number): Exercise {
     category,
     trackingMode,
     tracksDistance: tracksDistance === true,
+    environment: isOneOf(TEMPLATE_ENVIRONMENTS, v.environment) ? v.environment : DEFAULT_ENVIRONMENT_BY_CATEGORY[category],
     muscles: normalized,
     isCustom: isCustom === true,
     createdAt: isNumber(createdAt) ? createdAt : 0,
@@ -903,6 +1118,7 @@ function parseWorkout(v: unknown, i: number): Workout {
     endedAt,
     templateId: isNonEmptyString(templateId) ? templateId : null,
     title: isNonEmptyString(v.title) ? v.title.trim().slice(0, 80) : null,
+    sessionRpe: validRpe(numberOrNull(v.sessionRpe)),
   };
 }
 
@@ -972,7 +1188,36 @@ function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>):
   };
 }
 
-/** Valide un JSON importé (formats V1 à V7) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+function parseRoute(v: unknown, i: number): SavedRoute {
+  if (!isRecord(v)) fail(`parcours n° ${i + 1}`);
+  const { id, name, kind, points, durationSec, workoutId, createdAt } = v;
+  if (!isNonEmptyString(id) || !Array.isArray(points)) fail(`parcours n° ${i + 1}`);
+  const clean = cleanPoints(
+    points.filter((p): p is [number, number] => Array.isArray(p) && p.length === 2 && isNumber(p[0]) && isNumber(p[1])),
+  );
+  return {
+    id,
+    name: isNonEmptyString(name) ? name.trim().slice(0, 60) : 'Parcours',
+    kind: kind === 'recorded' ? 'recorded' : 'drawn',
+    points: clean,
+    distanceMeters: Math.round(pathDistance(clean)),
+    durationSec: positiveOrNull(durationSec),
+    workoutId: isNonEmptyString(workoutId) ? workoutId : null,
+    createdAt: isNumber(createdAt) ? createdAt : 0,
+  };
+}
+
+function parseExercisePref(v: unknown, i: number): ExercisePref {
+  if (!isRecord(v) || !isNonEmptyString(v.exerciseId)) fail(`préférence n° ${i + 1}`);
+  return {
+    exerciseId: v.exerciseId,
+    note: typeof v.note === 'string' ? v.note.trim().slice(0, 80) : '',
+    restSec: positiveOrNull(v.restSec),
+    updatedAt: isNumber(v.updatedAt) ? v.updatedAt : 0,
+  };
+}
+
+/** Valide un JSON importé (formats V1 à V8) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');
@@ -1006,6 +1251,13 @@ export function parseExportPayload(raw: unknown): ExportPayload {
     parseTemplate(t, i, exerciseIds),
   );
 
+  const rawRoutes = raw.routes;
+  if (rawRoutes !== undefined && !Array.isArray(rawRoutes)) fail('liste routes invalide');
+  const routes = (Array.isArray(rawRoutes) ? rawRoutes : []).map(parseRoute);
+  const rawPrefs = raw.exercisePrefs;
+  if (rawPrefs !== undefined && !Array.isArray(rawPrefs)) fail('liste exercisePrefs invalide');
+  const exercisePrefs = (Array.isArray(rawPrefs) ? rawPrefs : []).map(parseExercisePref).filter((p) => exerciseIds.has(p.exerciseId));
+
   const workoutIds = new Set(workouts.map((w) => w.id));
   sets.forEach((s, i) => {
     if (!workoutIds.has(s.workoutId) || !exerciseIds.has(s.exerciseId)) {
@@ -1022,6 +1274,8 @@ export function parseExportPayload(raw: unknown): ExportPayload {
     sets,
     bodyMetrics,
     templates,
+    routes,
+    exercisePrefs,
     settings: sanitizeSettings(isRecord(raw.settings) ? (raw.settings as Partial<AppSettings>) : undefined),
   };
 }

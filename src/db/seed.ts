@@ -22,6 +22,17 @@ export const DEFAULT_MODE_BY_CATEGORY: Readonly<Record<ExerciseCategory, Trackin
   cardio: 'timed',
 };
 
+/** Lieu par défaut d'une catégorie (V8). */
+export const DEFAULT_ENVIRONMENT_BY_CATEGORY: Readonly<Record<ExerciseCategory, TemplateEnvironment>> = {
+  machine: 'gym',
+  'free-weight': 'gym',
+  bodyweight: 'home',
+  cardio: 'gym',
+};
+
+/** Exercices de la bibliothèque pratiqués dehors. */
+const OUTDOOR = new Set(['sprint', 'jump-rope', 'run']);
+
 function ex(
   slug: string,
   name: string,
@@ -30,7 +41,17 @@ function ex(
   trackingMode: TrackingMode = DEFAULT_MODE_BY_CATEGORY[category],
   tracksDistance = false,
 ): Exercise {
-  return { id: `seed-${slug}`, name, category, muscles, trackingMode, tracksDistance, isCustom: false, createdAt: 0 };
+  return {
+    id: `seed-${slug}`,
+    name,
+    category,
+    muscles,
+    trackingMode,
+    tracksDistance,
+    environment: OUTDOOR.has(slug) ? 'outdoor' : DEFAULT_ENVIRONMENT_BY_CATEGORY[category],
+    isCustom: false,
+    createdAt: 0,
+  };
 }
 
 /**
@@ -95,6 +116,7 @@ export const SEED_EXERCISES: readonly Exercise[] = [
   // Cardio
   ex('jump-rope', 'Corde à sauter', 'cardio', ['calves']),
   ex('sprint', 'Sprint', 'cardio', ['quads', 'hamstrings', 'glutes', 'calves'], 'timed', true),
+  ex('run', 'Course à pied', 'cardio', ['quads', 'hamstrings', 'calves', 'glutes'], 'timed', true),
   ex('treadmill', 'Tapis de course', 'cardio', ['quads', 'calves', 'hamstrings'], 'timed', true),
   ex('bike', 'Vélo', 'cardio', ['quads'], 'timed', true),
   ex('rower', 'Rameur', 'cardio', ['back_upper', 'lats', 'quads'], 'timed', true),

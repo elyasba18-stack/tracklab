@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
-import { addExercise, logPastWorkout } from '../db/database';
+import { addExercise, logPastWorkout, updatePastWorkout } from '../db/database';
 import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
 import type { Exercise, ExerciseCategory, PastWorkoutDraft, SetDraft, WorkoutTemplate } from '../types/workout';
 import { ExercisePicker } from './ExercisePicker';
@@ -32,15 +32,19 @@ function draftsFromTemplate(template: WorkoutTemplate, byId: ReadonlyMap<string,
     }));
 }
 
+const RPE_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
 interface PastWorkoutEditorProps {
   initial: PastWorkoutDraft | null;
+  /** Séance existante à modifier (V8) ; absente pour consigner une nouvelle séance. */
+  editingId?: string | null;
   exercises: readonly Exercise[];
   templates: readonly WorkoutTemplate[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }
 
-export function PastWorkoutEditor({ initial, exercises, templates, onClose, onSaved }: PastWorkoutEditorProps) {
+export function PastWorkoutEditor({ initial, editingId = null, exercises, templates, onClose, onSaved }: PastWorkoutEditorProps) {
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const [startedAt, setStartedAt] = useState(() => {
     if (initial) return initial.startedAt;
@@ -52,6 +56,7 @@ export function PastWorkoutEditor({ initial, exercises, templates, onClose, onSa
   const [templateId, setTemplateId] = useState<string | null>(initial?.templateId ?? null);
   const [entries, setEntries] = useState<PastWorkoutDraft['entries']>(initial?.entries.map((e) => ({ ...e, sets: e.sets.map((s) => ({ ...s })) })) ?? []);
   const [picking, setPicking] = useState(false);
+  const [sessionRpe, setSessionRpe] = useState<number | null>(initial?.sessionRpe ?? null);
   const [error, setError] = useState<string | null>(null);
 
   const addEntry = (exercise: Exercise) => {
@@ -64,9 +69,11 @@ export function PastWorkoutEditor({ initial, exercises, templates, onClose, onSa
 
   async function save() {
     try {
-      const workout = await logPastWorkout({ startedAt, title: title.trim() || null, templateId, entries });
+      const draft = { startedAt, title: title.trim() || null, templateId, entries, sessionRpe };
+      const workout = editingId ? await updatePastWorkout(editingId, draft) : await logPastWorkout(draft);
       const total = entries.reduce((n, e) => n + e.sets.length, 0);
-      onSaved(`Séance du ${new Date(workout.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })} consignée : ${total} série${total > 1 ? 's' : ''}.`);
+      const day = new Date(workout.startedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+      onSaved(`Séance du ${day} ${editingId ? 'modifiée' : 'consignée'} : ${total} série${total > 1 ? 's' : ''}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Séance non enregistrée.');
     }
@@ -86,12 +93,12 @@ export function PastWorkoutEditor({ initial, exercises, templates, onClose, onSa
   }
 
   return (
-    <div className="sheet" role="dialog" aria-modal="true" aria-label="Consigner une séance">
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={editingId ? 'Modifier la séance' : 'Consigner une séance'}>
       <div className="sheet-head">
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Fermer sans enregistrer">
           <ChevronLeft size={24} />
         </button>
-        <h2 className="sheet-title">Consigner une séance</h2>
+        <h2 className="sheet-title">{editingId ? 'Modifier la séance' : 'Consigner une séance'}</h2>
       </div>
 
       <div className="sheet-body">
@@ -164,6 +171,17 @@ export function PastWorkoutEditor({ initial, exercises, templates, onClose, onSa
           <button type="button" className="btn btn-ghost btn-block" onClick={() => setPicking(true)}>
             <Plus size={20} aria-hidden="true" /> Ajouter un exercice
           </button>
+        </div>
+
+        <div className="section">
+          <span className="section-title">Sensation globale (facultatif)</span>
+          <div className="rpe-scale" role="group" aria-label="Sensation globale de 1 à 10">
+            {RPE_SCALE.map((v) => (
+              <button key={v} type="button" className="segment num" aria-pressed={sessionRpe === v} onClick={() => setSessionRpe(sessionRpe === v ? null : v)}>
+                {v}
+              </button>
+            ))}
+          </div>
         </div>
 
         {error && <p className="section-note error" role="alert">{error}</p>}
