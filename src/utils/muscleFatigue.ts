@@ -134,6 +134,8 @@ export function fatigueStatus(percent: number): FatigueStatus {
 
 export interface FatigueOptions {
   bodyweightKg?: number;
+  /** Muscles ajustés pour la séance d'une série (V8.4), sinon ceux de l'exercice. */
+  musclesOf?: (set: WorkoutSet) => readonly MuscleGroup[] | undefined;
 }
 
 /**
@@ -158,7 +160,9 @@ export function computeMuscleFatigue(
     if (!exercise) continue;
 
     const setLoad = effectiveSetLoad(set, exercise.trackingMode, options.bodyweightKg) * recoveryResidual(hoursAgo);
-    for (const [muscle, weight] of muscleWeights(exercise)) {
+    // Muscles ajustés pour la séance de cette série (V8.4), sinon ceux de l'exercice.
+    const override = options.musclesOf?.(set);
+    for (const [muscle, weight] of muscleWeights(override ? { muscles: [...override] } : exercise)) {
       load.set(muscle, (load.get(muscle) ?? 0) + setLoad * weight);
       const previous = last.get(muscle);
       if (!previous || (previous.completedAt ?? 0) < set.completedAt) last.set(muscle, set);

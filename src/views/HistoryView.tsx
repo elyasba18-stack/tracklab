@@ -13,6 +13,7 @@ import {
   saveWorkoutAsTemplate,
 } from '../db/database';
 import { PastWorkoutEditor } from '../components/PastWorkoutEditor';
+import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import type { Exercise, PastWorkoutDraft, Workout, WorkoutSet } from '../types/workout';
 import {
   completedSetCount,
@@ -49,6 +50,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
   const templates = useLiveQuery(getTemplates, []);
   const [editor, setEditor] = useState<{ draft: PastWorkoutDraft | null; editingId?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [muscleSheet, setMuscleSheet] = useState<{ workoutId: string; exerciseId: string; name: string } | null>(null);
 
   useEffect(() => {
     if (!pastDraft) return;
@@ -184,11 +186,20 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                     {groups.map((g) => {
                       const ex = exerciseById.get(g.exerciseId);
                       return (
-                        <div key={g.exerciseId} className="history-ex">
-                          <span className="history-ex-name">{ex?.name ?? 'Exercice inconnu'}</span>
-                          <span className="muted num">
-                            {g.sets.map((s) => formatSetSummary(s, ex?.trackingMode ?? 'weighted')).join(' · ')}
+                        <div key={g.exerciseId} className="history-ex history-ex--tool">
+                          <span className="history-ex-text">
+                            <span className="history-ex-name">{ex?.name ?? 'Exercice inconnu'}</span>
+                            <span className="muted num">
+                              {g.sets.map((s) => formatSetSummary(s, ex?.trackingMode ?? 'weighted')).join(' · ')}
+                            </span>
+                            {workout.muscleOverrides?.[g.exerciseId] && <span className="history-ex-note">Muscles ajustés pour cette séance</span>}
                           </span>
+                          {ex && (
+                            <MuscleButton
+                              exerciseName={ex.name}
+                              onOpen={() => setMuscleSheet({ workoutId: workout.id, exerciseId: ex.id, name: ex.name })}
+                            />
+                          )}
                         </div>
                       );
                     })}
@@ -230,6 +241,17 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
             );
           })}
         </ul>
+      )}
+      {muscleSheet && (
+        <MuscleSheet
+          workoutId={muscleSheet.workoutId}
+          exerciseId={muscleSheet.exerciseId}
+          exerciseName={muscleSheet.name}
+          onClose={(message) => {
+            setMuscleSheet(null);
+            if (message) setNotice(message);
+          }}
+        />
       )}
       {editor && exercises && (
         <PastWorkoutEditor

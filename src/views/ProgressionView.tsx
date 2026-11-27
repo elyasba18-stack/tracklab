@@ -8,6 +8,7 @@ import {
   getExerciseHistory,
   getExercises,
   getFinishedWorkouts,
+  getMuscleOverrideResolver,
   getSetsForWorkouts,
   saveBodyMetric,
   saveSettings,
@@ -379,7 +380,7 @@ function CycleSection({ settings }: { settings: AppSettings }) {
     const now = Date.now();
     return {
       sessions: weeklyStats(workouts.map((w) => ({ startedAt: w.startedAt, volumeKg: 0 })), now).sessions,
-      ...weeklyTraining(sets, new Map(exercises.map((e) => [e.id, e])), bodyweightKg, now),
+      ...weeklyTraining(sets, new Map(exercises.map((e) => [e.id, e])), bodyweightKg, now, await getMuscleOverrideResolver(sets)),
     };
   }, []);
 

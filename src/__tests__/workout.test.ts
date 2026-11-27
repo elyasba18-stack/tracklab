@@ -51,6 +51,7 @@ import {
   weightGap,
 } from '../utils/progression';
 import { SEED_EXERCISES, SEED_TEMPLATES } from '../db/seed';
+import { getWorkoutDraft, getWorkoutExerciseMuscles, setWorkoutExerciseMuscles, updatePastWorkout } from '../db/database';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import {
@@ -466,7 +467,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(9);
+    expect(payload.schemaVersion).toBe(10);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1464,7 +1465,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(9);
+    expect(exported.schemaVersion).toBe(10);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1880,7 +1881,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(9);
+    expect(file.schemaVersion).toBe(10);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -1924,5 +1925,99 @@ describe('modèles en circuit', () => {
     tour.items[1].circuit = true; // lien sur le dernier exercice : ignoré
     tampered.checksum = computeChecksum(tampered);
     expect(parseExportPayload(tampered).templates.find((t) => t.name === 'Tour')?.items[1]?.circuit).toBeUndefined();
+  });
+});
+
+// ───────────────────────────── V8.4 : muscles sollicités ─────────────────────────────
+
+describe('muscles sollicités (v8.4)', () => {
+  const seed = (id: string) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!;
+  const draftSet = (o: Partial<{ weightKg: number; reps: number }>) => ({ weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 0, distanceMeters: null, rpe: null, ...o });
+
+  it('le rowing barre sollicite bien les avant-bras', () => {
+    expect(seed('barbell-row').muscles).toContain('forearms');
+    expect(seed('barbell-row').muscles[0]).toBe('back_upper');
+  });
+
+  it('les tirages et la préhension forte sollicitent les avant-bras', () => {
+    for (const id of ['barbell-row', 'lat-pulldown', 'cable-row', 'seated-row', 'pull-up', 'deadlift', 'romanian-deadlift', 'shrug', 'hammer-curl', 'db-curl', 'barbell-curl', 'cable-curl']) {
+      expect(seed(id).muscles, id).toContain('forearms');
+    }
+  });
+
+  it('chaque exercice a un mapping anatomique valide et sans doublon', () => {
+    for (const e of SEED_EXERCISES) {
+      expect(e.muscles.length, e.id).toBeGreaterThan(0);
+      expect(new Set(e.muscles).size, e.id).toBe(e.muscles.length);
+      for (const m of e.muscles) expect(MUSCLE_GROUPS, `${e.id} : ${m}`).toContain(m);
+    }
+  });
+
+  it('ajouter un muscle à un exercice de la séance met à jour sa fatigue 72 h', async () => {
+    await syncSeedExercises();
+    const now = Date.now();
+    const workout = await logPastWorkout({
+      startedAt: now - 2 * 3_600_000,
+      title: null,
+      templateId: null,
+      entries: [{ exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 }), draftSet({ weightKg: 80, reps: 8 })] }],
+    });
+    expect((await getMuscleFatigue(now)).forearms.percent).toBe(0);
+
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest', 'triceps', 'shoulders', 'forearms']);
+    const fatigue = await getMuscleFatigue(now);
+    expect(fatigue.forearms.percent).toBeGreaterThan(0);
+    expect(fatigue.forearms.lastExerciseId).toBe('seed-bench-press');
+    // Réglage propre à la séance : la bibliothèque n'a pas changé.
+    expect((await db.exercises.get('seed-bench-press'))?.muscles).not.toContain('forearms');
+    expect(await getWorkoutExerciseMuscles(workout.id, 'seed-bench-press')).toMatchObject({ overridden: true, muscles: ['chest', 'triceps', 'shoulders', 'forearms'] });
+
+    // Retirer un muscle fonctionne aussi ; revenir au défaut supprime l'ajustement.
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest']);
+    expect((await getMuscleFatigue(now)).triceps.percent).toBe(0);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', seed('bench-press').muscles);
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toBeUndefined();
+    await expect(setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', [])).rejects.toThrow(/au moins un muscle/);
+  });
+
+  it('« Mémoriser » change le défaut de l’exercice, préservé par la bibliothèque', async () => {
+    await syncSeedExercises();
+    const workout = await logPastWorkout({ startedAt: Date.now() - 3_600_000, title: null, templateId: null, entries: [{ exerciseId: 'seed-leg-press', sets: [draftSet({ weightKg: 100, reps: 10 })] }] });
+    await setWorkoutExerciseMuscles(workout.id, 'seed-leg-press', ['quads', 'glutes', 'calves'], { remember: true });
+    expect(await db.exercises.get('seed-leg-press')).toMatchObject({ muscles: ['quads', 'glutes', 'calves'], musclesCustomized: true });
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toBeUndefined(); // identique au nouveau défaut
+    await syncSeedExercises();
+    expect((await db.exercises.get('seed-leg-press'))?.muscles).toEqual(['quads', 'glutes', 'calves']);
+  });
+
+  it('modifier une séance du Carnet garde ses muscles ajustés', async () => {
+    await syncSeedExercises();
+    const workout = await logPastWorkout({
+      startedAt: new Date(2026, 10, 20, 18).getTime(),
+      title: null,
+      templateId: null,
+      entries: [
+        { exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] },
+        { exerciseId: 'seed-dip', sets: [draftSet({ reps: 10 })] },
+      ],
+    });
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest', 'forearms']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-dip', ['triceps', 'chest']);
+    const draft = (await getWorkoutDraft(workout.id))!;
+    await updatePastWorkout(workout.id, { ...draft, entries: draft.entries.filter((e) => e.exerciseId === 'seed-bench-press') });
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-bench-press': ['chest', 'forearms'] });
+  });
+
+  it('exporte et restaure les muscles ajustés (format 10)', async () => {
+    await syncSeedExercises();
+    const workout = await logPastWorkout({ startedAt: Date.now() - 3_600_000, title: null, templateId: null, entries: [{ exerciseId: 'seed-barbell-row', sets: [draftSet({ weightKg: 60, reps: 10 })] }] });
+    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'lats', 'forearms']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'forearms'], { remember: false });
+    const exported = await exportAll();
+    expect(exported.schemaVersion).toBe(10);
+    const json = JSON.stringify(exported);
+    await Promise.all(db.tables.map((t) => t.clear()));
+    await importAll(parseExportPayload(JSON.parse(json)));
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-barbell-row': ['back_upper', 'forearms'] });
   });
 });

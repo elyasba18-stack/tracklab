@@ -3029,3 +3029,116 @@ button.list-row:active {
   font-weight: 600;
   color: var(--text-2);
 }
+
+/* ───────────── V8.4 : réglage anatomique d'un exercice ───────────── */
+.exercise-head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: -8px; /* aligne le bouton sur la gouttière */
+}
+
+.history-ex--tool {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.history-ex-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.history-ex-note {
+  font-size: 12px;
+  color: var(--steel);
+}
+
+.editor-item-head .editor-item-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.muscle-btn {
+  color: var(--text-2);
+}
+
+.muscle-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: rgba(0, 0, 0, 0.55);
+  cursor: default;
+}
+
+/* Feuille opaque Liquid Glass, ancrée en bas, à portée de pouce. */
+.muscle-sheet {
+  position: fixed;
+  z-index: 9001;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(100%, 720px);
+  max-height: calc(100dvh - var(--safe-t) - 24px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  background: rgba(12, 12, 14, 0.98);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: none;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.6);
+  outline: none;
+  animation: muscle-sheet-in 280ms var(--nav-ease) both;
+}
+
+.muscle-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px var(--gutter) 8px;
+}
+
+.muscle-sheet-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.muscle-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 4px var(--gutter) calc(var(--safe-b) + 20px);
+}
+
+@keyframes muscle-sheet-in {
+  from {
+    transform: translate(-50%, 24px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .muscle-sheet {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .muscle-sheet {
+    background: #0c0c0e;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

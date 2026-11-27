@@ -4,6 +4,7 @@ import { addExercise, logPastWorkout, updatePastWorkout } from '../db/database';
 import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
 import type { Exercise, ExerciseCategory, PastWorkoutDraft, SetDraft, WorkoutTemplate } from '../types/workout';
 import { ExercisePicker } from './ExercisePicker';
+import { MuscleButton, MuscleSheet } from './MuscleSheet';
 import { emptyDraft, SetDraftList } from './SetDraftEditor';
 
 /**
@@ -58,6 +59,7 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
   const [picking, setPicking] = useState(false);
   const [sessionRpe, setSessionRpe] = useState<number | null>(initial?.sessionRpe ?? null);
   const [error, setError] = useState<string | null>(null);
+  const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
 
   const addEntry = (exercise: Exercise) => {
     const draft = emptyDraft();
@@ -154,6 +156,9 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
               <div key={`${entry.exerciseId}-${index}`} className="panel panel-pad editor-entry">
                 <div className="editor-item-head">
                   <span className="editor-item-name">{exercise?.name ?? 'Exercice inconnu'}</span>
+                  {editingId && exercise && (
+                    <MuscleButton exerciseName={exercise.name} onOpen={() => setMuscleSheet({ exerciseId: exercise.id, name: exercise.name })} />
+                  )}
                   <button type="button" className="icon-btn icon-btn--plain" onClick={() => setEntries((l) => l.filter((_, i) => i !== index))} aria-label="Retirer l'exercice">
                     <Trash2 size={18} />
                   </button>
@@ -185,6 +190,9 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
         </div>
 
         {error && <p className="section-note error" role="alert">{error}</p>}
+        {editingId && muscleSheet && (
+          <MuscleSheet workoutId={editingId} exerciseId={muscleSheet.exerciseId} exerciseName={muscleSheet.name} onClose={() => setMuscleSheet(null)} />
+        )}
         <button type="button" className="btn btn-primary btn-block" onClick={() => void save()}>
           Valider et enregistrer
         </button>

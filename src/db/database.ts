@@ -425,7 +425,69 @@ export async function getMuscleFatigue(now: number = Date.now()): Promise<Muscle
     db.exercises.toArray(),
     getEffectiveBodyweight(),
   ]);
-  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, { bodyweightKg });
+  return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, {
+    bodyweightKg,
+    musclesOf: await getMuscleOverrideResolver(sets),
+  });
+}
+
+/**
+ * Résolveur des muscles ajustés par séance (V8.4) pour un lot de séries : renvoie les
+ * muscles de la séance de la série s'ils ont été ajustés, sinon `undefined`.
+ */
+export async function getMuscleOverrideResolver(
+  sets: readonly Pick<WorkoutSet, 'workoutId' | 'exerciseId'>[],
+): Promise<(set: Pick<WorkoutSet, 'workoutId' | 'exerciseId'>) => readonly MuscleGroup[] | undefined> {
+  const ids = [...new Set(sets.map((s) => s.workoutId))];
+  const workouts = await db.workouts.bulkGet(ids);
+  const overrides = new Map<string, Record<string, MuscleGroup[]>>();
+  workouts.forEach((w) => {
+    if (w?.muscleOverrides) overrides.set(w.id, w.muscleOverrides);
+  });
+  return (set) => overrides.get(set.workoutId)?.[set.exerciseId];
+}
+
+export interface ExerciseMuscles {
+  /** Muscles retenus pour cette séance (1er = principal). */
+  muscles: MuscleGroup[];
+  /** Muscles par défaut de l'exercice. */
+  defaults: MuscleGroup[];
+  /** `true` si cette séance a ses propres muscles. */
+  overridden: boolean;
+}
+
+/** Muscles d'un exercice dans une séance (ajustés pour la séance, sinon par défaut). */
+export async function getWorkoutExerciseMuscles(workoutId: string, exerciseId: string): Promise<ExerciseMuscles | undefined> {
+  const [workout, exercise] = await Promise.all([db.workouts.get(workoutId), db.exercises.get(exerciseId)]);
+  if (!workout || !exercise) return undefined;
+  const override = workout.muscleOverrides?.[exerciseId];
+  return { muscles: [...(override ?? exercise.muscles)], defaults: [...exercise.muscles], overridden: Boolean(override) };
+}
+
+/**
+ * Ajuste les muscles d'un exercice pour une séance (V8.4) : la fatigue 72 h et le bilan de
+ * la semaine en tiennent compte aussitôt. `remember` : devient aussi le réglage par
+ * défaut de l'exercice (prochaines séances et séances sans ajustement propre).
+ */
+export async function setWorkoutExerciseMuscles(
+  workoutId: string,
+  exerciseId: string,
+  muscles: readonly MuscleGroup[],
+  { remember = false }: { remember?: boolean } = {},
+): Promise<void> {
+  const clean = normalizeMuscleIds(muscles, true);
+  if (clean.length === 0) throw new Error('Choisissez au moins un muscle.');
+  await db.transaction('rw', db.workouts, db.exercises, async () => {
+    const [workout, exercise] = await Promise.all([db.workouts.get(workoutId), db.exercises.get(exerciseId)]);
+    if (!workout) throw new Error('Séance introuvable.');
+    if (!exercise) throw new Error('Exercice introuvable.');
+    if (remember) await db.exercises.update(exerciseId, { muscles: clean, musclesCustomized: true });
+    const defaults = remember ? clean : exercise.muscles;
+    const next = { ...(workout.muscleOverrides ?? {}) };
+    if (clean.join() === defaults.join()) delete next[exerciseId];
+    else next[exerciseId] = clean;
+    await db.workouts.update(workoutId, { muscleOverrides: Object.keys(next).length ? next : undefined });
+  });
 }
 
 export interface DataStats {
@@ -479,13 +541,14 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         added++;
       } else if (
         !current.isCustom &&
-        (current.muscles.join() !== seed.muscles.join() ||
+        ((!current.musclesCustomized && current.muscles.join() !== seed.muscles.join()) ||
           current.trackingMode !== seed.trackingMode ||
           current.tracksDistance !== seed.tracksDistance ||
           current.environment !== seed.environment)
       ) {
         await db.exercises.update(seed.id, {
-          muscles: [...seed.muscles],
+          // Muscles réglés par l'utilisateur (V8.4) : jamais écrasés par la bibliothèque.
+          muscles: current.musclesCustomized ? current.muscles : [...seed.muscles],
           trackingMode: seed.trackingMode,
           tracksDistance: seed.tracksDistance,
           environment: seed.environment,
@@ -806,6 +869,9 @@ async function writePastWorkout(draft: PastWorkoutDraft, now: number, existingId
       // `undefined` : RPE inchangé ; `null` : RPE effacé.
       sessionRpe: validRpe(draft.sessionRpe === undefined ? (previous?.sessionRpe ?? null) : draft.sessionRpe),
     };
+    // Muscles ajustés (V8.4) : conservés pour les exercices toujours présents dans la séance.
+    const kept = Object.entries(previous?.muscleOverrides ?? {}).filter(([id]) => entries.some((e) => e.exerciseId === id));
+    if (kept.length) workout.muscleOverrides = Object.fromEntries(kept);
     await db.workouts.put(workout);
     if (previous) await db.sets.where('workoutId').equals(previous.id).delete();
 
@@ -1130,6 +1196,7 @@ function parseExercise(v: unknown, i: number): Exercise {
     muscles: normalized,
     isCustom: isCustom === true,
     createdAt: isNumber(createdAt) ? createdAt : 0,
+    ...(v.musclesCustomized === true ? { musclesCustomized: true } : {}),
   };
 }
 
@@ -1145,7 +1212,17 @@ function parseWorkout(v: unknown, i: number): Workout {
     templateId: isNonEmptyString(templateId) ? templateId : null,
     title: isNonEmptyString(v.title) ? v.title.trim().slice(0, 80) : null,
     sessionRpe: validRpe(numberOrNull(v.sessionRpe)),
+    ...parseMuscleOverrides(v.muscleOverrides),
   };
+}
+
+function parseMuscleOverrides(value: unknown): Pick<Workout, 'muscleOverrides'> {
+  if (!isRecord(value)) return {};
+  const entries = Object.entries(value)
+    .filter(([id, list]) => isNonEmptyString(id) && Array.isArray(list))
+    .map(([id, list]) => [id, normalizeMuscleIds(list as unknown[])] as const)
+    .filter(([, list]) => list.length > 0);
+  return entries.length ? { muscleOverrides: Object.fromEntries(entries) } : {};
 }
 
 /** `legacyBodyweight` : export V1–V3 d'un exercice au poids du corps (lest stocké dans `weightKg`). */
@@ -1244,7 +1321,7 @@ function parseExercisePref(v: unknown, i: number): ExercisePref {
   };
 }
 
-/** Valide un JSON importé (formats V1 à V9) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V10) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');

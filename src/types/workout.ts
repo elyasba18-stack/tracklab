@@ -66,6 +66,8 @@ export interface Exercise {
   environment: TemplateEnvironment;
   /** `true` pour un exercice créé par l'utilisateur. */
   isCustom: boolean;
+  /** Muscles par défaut réglés par l'utilisateur (V8.4) : la synchronisation de la bibliothèque ne les écrase plus. */
+  musclesCustomized?: boolean;
   /** Horodatage ms (0 pour la bibliothèque initiale). */
   createdAt: number;
 }
@@ -81,6 +83,11 @@ export interface Workout {
   title: string | null;
   /** Sensation globale de fin de séance (RPE 1 à 10, V8), `null` si non renseignée. */
   sessionRpe: number | null;
+  /**
+   * Muscles réellement sollicités, ajustés pour CETTE séance (V8.4) : `exerciseId → muscles`
+   * (1er = principal). Absent : muscles par défaut de l'exercice.
+   */
+  muscleOverrides?: Record<string, MuscleGroup[]>;
 }
 
 export interface WorkoutSet {
@@ -225,9 +232,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 9 as const;
+export const EXPORT_SCHEMA_VERSION = 10 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 export interface ExportPayload {
   app: 'TrackLab';

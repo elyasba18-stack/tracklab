@@ -50,6 +50,8 @@ export function weeklyTraining(
   exercises: ReadonlyMap<string, ExerciseInfo>,
   bodyweightKg: number,
   now: number,
+  /** Muscles ajustés pour la séance d'une série (V8.4). */
+  musclesOf?: (set: WorkoutSet) => readonly MuscleGroup[] | undefined,
 ): WeeklyTraining {
   const thisWeek = startOfWeek(now);
   const lastWeek = thisWeek - 7 * DAY;
@@ -67,7 +69,8 @@ export function weeklyTraining(
     if (!set.completed || at === null || at > now) continue;
     const exercise = exercises.get(set.exerciseId);
     if (!exercise) continue;
-    const weights = muscleWeights(exercise);
+    const override = musclesOf?.(set);
+    const weights = muscleWeights(override ? { muscles: [...override] } : exercise);
     for (const muscle of weights.keys()) lastWorked.set(muscle, Math.max(lastWorked.get(muscle) ?? 0, at));
 
     if (at >= thisWeek) {

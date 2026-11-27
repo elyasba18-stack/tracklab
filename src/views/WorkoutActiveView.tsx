@@ -53,6 +53,7 @@ import { markRecordSets, type RecordKind } from '../utils/progression';
 import { effectiveRestSec } from '../utils/cycle';
 import type { ExercisePref } from '../types/workout';
 import { ExercisePicker } from '../components/ExercisePicker';
+import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
@@ -435,6 +436,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   if (workout === null) return <StartScreen defaultRestSec={settings.restSeconds} />;
 
   const workoutId = workout.id;
+  const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
   const itemFor = (exerciseId: string): TemplateItem | undefined =>
     template?.items.find((item) => item.exerciseId === exerciseId);
   // Repos : réglage de l'exercice > modèle > réglage global (V8).
@@ -551,7 +553,10 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
           <article key={group.exerciseId} className="panel">
             <header className="exercise-head">
               <h2 className="exercise-name">{exercise?.name ?? 'Exercice inconnu'}</h2>
-              {exTonnage > 0 && <span className="muted num">{formatKg(exTonnage)} kg</span>}
+              <span className="exercise-head-end">
+                {exTonnage > 0 && <span className="muted num">{formatKg(exTonnage)} kg</span>}
+                {exercise && <MuscleButton exerciseName={exercise.name} onOpen={() => setMuscleSheet({ exerciseId: exercise.id, name: exercise.name })} />}
+              </span>
             </header>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
             <ExerciseExtras
@@ -600,6 +605,9 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         Ajouter un exercice
       </button>
 
+      {muscleSheet && (
+        <MuscleSheet workoutId={workoutId} exerciseId={muscleSheet.exerciseId} exerciseName={muscleSheet.name} onClose={() => setMuscleSheet(null)} />
+      )}
       {pickerOpen && exercises && (
         <ExercisePicker
           exercises={exercises}
