@@ -35,7 +35,7 @@ export function pathDistance(points: readonly LatLng[]): number {
 /** Seuils de filtrage du GPS. */
 export const GPS_FILTER = Object.freeze({
   /** Point ignoré si la précision annoncée est pire que ceci (m). */
-  maxAccuracyM: 35,
+  maxAccuracyM: 30,
   /** Déplacement minimal pour retenir un point (anti-tremblement, m). */
   minStepM: 3,
   /** Vitesse au-delà de laquelle un saut est une erreur GPS (m/s ≈ 43 km/h). */

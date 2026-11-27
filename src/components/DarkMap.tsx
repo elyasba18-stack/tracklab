@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { tileSource, useCartoKey } from '../mapConfig';
+import { readLastPosition } from '../lastPosition';
 
 /**
  * Carte sombre (V8) : Leaflet, fondu dans le noir OLED. Tuiles CARTO Dark Matter si
@@ -11,12 +12,29 @@ import { tileSource, useCartoKey } from '../mapConfig';
  * Attribution OpenStreetMap (et CARTO) obligatoire, toujours affichée.
  */
 
-/** Centre par défaut avant toute localisation (Paris). */
-const DEFAULT_CENTER: L.LatLngTuple = [48.8566, 2.3522];
+/** Centre de repli tant qu'aucune position n'a jamais été connue (Paris). */
+const FALLBACK_CENTER: L.LatLngTuple = [48.8566, 2.3522];
+
+/** Position : point titane / bleu acier avec halo pulsant (CSS, coupé avec Reduce Motion). */
+const HERE_ICON = L.divIcon({
+  className: 'map-here',
+  html: '<span class="map-here-pulse"></span><span class="map-here-dot"></span>',
+  iconSize: [44, 44],
+  iconAnchor: [22, 22],
+});
+
+/** Segment coloré selon la vitesse (synthèse de course). */
+export interface ColoredSegment {
+  from: readonly [number, number];
+  to: readonly [number, number];
+  color: string;
+}
 
 interface DarkMapProps {
   /** Tracé affiché (points posés ou trace GPS). */
   path: ReadonlyArray<readonly [number, number]>;
+  /** Tracé coloré par segment (remplace la ligne unie de `path`). */
+  segments?: readonly ColoredSegment[] | null;
   /** Afficher un repère sur chaque point (tracé manuel). */
   showVertices?: boolean;
   /** Position actuelle (point bleu-acier), suivie si `follow`. */
@@ -31,7 +49,7 @@ interface DarkMapProps {
   ariaLabel: string;
 }
 
-export function DarkMap({ path, showVertices = false, position = null, follow = false, onTap, fitKey, centerOn, ariaLabel }: DarkMapProps) {
+export function DarkMap({ path, segments = null, showVertices = false, position = null, follow = false, onTap, fitKey, centerOn, ariaLabel }: DarkMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layers = useRef<L.LayerGroup | null>(null);
@@ -44,9 +62,11 @@ export function DarkMap({ path, showVertices = false, position = null, follow = 
   // Création unique de la carte.
   useEffect(() => {
     if (!container.current || map.current) return;
+    // Centrage instantané sur la dernière position connue, avant même le fix GPS.
+    const last = readLastPosition();
     const instance = L.map(container.current, {
-      center: DEFAULT_CENTER,
-      zoom: 14,
+      center: last ? [last.lat, last.lng] : FALLBACK_CENTER,
+      zoom: last ? 16 : 13,
       zoomControl: false,
       attributionControl: true,
       preferCanvas: true,
@@ -82,7 +102,16 @@ export function DarkMap({ path, showVertices = false, position = null, follow = 
     if (!group) return;
     group.clearLayers();
     const latlngs = path.map(([lat, lng]) => L.latLng(lat, lng));
-    if (latlngs.length > 1) {
+    if (segments && segments.length > 0) {
+      for (const segment of segments) {
+        L.polyline([L.latLng(segment.from[0], segment.from[1]), L.latLng(segment.to[0], segment.to[1])], {
+          color: segment.color,
+          weight: 5,
+          opacity: 0.95,
+          lineCap: 'round',
+        }).addTo(group);
+      }
+    } else if (latlngs.length > 1) {
       L.polyline(latlngs, { color: '#E5E5EA', weight: 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(group);
     }
     if (showVertices) {
@@ -97,10 +126,10 @@ export function DarkMap({ path, showVertices = false, position = null, follow = 
       );
     }
     if (position) {
-      L.circleMarker(L.latLng(position[0], position[1]), { radius: 8, color: '#000000', weight: 3, fillColor: '#8E9BAE', fillOpacity: 1 }).addTo(group);
+      L.marker(L.latLng(position[0], position[1]), { icon: HERE_ICON, interactive: false, keyboard: false }).addTo(group);
       if (follow) map.current?.panTo(L.latLng(position[0], position[1]), { animate: true });
     }
-  }, [path, showVertices, position, follow]);
+  }, [path, segments, showVertices, position, follow]);
 
   // Recadrage sur un parcours chargé.
   useEffect(() => {

@@ -137,7 +137,7 @@ describe('parcours et courses en base', () => {
       [48.851, 2.352],
     ] as const;
     const route = await saveRoute('  Boucle du parc ', points);
-    expect(route).toMatchObject({ name: 'Boucle du parc', kind: 'drawn', workoutId: null, durationSec: null });
+    expect(route).toMatchObject({ name: 'Boucle du parc', kind: 'drawn', workoutId: null, durationSec: null, track: null });
     expect(route.distanceMeters).toBe(Math.round(pathDistance(points)));
     expect((await getRoutes()).map((r) => r.id)).toEqual([route.id]);
     await expect(saveRoute('Seul', [[48.85, 2.35]])).rejects.toThrow(/deux points/);
@@ -357,7 +357,7 @@ describe('sauvegarde format 8', () => {
       entries: [{ exerciseId: 'seed-back-squat', sets: [sd({ weightKg: 100, reps: 5 })] }],
     });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(8);
+    expect(exported.schemaVersion).toBe(9);
     expect(exported.routes).toHaveLength(1);
     expect(exported.exercisePrefs).toHaveLength(1);
     const json = JSON.stringify(exported);

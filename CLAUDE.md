@@ -41,9 +41,12 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 - **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données, à une seule exception, décidée par l'utilisateur en V7 (voir « Copilote IA » ci-dessous). Les tuiles de carte (V8) ne transportent aucune donnée de l'app (voir « Parcours »). La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
 - **Parcours & GPS (V8) :**
   - Fond de carte (`src/mapConfig.ts`, seul fichier autorisé à nommer un serveur de tuiles, vérifié par les tests) : CARTO Dark Matter exige désormais une clé gratuite ; sans clé, tuiles standard OpenStreetMap assombries en CSS (`.dark-map--filtered`). La clé CARTO facultative se saisit dans Réglages et reste dans le `localStorage` (jamais dans IndexedDB ni les sauvegardes). Attribution OpenStreetMap (et CARTO) obligatoire et visible. Le serveur de tuiles voit l'IP et la zone affichée, rien d'autre : ni trace GPS, ni séance. Cache Workbox des tuiles vues : `map-tiles-osm` (StaleWhileRevalidate, 7 j) et `map-tiles` (CARTO, CacheFirst, 30 j).
-  - Les positions GPS (`watchPosition`, haute précision, filtrées : précision ≤ 35 m, pas ≥ 3 m, vitesse ≤ 12 m/s) et les parcours tracés restent dans IndexedDB (table `routes`). Wake Lock pendant la course.
+  - Les positions GPS (`watchPosition`, haute précision, filtrées : précision ≤ 30 m, pas ≥ 3 m, vitesse ≤ 12 m/s) et les parcours tracés restent dans IndexedDB (table `routes`).
+  - Centrage (V8.1) : à l'ouverture du Parcours, `getCurrentPosition` (haute précision) centre la carte et affiche un point titane / acier pulsant. La dernière position connue (une seule, sans historique) est gardée dans le `localStorage` (`src/lastPosition.ts`) pour un centrage instantané ; jamais dans IndexedDB ni les sauvegardes. Bouton flottant « Me recentrer » (48 px).
+  - Écran (V8.1) : Wake Lock demandé au démarrage de la course (état affiché), bannière Liquid Glass « Gardez votre écran allumé… », Mode Poche OLED : écran `#000000` quasi éteint, verrouillage tactile, déverrouillage par double-tap ou glissement vers le haut (Échap au clavier).
+  - Télémétrie (V8.1) : chaque point validé garde `lat`, `lng`, `t`, `speedKmh`, `accuracy` (`SavedRoute.track`) ; le premier point après une pause est marqué `gap` (trajet de la pause ni compté ni tracé). À l'arrêt, la course est enregistrée aussitôt (Carnet + parcours) puis la synthèse s'affiche : distance, durée, allure, vitesse moyenne et de pointe (lissée), tracé coloré par rapport à la moyenne (vert ≥ 105 %, ambre, rouge < 70 % ou < 2 km/h), graphique vitesse / temps SVG avec les ralentissements ≥ 5 s (`src/utils/telemetry.ts`). RPE noté après coup ; « Supprimer cette course » retire séance, série et tracé.
   - Une course terminée s'enregistre dans le Carnet (`saveRun` : exercice `seed-run`, durée + distance, RPE facultatif) et dans les records chronométrés.
-- **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` (format 8 depuis V8 : + parcours et préférences d'exercice), signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
+- **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` (format 9 depuis V8.1 : + parcours, préférences d'exercice et télémétrie des courses), signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
 - **Exports CSV (V6) :** UTF-8 avec BOM écrit `'﻿'` (jamais en caractère littéral), séparateur `;`, virgule décimale, fins de ligne CRLF ; toute cellule texte commençant par `= + - @` est neutralisée (injection de formule).
 - **Copilote en lecture seule (`src/copilot/`, V5) :**
   - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
@@ -72,7 +75,8 @@ src/
 ├── main.tsx           Point d'entrée + enregistrement du Service Worker
 ├── pwa.ts             État du Service Worker (mode « prompt » : mise à jour appliquée à la demande)
 ├── App.tsx            Onglets bas (Séance / Parcours / Anatomie / Progression / Carnet), bouton Réglages + minuteur global
-├── runTracker.ts      Course GPS (watchPosition, Wake Lock, chrono, pause)
+├── runTracker.ts      Course GPS (watchPosition, Wake Lock, chrono, pause, vitesse par point)
+├── lastPosition.ts    Dernière position connue (localStorage)
 ├── index.css          Tokens et composants visuels
 ├── types/workout.ts   Types stricts du domaine : 12 groupes musculaires, modalités weighted / bodyweight / timed, modèles de séances
 ├── db/database.ts     Schéma Dexie (v7 : + routes, exercisePrefs), requêtes (lecture `get*`, écriture), sync de la bibliothèque, export / import JSON
@@ -82,9 +86,10 @@ src/
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
 ├── utils/export.ts         Sauvegarde JSON signée, exports CSV séances / biométrie, rappel de sauvegarde
 ├── utils/geo.ts            Haversine, distance d'un tracé, filtre GPS, allure / vitesse
+├── utils/telemetry.ts      Vitesse lissée, bandes de rythme, ralentissements, synthèse de course
 ├── utils/plates.ts         Calculateur de disques par côté
 ├── utils/cycle.ts          Semaine de cycle, bilan hebdomadaire, priorité du repos
-├── components/        RestTimer, SetLoggerRow, ExercisePicker, ExerciseCreator, PlateCalculator, DarkMap, MuscleMapSVG, ProgressChart
+├── components/        RestTimer, SetLoggerRow, ExercisePicker, ExerciseCreator, PlateCalculator, DarkMap, SpeedChart, PocketMode, MuscleMapSVG, ProgressChart
 ├── views/             WorkoutActiveView, RouteView, AnatomyView, ProgressionView, HistoryView, SettingsView
 ├── copilot/           Adaptateur en lecture seule + moteur d'analyse local (analyzer.ts)
 └── __tests__/         Tests unitaires
@@ -108,5 +113,6 @@ On ne commence une version qu'une fois la précédente stable et testée.
 
 - **V7 / V7.1 :** copilote Gemini opt-in, créateur de modèles, Carnet rétroactif, circuits, déploiement GitHub Pages.
 - **V8 :** navigation à 5 onglets, Parcours (carte sombre, tracé, course GPS), outils terrain, édition du Carnet, records chronos et cycle.
+- **V8.1 :** centrage GPS automatique, Mode Poche OLED, télémétrie et synthèse de course (tracé coloré, vitesse / temps).
 
-**État :** V1 à V8 livrées (v8.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V8.1 livrées (v8.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

@@ -1,0 +1,51 @@
+/**
+ * Dernière position connue (V8.1) : centre la carte instantanément à l'ouverture du
+ * Parcours, avant même le premier fix GPS. Rangée UNIQUEMENT dans le localStorage de
+ * l'appareil (jamais dans IndexedDB, donc jamais dans les sauvegardes), sans historique.
+ */
+
+const STORAGE = 'tracklab.lastPosition';
+/** Écriture au plus toutes les 15 s pendant une course. */
+const MIN_INTERVAL_MS = 15_000;
+
+export interface StoredPosition {
+  lat: number;
+  lng: number;
+  t: number;
+}
+
+let lastWrite = 0;
+
+/** Lit une position stockée ; `null` si absente ou invalide. */
+export function parseStoredPosition(raw: string | null): StoredPosition | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<StoredPosition>;
+    const { lat, lng, t } = v;
+    if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { lat, lng, t: typeof t === 'number' && Number.isFinite(t) ? t : 0 };
+  } catch {
+    return null;
+  }
+}
+
+export function readLastPosition(): StoredPosition | null {
+  try {
+    return parseStoredPosition(localStorage.getItem(STORAGE));
+  } catch {
+    return null;
+  }
+}
+
+/** Mémorise la position (arrondie à ~1 m). `force` ignore la limite de fréquence. */
+export function rememberPosition(lat: number, lng: number, force = false): void {
+  const now = Date.now();
+  if (!force && now - lastWrite < MIN_INTERVAL_MS) return;
+  lastWrite = now;
+  try {
+    localStorage.setItem(STORAGE, JSON.stringify({ lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5, t: now }));
+  } catch {
+    /* stockage indisponible : pas de centrage instantané, sans gêne */
+  }
+}

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { acceptTrackPoint, haversineMeters, type TrackPoint } from './utils/geo';
+import { sampleSpeedKmh, type TrackSample } from './utils/telemetry';
+import { rememberPosition } from './lastPosition';
 
 /**
  * Suivi GPS d'une course (V8). Hors de React : la course continue quand on change
@@ -11,6 +13,8 @@ import { acceptTrackPoint, haversineMeters, type TrackPoint } from './utils/geo'
  */
 
 export type RunPhase = 'idle' | 'running' | 'paused' | 'finished';
+/** Écran maintenu allumé : `on`, refusé / non pris en charge : `unavailable`. */
+export type ScreenLock = 'idle' | 'on' | 'unavailable';
 
 export interface RunState {
   phase: RunPhase;
@@ -19,8 +23,10 @@ export interface RunState {
   /** Temps cumulé en pause (ms). */
   pausedMs: number;
   pausedAt: number | null;
-  points: TrackPoint[];
+  /** Points validés (précision ≤ 30 m) avec leur vitesse (V8.1). */
+  points: TrackSample[];
   distanceMeters: number;
+  screenLock: ScreenLock;
   /** Dernière position reçue (même si écartée par le filtre). */
   lastFix: TrackPoint | null;
   error: string | null;
@@ -34,6 +40,7 @@ const INITIAL: RunState = {
   pausedAt: null,
   points: [],
   distanceMeters: 0,
+  screenLock: 'idle',
   lastFix: null,
   error: null,
 };
@@ -41,6 +48,8 @@ const INITIAL: RunState = {
 let state: RunState = INITIAL;
 let watchId: number | null = null;
 let wakeLock: WakeLockSentinel | null = null;
+/** Le prochain point validé suit une pause : il ouvre un nouveau tronçon. */
+let resumeGap = false;
 const listeners = new Set<() => void>();
 
 function set(next: Partial<RunState>): void {
@@ -49,11 +58,20 @@ function set(next: Partial<RunState>): void {
 }
 
 async function acquireWakeLock(): Promise<void> {
-  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
+  if (!('wakeLock' in navigator)) {
+    set({ screenLock: 'unavailable' });
+    return;
+  }
+  if (document.visibilityState !== 'visible' || (wakeLock && !wakeLock.released)) return;
   try {
     wakeLock = await navigator.wakeLock.request('screen');
+    set({ screenLock: 'on' });
+    wakeLock.addEventListener('release', () => {
+      if (state.phase === 'running' || state.phase === 'paused') set({ screenLock: 'idle' });
+    });
   } catch {
     wakeLock = null; // refusé (économie d'énergie) : la course continue
+    set({ screenLock: 'unavailable' });
   }
 }
 
@@ -68,17 +86,21 @@ function onPosition(position: GeolocationPosition): void {
     t: position.timestamp || Date.now(),
     accuracy: position.coords.accuracy,
   };
+  if (point.accuracy <= 100) rememberPosition(point.lat, point.lng);
   if (state.phase !== 'running') {
     set({ lastFix: point });
     return;
   }
-  const previous = state.points[state.points.length - 1] ?? null;
+  const previous = resumeGap ? null : (state.points[state.points.length - 1] ?? null);
   if (!acceptTrackPoint(previous, point)) {
     set({ lastFix: point });
     return;
   }
   const step = previous ? haversineMeters([previous.lat, previous.lng], [point.lat, point.lng]) : 0;
-  set({ lastFix: point, points: [...state.points, point], distanceMeters: state.distanceMeters + step, error: null });
+  const sample: TrackSample = { ...point, speedKmh: sampleSpeedKmh(previous, point, position.coords.speed) };
+  if (resumeGap && state.points.length > 0) sample.gap = true;
+  resumeGap = false;
+  set({ lastFix: point, points: [...state.points, sample], distanceMeters: state.distanceMeters + step, error: null });
 }
 
 function onError(error: GeolocationPositionError): void {
@@ -97,6 +119,7 @@ export function startRun(): void {
     return;
   }
   stopWatching();
+  resumeGap = false;
   state = { ...INITIAL, phase: 'running', startedAt: Date.now() };
   listeners.forEach((l) => l());
   watchId = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20_000 });
@@ -110,13 +133,13 @@ export function pauseRun(): void {
 
 export function resumeRun(): void {
   if (state.phase !== 'paused' || state.pausedAt === null) return;
-  // La reprise repart de la position actuelle : le trajet fait en pause n'est pas compté.
-  const last = state.points[state.points.length - 1];
+  // La reprise repart de la position actuelle : le trajet fait en pause n'est pas compté
+  // (le premier point validé après la reprise est marqué `gap`).
+  resumeGap = true;
   set({
     phase: 'running',
     pausedMs: state.pausedMs + (Date.now() - state.pausedAt),
     pausedAt: null,
-    points: last ? [...state.points, { ...last, t: Date.now() }] : state.points,
   });
 }
 
@@ -128,8 +151,9 @@ function stopWatching(): void {
   wakeLock = null;
 }
 
-export function finishRun(): void {
-  if (state.phase !== 'running' && state.phase !== 'paused') return;
+/** Termine la course et renvoie son état final (à enregistrer), `null` si aucune course. */
+export function finishRun(): RunState | null {
+  if (state.phase !== 'running' && state.phase !== 'paused') return null;
   const now = Date.now();
   stopWatching();
   set({
@@ -137,7 +161,9 @@ export function finishRun(): void {
     endedAt: now,
     pausedMs: state.pausedAt !== null ? state.pausedMs + (now - state.pausedAt) : state.pausedMs,
     pausedAt: null,
+    screenLock: 'idle',
   });
+  return state;
 }
 
 export function resetRun(): void {

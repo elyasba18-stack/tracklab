@@ -1,3 +1,4 @@
+import type { TrackSample } from '../utils/telemetry';
 import type { TrainingCycle } from '../utils/cycle';
 
 /**
@@ -139,6 +140,8 @@ export interface SavedRoute {
   /** Séance du Carnet créée par la course, `null` sinon. */
   workoutId: string | null;
   createdAt: number;
+  /** Télémétrie complète d'une course GPS (V8.1) : vitesse et précision par point. */
+  track?: TrackSample[] | null;
 }
 
 /** Préférences persistantes d'un exercice (V8) : note technique et repos propre. */
@@ -222,9 +225,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 8 as const;
+export const EXPORT_SCHEMA_VERSION = 9 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export interface ExportPayload {
   app: 'TrackLab';

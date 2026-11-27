@@ -27,6 +27,7 @@ import {
 } from '../types/workout';
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
+import { cleanTrack, type TrackSample } from '../utils/telemetry';
 import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
@@ -916,6 +917,7 @@ export async function saveRoute(name: string, points: ReadonlyArray<readonly [nu
     durationSec: null,
     workoutId: null,
     createdAt: Date.now(),
+    track: null,
   };
   await db.routes.add(route);
   return route;
@@ -925,12 +927,35 @@ export async function deleteRoute(routeId: string): Promise<void> {
   await db.routes.delete(routeId);
 }
 
+/** Séance par identifiant (lecture). */
+export async function getWorkout(workoutId: string): Promise<Workout | undefined> {
+  return db.workouts.get(workoutId);
+}
+
+/** Sensation globale (RPE 1 à 10, ou `null`) d'une séance terminée, notée après coup. */
+export async function setWorkoutRpe(workoutId: string, sessionRpe: number | null): Promise<void> {
+  await db.workouts.update(workoutId, { sessionRpe: validRpe(sessionRpe) });
+}
+
+/** Supprime une course : sa séance du Carnet (et sa série) et son tracé. */
+export async function deleteRun(routeId: string): Promise<void> {
+  await db.transaction('rw', [db.routes, db.workouts, db.sets], async () => {
+    const route = await db.routes.get(routeId);
+    if (route?.workoutId) {
+      await db.sets.where('workoutId').equals(route.workoutId).delete();
+      await db.workouts.delete(route.workoutId);
+    }
+    await db.routes.delete(routeId);
+  });
+}
+
 export interface RunRecord {
   startedAt: number;
   endedAt: number;
   /** Temps de course (pauses exclues), en secondes. */
   durationSec: number;
-  points: readonly TrackPoint[];
+  /** Points validés ; avec vitesse (V8.1), la télémétrie complète est conservée. */
+  points: readonly (TrackPoint | TrackSample)[];
   sessionRpe: number | null;
   name?: string;
 }
@@ -970,6 +995,7 @@ export async function saveRun(run: RunRecord): Promise<{ workout: Workout; route
       durationSec: Math.round(run.durationSec),
       workoutId: workout.id,
       createdAt: run.endedAt,
+      track: cleanTrack(run.points),
     };
     await db.routes.add(route);
     return { workout, route };
@@ -1204,6 +1230,7 @@ function parseRoute(v: unknown, i: number): SavedRoute {
     durationSec: positiveOrNull(durationSec),
     workoutId: isNonEmptyString(workoutId) ? workoutId : null,
     createdAt: isNumber(createdAt) ? createdAt : 0,
+    track: cleanTrack(v.track),
   };
 }
 
@@ -1217,7 +1244,7 @@ function parseExercisePref(v: unknown, i: number): ExercisePref {
   };
 }
 
-/** Valide un JSON importé (formats V1 à V8) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V9) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');

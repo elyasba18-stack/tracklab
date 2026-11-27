@@ -2672,3 +2672,217 @@ button.list-row:active {
   flex-direction: column;
   gap: 10px;
 }
+
+/* ───────────── V8.1 : position pulsante ───────────── */
+.map-here {
+  position: relative;
+}
+
+.map-here-dot,
+.map-here-pulse {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.map-here-dot {
+  width: 16px;
+  height: 16px;
+  background: var(--steel);
+  border: 3px solid var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.map-here-pulse {
+  width: 44px;
+  height: 44px;
+  background: rgba(142, 155, 174, 0.35);
+  animation: here-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes here-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-here-pulse {
+    animation: none;
+    transform: translate(-50%, -50%) scale(0.7);
+    opacity: 0.5;
+  }
+}
+
+/* ───────────── V8.1 : bannière « écran allumé » ───────────── */
+.gps-banner {
+  position: absolute;
+  z-index: 1001; /* au-dessus des panneaux Leaflet */
+  top: 12px;
+  left: 12px;
+  right: 72px; /* laisse le zoom à droite */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 12px 8px 14px;
+  border-radius: var(--radius-m);
+}
+
+.gps-banner-text {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.gps-banner-note {
+  font-size: 12px;
+  color: var(--orange);
+}
+
+.gps-banner-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ───────────── V8.1 : Mode Poche OLED ───────────── */
+.pocket {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: calc(var(--safe-t) + 24px) 24px calc(var(--safe-b) + 32px);
+  background: #000000;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  outline: none;
+}
+
+/* Quasi éteint : quelques pixels gris très sombres, le reste des pixels AMOLED est coupé. */
+.pocket-value {
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--surface-3);
+}
+
+.pocket-sub {
+  font-size: 17px;
+  color: var(--surface-3);
+}
+
+.pocket-hint {
+  position: absolute;
+  bottom: calc(var(--safe-b) + 32px);
+  left: 24px;
+  right: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+/* ───────────── V8.1 : synthèse de course ───────────── */
+.summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-stats--summary .run-value {
+  font-size: 24px;
+}
+
+.band-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.band-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.band-swatch {
+  width: 18px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+}
+
+.band-swatch--fast {
+  background: var(--green);
+}
+
+.band-swatch--medium {
+  background: var(--orange);
+}
+
+.band-swatch--slow {
+  background: var(--red);
+}
+
+.speed-chart {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.speed-chart svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.speed-chart-slow {
+  fill: var(--red-tint);
+}
+
+.speed-chart-axis {
+  stroke: var(--hairline);
+  stroke-width: 1;
+}
+
+.speed-chart-area {
+  fill: var(--steel-tint);
+}
+
+.speed-chart-line {
+  fill: none;
+  stroke: var(--steel);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.speed-chart-avg {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.speed-chart-label {
+  fill: var(--text-2);
+  font-size: 11px;
+}
