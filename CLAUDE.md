@@ -67,7 +67,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 - **Carnet (V7) :** une séance passée se consigne sans chrono (`logPastWorkout`) ; ses séries sont validées et datées, le poids de corps retenu est la dernière mesure à cette date.
 - **Édition du Carnet (V8) :** toute séance terminée se modifie (`updatePastWorkout` : charges, lest, reps, temps, RPE, ajout ou suppression de séries) ou se supprime ; PR et fatigue sont recalculés à partir des séries, jamais stockés. Une séance en cours ne se modifie pas par ce biais.
 - **Outils terrain (V8) :** exercices personnalisés (nom, lieu, muscles principal et secondaires reliés à la carte 72 h, modalité) ; note technique et repos propres à chaque exercice (table `exercisePrefs`) ; priorité du repos : exercice > modèle > réglage global (`effectiveRestSec`) ; calculateur de disques (barres 20 / 15 / EZ 10, disques 20 → 1,25 kg par côté) ; RPE de séance 1 à 10 en fin de séance ou de course.
-- **Cycle (V8) :** bloc configurable (Force / Volume / Affûtage, 4 à 12 semaines) dans les réglages (`AppSettings.cycle`), bandeau « Semaine X/N » avec volume total et fréquence de la semaine.
+- **Cycle (V8, V8.3) :** bloc configurable (Force / Volume / Affûtage, 4 à 12 semaines) dans les réglages (`AppSettings.cycle`), bandeau « Semaine X/N » avec le bilan de la semaine (`src/utils/weekly.ts`) : séances, séries validées (vs semaine passée), progression des charges (médiane, par exercice à charge fait cette semaine, de l'écart entre son meilleur 1RM estimé et celui des 4 semaines précédentes) et muscle à travailler (le moins de séries, principal = 1, secondaire = 0,5 ; à égalité, le plus anciennement travaillé). Le volume en kg ne figure plus dans le bandeau ; il reste par exercice dans Performances.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
 ## 4. Architecture
@@ -120,5 +120,6 @@ On ne commence une version qu'une fois la précédente stable et testée.
 - **V8.2 :** mise à jour visible (pilule « Nouvelle version disponible ») et vérification manuelle dans Réglages.
 - **V8.2.1 :** barre du copilote toujours à l'écran (portail), fix GPS haute fidélité avec cercle de précision.
 - **V8.2.2 :** « Mode Poche OLED » renommé « Mode Poche ».
+- **V8.3 :** bilan de la semaine (séries, progression des charges, muscle à travailler) à la place du volume en kg.
 
-**État :** V1 à V8.2.2 livrées (v8.2.2). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V8.3 livrées (v8.3.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

@@ -3010,3 +3010,22 @@ button.list-row:active {
 .gps-chip--locked {
   color: var(--accent); /* titane : fix satellite verrouillé */
 }
+
+/* ───────────── V8.3 : bilan de la semaine en 2 × 2 ───────────── */
+.kpis--quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kpis--quad .kpi:nth-child(odd) {
+  border-left: none;
+}
+
+.kpis--quad .kpi:nth-child(n + 3) {
+  border-top: var(--border);
+}
+
+.kpi-delta {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}

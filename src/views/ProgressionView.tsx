@@ -13,9 +13,10 @@ import {
   saveSettings,
   toDayKey,
 } from '../db/database';
-import type { AppSettings, BodyMetric, TrackingMode, WorkoutSet } from '../types/workout';
-import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg, totalVolume } from '../utils/metrics';
+import { MUSCLE_LABELS, type AppSettings, type BodyMetric, type TrackingMode } from '../types/workout';
+import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
 import { CYCLE_PHASE_LABELS, CYCLE_PHASES, cycleStatus, weeklyStats, type CyclePhase, type TrainingCycle } from '../utils/cycle';
+import { formatChange, weeklyTraining } from '../utils/weekly';
 import { formatPace, formatRouteDistance, runSummaries } from '../utils/geo';
 import {
   computePersonalRecords,
@@ -371,17 +372,15 @@ function CycleSection({ settings }: { settings: AppSettings }) {
   const cycle = settings.cycle;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TrainingCycle>(() => cycle ?? { startDate: toDayKey(Date.now()), weeks: 6, phase: 'force' });
+  // Bilan de la semaine (V8.3) : séances, séries, progression des charges, muscle à travailler.
   const stats = useLiveQuery(async () => {
     const [workouts, exercises, bodyweightKg] = await Promise.all([getFinishedWorkouts(), getExercises(), getEffectiveBodyweight()]);
     const sets = await getSetsForWorkouts(workouts.map((w) => w.id));
-    const modes = new Map(exercises.map((e) => [e.id, e.trackingMode]));
-    const ctx = { modeOf: (id: string): TrackingMode => modes.get(id) ?? 'weighted', bodyweightKg };
-    const byWorkout = new Map<string, WorkoutSet[]>();
-    for (const set of sets) byWorkout.set(set.workoutId, [...(byWorkout.get(set.workoutId) ?? []), set]);
-    return weeklyStats(
-      workouts.map((w) => ({ startedAt: w.startedAt, volumeKg: totalVolume(byWorkout.get(w.id) ?? [], ctx) })),
-      Date.now(),
-    );
+    const now = Date.now();
+    return {
+      sessions: weeklyStats(workouts.map((w) => ({ startedAt: w.startedAt, volumeKg: 0 })), now).sessions,
+      ...weeklyTraining(sets, new Map(exercises.map((e) => [e.id, e])), bodyweightKg, now),
+    };
   }, []);
 
   const status = cycle ? cycleStatus(cycle, Date.now()) : null;
@@ -407,22 +406,35 @@ function CycleSection({ settings }: { settings: AppSettings }) {
           <p className="cycle-title">Aucun cycle défini</p>
         )}
         {stats && (
-          <div className="kpis kpis--flat">
-            <div className="kpi">
-              <span className="kpi-value num">{formatKg(stats.volumeKg)} kg</span>
-              <span className="kpi-label">Volume total semaine</span>
+          <>
+            <div className="kpis kpis--flat kpis--quad">
+              <div className="kpi">
+                <span className="kpi-value num">{stats.sessions}</span>
+                <span className="kpi-label">Séance{stats.sessions > 1 ? 's' : ''} cette semaine</span>
+              </div>
+              <div className="kpi">
+                <span className="kpi-value num">
+                  {stats.sets}
+                  {stats.setsChangePct !== null && <span className="kpi-delta"> {formatChange(stats.setsChangePct)}</span>}
+                </span>
+                <span className="kpi-label">Séries vs semaine passée</span>
+              </div>
+              <div className="kpi">
+                <span className="kpi-value num">{formatChange(stats.loadChangePct)}</span>
+                <span className="kpi-label">Charges (1RM est.)</span>
+              </div>
+              <div className="kpi">
+                <span className="kpi-value">{stats.lagging ? MUSCLE_LABELS[stats.lagging.muscle] : '—'}</span>
+                <span className="kpi-label num">
+                  À travailler{stats.lagging ? ` · ${stats.lagging.sets.toLocaleString('fr-FR')} série${stats.lagging.sets > 1 ? 's' : ''}` : ''}
+                </span>
+              </div>
             </div>
-            <div className="kpi">
-              <span className="kpi-value num">{stats.sessions}</span>
-              <span className="kpi-label">Séance{stats.sessions > 1 ? 's' : ''}</span>
-            </div>
-            <div className="kpi">
-              <span className="kpi-value num">
-                {stats.volumeChangePct === null ? '—' : `${stats.volumeChangePct > 0 ? '+' : ''}${stats.volumeChangePct} %`}
-              </span>
-              <span className="kpi-label">vs semaine passée</span>
-            </div>
-          </div>
+            <p className="section-note">
+              Charges : meilleur 1RM estimé de chaque exercice cette semaine, comparé à ses 4 semaines précédentes (médiane
+              {stats.loadExercises > 0 ? ` sur ${stats.loadExercises} exercice${stats.loadExercises > 1 ? 's' : ''}` : ''}).
+            </p>
+          </>
         )}
         {editing ? (
           <div className="cycle-editor">
