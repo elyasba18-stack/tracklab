@@ -35,7 +35,7 @@ import {
   buildSetsCsv,
   setsCsvFileName,
 } from '../utils/export';
-import { applyPwaUpdate, usePwaState, type PwaState } from '../pwa';
+import { applyPwaUpdate, checkForUpdate, usePwaState, type ManualCheckResult, type PwaState } from '../pwa';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
 
@@ -127,6 +127,39 @@ function MapSection() {
         </form>
       </div>
     </div>
+  );
+}
+
+const CHECK_MESSAGES: Record<ManualCheckResult | 'checking', string> = {
+  checking: 'Vérification…',
+  found: 'Nouvelle version trouvée : actualisation…',
+  'up-to-date': 'Application déjà à jour',
+  offline: 'Hors ligne : vérification impossible pour le moment.',
+  error: 'Serveur injoignable : réessayez plus tard.',
+  unavailable: 'Vérification indisponible dans ce navigateur (ou en développement).',
+};
+
+/** « Vérifier les mises à jour » (V8.2) : interroge `registration.update()`, recharge si trouvée. */
+function UpdateCheckButton() {
+  const [status, setStatus] = useState<ManualCheckResult | 'checking' | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-ghost btn-block"
+        disabled={status === 'checking' || status === 'found'}
+        onClick={() => {
+          setStatus('checking');
+          void checkForUpdate().then(setStatus, () => setStatus('error'));
+        }}
+      >
+        <RefreshCw size={18} aria-hidden="true" className={status === 'checking' ? 'spin' : undefined} />
+        Vérifier les mises à jour
+      </button>
+      <p className={`section-note update-check-status${status === 'up-to-date' ? ' copilot-feedback' : ''}`} role="status" aria-live="polite">
+        {status ? CHECK_MESSAGES[status] : ''}
+      </p>
+    </>
   );
 }
 
@@ -562,6 +595,9 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
               <span className="list-row-title">Version</span>
             </span>
             <span className="list-row-value num">v{version}</span>
+          </li>
+          <li className="list-row--static update-check">
+            <UpdateCheckButton />
           </li>
           <li className="list-row list-row--static">
             <span className="list-row-main">

@@ -2908,3 +2908,85 @@ button.list-row:active {
   fill: var(--text-2);
   font-size: 11px;
 }
+
+/* ───────────── V8.2 : mise à jour de l'app ───────────── */
+/* Sous la rangée du bouton Réglages, centrée ; passe sur deux lignes sur écran étroit. */
+.update-pill {
+  position: fixed;
+  z-index: 21; /* sous le copilote ouvert (22) */
+  top: calc(var(--safe-t) + 70px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  padding: 6px 6px 6px 18px;
+  border-radius: 30px;
+  animation: update-pill-in 320ms var(--nav-ease) both;
+}
+
+.update-pill-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.update-pill-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.update-pill-btn {
+  min-height: var(--touch);
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+}
+
+@keyframes update-pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-pill {
+    animation: none;
+  }
+}
+
+.update-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px var(--gutter);
+}
+
+.update-check-status:empty {
+  display: none;
+}
+
+.spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

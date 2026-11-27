@@ -5,6 +5,7 @@ import type { PastWorkoutDraft } from './types/workout';
 import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
 import { CopilotDock } from './components/CopilotDock';
+import { UpdatePill } from './components/UpdatePill';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
 import { AnatomyView } from './views/AnatomyView';
@@ -112,6 +113,7 @@ export default function App() {
       </main>
 
       <RestTimer vibration={settings.vibration} sound={settings.sound} />
+      <UpdatePill />
 
       {/* Réglages : bouton discret en haut à gauche, hors de la pilule (V8). */}
       <button

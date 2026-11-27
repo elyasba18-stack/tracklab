@@ -33,6 +33,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 - **Pilule (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
 - **Terminologie :** l'interface et les exports disent « Volume total » (jamais « tonnage », qui reste un nom interne de variable).
 - **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
+- **Mises à jour (V8.2) :** Service Worker en `registerType: 'prompt'` (jamais `skipWaiting` automatique). Nouveau déploiement détecté au retour au premier plan (au plus toutes les 5 min) et toutes les 30 min ; dès qu'il est prêt, pilule Liquid Glass « Nouvelle version disponible » en haut (sous le bouton Réglages, sous le copilote ouvert) avec « Actualiser » (`updateServiceWorker(true)`) et « Plus tard ». Réglages → À propos : « Vérifier les mises à jour » (`registration.update()`, `src/updateCheck.ts`) affiche « Vérification… », « Application déjà à jour », ou recharge aussitôt si une version est trouvée. Une mise à jour ne remplace que les fichiers de l'app : IndexedDB, le `localStorage` et les tuiles en cache ne sont jamais effacés (vérifié par les tests).
 - **Terrain (V6) :** mode salle (Wake Lock `screen`, activé par défaut, ré-acquis au retour au premier plan) ; retour haptique bref à la validation d'une série (`vibrate(10)`), double sur un PR, si la vibration est activée ; états vides avec une action ; arrière-plans primaires en `#000000` pur.
 
 ## 3. Sécurité & garde-fous (« Jarvis bridé »)
@@ -116,5 +117,6 @@ On ne commence une version qu'une fois la précédente stable et testée.
 - **V8 :** navigation à 5 onglets, Parcours (carte sombre, tracé, course GPS), outils terrain, édition du Carnet, records chronos et cycle.
 - **V8.1 :** centrage GPS automatique, Mode Poche OLED, télémétrie et synthèse de course (tracé coloré, vitesse / temps).
 - **V8.1.1 :** écoute vocale lancée dès l'ouverture du copilote.
+- **V8.2 :** mise à jour visible (pilule « Nouvelle version disponible ») et vérification manuelle dans Réglages.
 
-**État :** V1 à V8.1.1 livrées (v8.1.1). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V8.2 livrées (v8.2.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
