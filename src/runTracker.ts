@@ -86,7 +86,7 @@ function onPosition(position: GeolocationPosition): void {
     t: position.timestamp || Date.now(),
     accuracy: position.coords.accuracy,
   };
-  if (point.accuracy <= 100) rememberPosition(point.lat, point.lng);
+  rememberPosition(point.lat, point.lng, point.accuracy); // écrit seulement si ≤ 50 m
   if (state.phase !== 'running') {
     set({ lastFix: point });
     return;

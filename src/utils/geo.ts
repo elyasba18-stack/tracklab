@@ -104,3 +104,23 @@ export function runSummaries(
   }
   return out.sort((a, b) => a.date - b.date);
 }
+
+/** Fix « verrouillé » (satellite) : précision annoncée ≤ 50 m (V8.2.1). */
+export const GPS_LOCK_ACCURACY_M = 50;
+
+/**
+ * Faut-il remplacer la position affichée par ce nouveau fix ? Oui s'il est verrouillé
+ * (≤ 50 m) ou plus précis que le meilleur de la session ; un fix Wi-Fi / antenne
+ * imprécis n'écrase jamais une meilleure position.
+ */
+export function shouldAcceptFix(bestAccuracy: number | null, accuracy: number): boolean {
+  if (!Number.isFinite(accuracy) || accuracy < 0) return false;
+  return accuracy <= GPS_LOCK_ACCURACY_M || bestAccuracy === null || accuracy < bestAccuracy;
+}
+
+/** Indicateur discret : `GPS ±8 m` (verrouillé) ou `Calibrage GPS (±1200 m)…`. */
+export function gpsStatus(accuracy: number | null): { locked: boolean; text: string } {
+  if (accuracy === null || !Number.isFinite(accuracy)) return { locked: false, text: 'Recherche GPS…' };
+  const meters = Math.round(accuracy);
+  return accuracy <= GPS_LOCK_ACCURACY_M ? { locked: true, text: `GPS ±${meters} m` } : { locked: false, text: `Calibrage GPS (±${meters} m)…` };
+}

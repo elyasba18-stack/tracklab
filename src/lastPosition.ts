@@ -4,6 +4,8 @@
  * l'appareil (jamais dans IndexedDB, donc jamais dans les sauvegardes), sans historique.
  */
 
+import { GPS_LOCK_ACCURACY_M } from './utils/geo';
+
 const STORAGE = 'tracklab.lastPosition';
 /** Écriture au plus toutes les 15 s pendant une course. */
 const MIN_INTERVAL_MS = 15_000;
@@ -38,14 +40,20 @@ export function readLastPosition(): StoredPosition | null {
   }
 }
 
-/** Mémorise la position (arrondie à ~1 m). `force` ignore la limite de fréquence. */
-export function rememberPosition(lat: number, lng: number, force = false): void {
+/**
+ * Mémorise la position (arrondie à ~1 m) SEULEMENT si elle est précise (≤ 50 m, V8.2.1) :
+ * un fix Wi-Fi / antenne ne devient jamais la position par défaut. `force` ignore la
+ * limite de fréquence. Renvoie `true` si la position a été écrite.
+ */
+export function rememberPosition(lat: number, lng: number, accuracy: number, force = false): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !(accuracy <= GPS_LOCK_ACCURACY_M)) return false;
   const now = Date.now();
-  if (!force && now - lastWrite < MIN_INTERVAL_MS) return;
+  if (!force && now - lastWrite < MIN_INTERVAL_MS) return false;
   lastWrite = now;
   try {
     localStorage.setItem(STORAGE, JSON.stringify({ lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5, t: now }));
+    return true;
   } catch {
-    /* stockage indisponible : pas de centrage instantané, sans gêne */
+    return false; // stockage indisponible : pas de centrage instantané, sans gêne
   }
 }

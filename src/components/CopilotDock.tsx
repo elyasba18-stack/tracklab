@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { classifySpeechError, getSpeechRecognition, joinTranscript, type SpeechRecognitionLike } from '../dictation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUp, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
@@ -285,9 +286,12 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
 
   return (
     <div className="copilot-dock">
-      {open && <button type="button" className="copilot-backdrop" aria-label="Fermer le copilote" onClick={() => setOpen(false)} />}
-
-      {open && (
+      {/* V8.2.1 : barre et fond montés dans <body> (portail), en position fixe par rapport à
+          l'écran visible, hors de tout parent à transform / filter / backdrop-filter. */}
+      {open &&
+        createPortal(
+          <>
+            <button type="button" className="copilot-backdrop" aria-label="Fermer le copilote" onClick={() => setOpen(false)} />
         <section
           id={panelId}
           className={`copilot-top${dictation.listening ? ' copilot-top--listening' : ''}${busy ? ' copilot-top--busy' : ''}`}
@@ -451,7 +455,9 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
 
           </div>
         </section>
-      )}
+          </>,
+          document.body,
+        )}
 
       <button
         ref={fabRef}

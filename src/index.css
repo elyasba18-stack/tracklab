@@ -1487,6 +1487,7 @@ button.list-row:active {
 }
 
 .copilot-fab--open {
+  z-index: 9999; /* reste touchable au-dessus du fond du copilote */
   background: rgba(44, 44, 46, 0.9);
 }
 
@@ -1518,7 +1519,7 @@ button.list-row:active {
 /* Toucher à l'extérieur : ferme. Sous la pilule (z 20), qui reste utilisable. */
 .copilot-backdrop {
   position: fixed;
-  z-index: 19;
+  z-index: 9998; /* V8.2.1 : portail dans <body>, au-dessus de toute l'app */
   inset: 0;
   background: rgba(0, 0, 0, 0.35);
   cursor: default;
@@ -1830,7 +1831,7 @@ button.list-row:active {
 .copilot-top {
   --island-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: fixed;
-  z-index: 22;
+  z-index: 9999; /* V8.2.1 : portail, toujours en haut de l'écran visible */
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   left: 50%;
   width: min(calc(100% - 24px), 560px);
@@ -2989,4 +2990,23 @@ button.list-row:active {
   .spin {
     animation: none;
   }
+}
+
+/* ───────────── V8.2.1 : précision GPS ───────────── */
+.gps-chip {
+  position: absolute;
+  z-index: 1000;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 84px);
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--orange); /* calibrage en cours */
+  pointer-events: none;
+}
+
+.gps-chip--locked {
+  color: var(--accent); /* titane : fix satellite verrouillé */
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Eraser, LocateFixed, MoonStar, Pause, Play, Save, Square, Trash2, Undo2, X } from 'lucide-react';
 import { deleteRoute, deleteRun, getRoutes, getWorkout, saveRoute, saveRun, setWorkoutRpe } from '../db/database';
@@ -7,10 +7,10 @@ import { DarkMap, type ColoredSegment } from '../components/DarkMap';
 import { PocketMode } from '../components/PocketMode';
 import { SpeedChart } from '../components/SpeedChart';
 import { useTwoStepConfirm } from '../components/SetLoggerRow';
-import { formatPace, formatRouteDistance, paceSecondsPerKm, pathDistance, speedKmh } from '../utils/geo';
+import { formatPace, formatRouteDistance, GPS_LOCK_ACCURACY_M, gpsStatus, paceSecondsPerKm, pathDistance, shouldAcceptFix, speedKmh } from '../utils/geo';
 import { analyzeTrack, BAND_COLORS, BAND_LABELS, type SpeedBand } from '../utils/telemetry';
 import { formatDuration } from '../utils/metrics';
-import { rememberPosition } from '../lastPosition';
+import { readLastPosition, rememberPosition } from '../lastPosition';
 import { finishRun, pauseRun, resetRun, resumeRun, runElapsedSec, startRun, useRun } from '../runTracker';
 
 /**
@@ -159,7 +159,8 @@ export function RouteView() {
   const routes = useLiveQuery(getRoutes, []);
 
   // Position de l'utilisateur et centrage
-  const [here, setHere] = useState<readonly [number, number] | null>(null);
+  const [fix, setFix] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
+  const [watchKey, setWatchKey] = useState(0);
   const [centerOn, setCenterOn] = useState<readonly [number, number] | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
@@ -183,45 +184,59 @@ export function RouteView() {
     return analyzeTrack(summaryRoute.track, summaryRoute.durationSec).segments.map((s) => ({ from: s.from, to: s.to, color: BAND_COLORS[s.band] }));
   }, [summaryRoute]);
 
-  const locate = useCallback(
-    (manual: boolean) => {
-      if (manual) setMessage(null);
-      if (running && run.lastFix) {
-        setCenterOn([run.lastFix.lat, run.lastFix.lng]);
-        return;
-      }
-      if (!('geolocation' in navigator)) {
-        if (manual) setMessage({ kind: 'error', text: 'Ce navigateur ne donne pas accès à la localisation.' });
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        (p) => {
-          const position = [p.coords.latitude, p.coords.longitude] as const;
-          setHere(position);
-          setCenterOn(position);
-          rememberPosition(position[0], position[1], true);
-        },
-        (error) => {
-          if (manual || error.code === error.PERMISSION_DENIED) {
-            setMessage({
-              kind: 'error',
-              text:
-                error.code === error.PERMISSION_DENIED
-                  ? 'Localisation refusée : autorisez-la pour TrackLab dans Chrome pour centrer la carte sur vous.'
-                  : 'Position indisponible pour le moment : réessayez à découvert.',
-            });
-          }
-        },
-        { enableHighAccuracy: true, timeout: 15_000, maximumAge: 30_000 },
-      );
-    },
-    [running, run.lastFix],
-  );
-
-  // Centrage automatique à l'ouverture de l'onglet (la carte part déjà de la dernière position connue).
+  /*
+   * Fix GPS haute fidélité (V8.2.1) : flux `watchPosition` tant que l'onglet est ouvert
+   * (hors course, où le suivi de course prend le relais). Un fix Wi-Fi / antenne imprécis
+   * n'écrase jamais une meilleure position ; seul un fix ≤ 50 m devient la position par défaut.
+   */
+  const bestAccuracy = useRef<number | null>(null);
+  const centeredLocked = useRef(false);
   useEffect(() => {
-    locate(false); // une seule fois par ouverture de l'onglet
-  }, []);
+    if (running) return;
+    if (!('geolocation' in navigator)) {
+      setMessage({ kind: 'error', text: 'Ce navigateur ne donne pas accès à la localisation.' });
+      return;
+    }
+    let first = true;
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        const { latitude: lat, longitude: lng, accuracy } = p.coords;
+        if (!shouldAcceptFix(bestAccuracy.current, accuracy)) return;
+        bestAccuracy.current = bestAccuracy.current === null ? accuracy : Math.min(bestAccuracy.current, accuracy);
+        setFix({ lat, lng, accuracy });
+        setMessage((m) => (m?.kind === 'error' ? null : m));
+        if (accuracy <= GPS_LOCK_ACCURACY_M) {
+          // Premier fix satellite : on centre une fois, puis la carte reste libre.
+          rememberPosition(lat, lng, accuracy, !centeredLocked.current);
+          if (!centeredLocked.current) {
+            centeredLocked.current = true;
+            setCenterOn([lat, lng]);
+          }
+        } else if (first && !readLastPosition()) {
+          setCenterOn([lat, lng]); // aucune position connue : on montre la zone approximative
+        }
+        first = false;
+      },
+      (error) => {
+        if (error.code === error.PERMISSION_DENIED) {
+          setMessage({ kind: 'error', text: 'Localisation refusée : autorisez-la pour TrackLab dans Chrome pour centrer la carte sur vous.' });
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [running, watchKey]);
+
+  /** « Me recentrer » : sur la course en cours, sinon sur le meilleur fix ; relance la recherche au besoin. */
+  function recenter() {
+    setMessage(null);
+    if (running && run.lastFix) setCenterOn([run.lastFix.lat, run.lastFix.lng]);
+    else if (fix) setCenterOn([fix.lat, fix.lng]);
+    else {
+      setWatchKey((k) => k + 1);
+      setMessage({ kind: 'ok', text: 'Recherche du signal GPS… restez à découvert quelques secondes.' });
+    }
+  }
 
   async function saveDrawn() {
     try {
@@ -268,7 +283,11 @@ export function RouteView() {
   if (mode === 'run') mapPath = running ? trackPath : (summaryRoute?.points ?? []);
   else mapPath = shownRoute && points.length === 0 ? shownRoute.points : points;
   const showingSummary = mode === 'run' && !running && summaryRoute !== null;
-  const mapPosition = mode === 'run' ? (running ? (run.lastFix ? ([run.lastFix.lat, run.lastFix.lng] as const) : here) : showingSummary ? null : here) : here;
+  const here = fix ? ([fix.lat, fix.lng] as const) : null;
+  const liveFix = running ? run.lastFix : fix;
+  const mapPosition = running ? (run.lastFix ? ([run.lastFix.lat, run.lastFix.lng] as const) : null) : showingSummary ? null : here;
+  const mapAccuracy = mapPosition ? (liveFix?.accuracy ?? null) : null;
+  const gps = gpsStatus(fix?.accuracy ?? null);
 
   return (
     <section className="view">
@@ -292,6 +311,7 @@ export function RouteView() {
           segments={showingSummary ? summarySegments : null}
           showVertices={mode === 'draw' && points.length > 0}
           position={mapPosition}
+          accuracy={mapAccuracy}
           follow={mode === 'run' && running}
           onTap={
             mode === 'draw'
@@ -318,7 +338,12 @@ export function RouteView() {
             </div>
           </div>
         )}
-        <button type="button" className="map-locate glass" onClick={() => locate(true)} aria-label="Me recentrer">
+        {!running && !showingSummary && (
+          <span className={`gps-chip glass num${gps.locked ? ' gps-chip--locked' : ''}`} aria-label={`Précision : ${gps.text}`}>
+            {gps.text}
+          </span>
+        )}
+        <button type="button" className="map-locate glass" onClick={recenter} aria-label="Me recentrer">
           <LocateFixed size={20} />
         </button>
       </div>

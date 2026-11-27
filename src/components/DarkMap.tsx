@@ -39,6 +39,8 @@ interface DarkMapProps {
   showVertices?: boolean;
   /** Position actuelle (point bleu-acier), suivie si `follow`. */
   position?: readonly [number, number] | null;
+  /** Rayon de précision de la position (m) : cercle discret autour du point. */
+  accuracy?: number | null;
   follow?: boolean;
   /** Toucher la carte (tracé manuel). */
   onTap?: (point: [number, number]) => void;
@@ -49,7 +51,7 @@ interface DarkMapProps {
   ariaLabel: string;
 }
 
-export function DarkMap({ path, segments = null, showVertices = false, position = null, follow = false, onTap, fitKey, centerOn, ariaLabel }: DarkMapProps) {
+export function DarkMap({ path, segments = null, showVertices = false, position = null, accuracy = null, follow = false, onTap, fitKey, centerOn, ariaLabel }: DarkMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layers = useRef<L.LayerGroup | null>(null);
@@ -126,10 +128,21 @@ export function DarkMap({ path, segments = null, showVertices = false, position 
       );
     }
     if (position) {
+      if (accuracy && accuracy > 0) {
+        L.circle(L.latLng(position[0], position[1]), {
+          radius: accuracy,
+          color: '#8E9BAE',
+          weight: 1,
+          opacity: 0.45,
+          fillColor: '#8E9BAE',
+          fillOpacity: 0.12,
+          interactive: false,
+        }).addTo(group);
+      }
       L.marker(L.latLng(position[0], position[1]), { icon: HERE_ICON, interactive: false, keyboard: false }).addTo(group);
       if (follow) map.current?.panTo(L.latLng(position[0], position[1]), { animate: true });
     }
-  }, [path, segments, showVertices, position, follow]);
+  }, [path, segments, showVertices, position, accuracy, follow]);
 
   // Recadrage sur un parcours chargé.
   useEffect(() => {
