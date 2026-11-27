@@ -6,21 +6,25 @@ import { VitePWA } from 'vite-plugin-pwa';
 const OLED_BLACK = '#000000';
 
 export default defineConfig({
+  // Chemins relatifs : le build se déploie tel quel à la racine d'un domaine (Vercel,
+  // Cloudflare Pages) comme dans un sous-dossier (GitHub Pages : /<dépôt>/).
+  base: './',
   plugins: [
     react(),
     VitePWA({
       strategies: 'generateSW',
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
+      // L'utilisateur choisit quand recharger (Réglages) : jamais de bascule en pleine séance.
       injectRegister: false, // enregistrement explicite dans src/main.tsx
       includeAssets: ['icons/icon.svg', 'icons/icon-192.png'],
       manifest: {
-        id: '/',
+        id: './',
         name: 'TrackLab',
         short_name: 'TrackLab',
         description: "Suivi d'entraînement physique, 100 % hors ligne.",
         lang: 'fr',
-        start_url: '/',
-        scope: '/',
+        start_url: './',
+        scope: './',
         display: 'standalone',
         orientation: 'portrait',
         background_color: OLED_BLACK,
@@ -38,8 +42,6 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
       },
     }),
   ],

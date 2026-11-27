@@ -25,6 +25,7 @@ import {
 import { SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
+import { computeChecksum, isChecksumValid } from '../utils/export';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -193,6 +194,8 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   sound: true,
   targetWeightKg: null,
   defaultBodyweightKg: DEFAULT_BODYWEIGHT_KG,
+  keepScreenOn: true,
+  lastBackupAt: null,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -214,6 +217,9 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
         : null,
     defaultBodyweightKg:
       typeof bw === 'number' && Number.isFinite(bw) ? clampWeight(bw) : DEFAULT_SETTINGS.defaultBodyweightKg,
+    keepScreenOn: typeof value?.keepScreenOn === 'boolean' ? value.keepScreenOn : DEFAULT_SETTINGS.keepScreenOn,
+    lastBackupAt:
+      typeof value?.lastBackupAt === 'number' && Number.isFinite(value.lastBackupAt) ? value.lastBackupAt : null,
   };
 }
 
@@ -353,6 +359,26 @@ export async function getMuscleFatigue(now: number = Date.now()): Promise<Muscle
     getEffectiveBodyweight(),
   ]);
   return computeMuscleFatigue(sets, new Map(exercises.map((e) => [e.id, e])), now, { bodyweightKg });
+}
+
+export interface DataStats {
+  workouts: number;
+  completedSets: number;
+  exercises: number;
+  bodyMetrics: number;
+  templates: number;
+}
+
+/** Volumétrie des données locales (diagnostic dans Réglages). */
+export async function getDataStats(): Promise<DataStats> {
+  const [workouts, completedSets, exercises, bodyMetrics, templates] = await Promise.all([
+    db.workouts.filter((w) => w.endedAt !== null).count(),
+    db.sets.filter((s) => s.completed).count(),
+    db.exercises.count(),
+    db.bodyMetrics.count(),
+    db.templates.count(),
+  ]);
+  return { workouts, completedSets, exercises, bodyMetrics, templates };
 }
 
 /** Modèles de séances : par environnement puis par nom. */
@@ -556,6 +582,13 @@ export async function saveSettings(settings: Partial<AppSettings>): Promise<void
   await db.settings.put({ key: 'app', value: sanitizeSettings(settings) });
 }
 
+/** Note la date de la dernière sauvegarde JSON exportée (rappel à 14 jours dans Réglages). */
+export async function markBackupDone(at: number = Date.now()): Promise<void> {
+  await db.transaction('rw', db.settings, async () => {
+    await saveSettings({ ...(await getSettings()), lastBackupAt: at });
+  });
+}
+
 /**
  * Enregistre le poids du jour `date` : met à jour la mesure existante de ce jour
  * ou en crée une (une mesure par jour au plus).
@@ -639,7 +672,7 @@ export async function exportAll(): Promise<ExportPayload> {
     db.templates.toArray(),
     getSettings(),
   ]);
-  return {
+  const payload: ExportPayload = {
     app: 'TrackLab',
     schemaVersion: EXPORT_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
@@ -650,6 +683,8 @@ export async function exportAll(): Promise<ExportPayload> {
     templates,
     settings,
   };
+  // V6 : somme de contrôle du contenu, vérifiée à l'import.
+  return { ...payload, checksum: computeChecksum({ ...payload }) };
 }
 
 /**
@@ -682,7 +717,13 @@ export async function importAll(
       await db.sets.bulkPut(payload.sets);
       await db.bodyMetrics.bulkPut(payload.bodyMetrics);
       await db.templates.bulkPut(payload.templates);
-      await db.settings.put({ key: 'app', value: sanitizeSettings(payload.settings) });
+      // La date de dernière sauvegarde est propre à l'appareil : le fichier contient celle
+      // d'avant son propre export, la restaurer ferait croire à une sauvegarde plus ancienne.
+      const current = await db.settings.get('app');
+      await db.settings.put({
+        key: 'app',
+        value: sanitizeSettings({ ...payload.settings, lastBackupAt: current?.value.lastBackupAt ?? null }),
+      });
     },
   );
   await syncSeedExercises();
@@ -806,13 +847,17 @@ function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>):
   };
 }
 
-/** Valide un JSON importé (formats V1 à V5) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V6) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');
   const version = raw.schemaVersion;
   if (typeof version !== 'number' || !SUPPORTED_EXPORT_VERSIONS.includes(version)) {
     fail(`version de format ${String(version)} non prise en charge`);
+  }
+  // À partir du format 6, la somme de contrôle est obligatoire et doit correspondre au contenu.
+  if (version >= 6 && !isChecksumValid(raw)) {
+    fail('somme de contrôle invalide (fichier modifié, tronqué ou corrompu)');
   }
   if (!Array.isArray(raw.exercises) || !Array.isArray(raw.workouts) || !Array.isArray(raw.sets)) {
     fail('listes exercises / workouts / sets manquantes');

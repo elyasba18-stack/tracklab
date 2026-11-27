@@ -1,12 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
+import { initPwa } from './pwa';
 import App from './App';
 import './index.css';
 
 // Service Worker (Workbox, generateSW) : précache de l'app shell pour le mode hors ligne.
-// Mise à jour automatique au prochain lancement.
-registerSW({ immediate: true });
+// Mode « prompt » : une mise à jour n'est appliquée qu'à la demande (Réglages).
+initPwa();
 
 // Demande au navigateur de ne pas purger IndexedDB en cas de manque d'espace.
 void navigator.storage?.persist?.().catch(() => false);

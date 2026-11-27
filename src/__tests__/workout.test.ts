@@ -17,7 +17,9 @@ import {
   getLastPerformance,
   getMuscleFatigue,
   getSetsForWorkout,
+  getDataStats,
   getSettings,
+  markBackupDone,
   getTemplates,
   importAll,
   normalizeMuscleIds,
@@ -71,6 +73,21 @@ import {
   planSuggestion,
   targetRepRange,
 } from '../copilot/analyzer';
+import {
+  backupFileName,
+  backupStatus,
+  bodyweightCsvFileName,
+  buildBodyweightCsv,
+  buildSetsCsv,
+  computeChecksum,
+  CSV_BOM,
+  escapeCsvCell,
+  isChecksumValid,
+  SETS_CSV_HEADER,
+  setsCsvFileName,
+  stableStringify,
+  toCsv,
+} from '../utils/export';
 import {
   completedSetCount,
   effectiveLoadKg,
@@ -257,7 +274,7 @@ describe('persistance IndexedDB', () => {
   it('enregistre les réglages en bornant les valeurs', async () => {
     expect((await getSettings()).restSeconds).toBe(90);
     await saveSettings({ restSeconds: 5000, vibration: false, sound: true });
-    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70 });
+    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null });
   });
 });
 
@@ -284,7 +301,7 @@ describe('export / import JSON', () => {
     expect(sortById(restored.exercises)).toEqual(sortById(exported.exercises));
     expect(sortById(restored.workouts)).toEqual(sortById(exported.workouts));
     expect(sortById(restored.sets)).toEqual(sortById(exported.sets));
-    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70 });
+    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null });
   });
 
   it('le mode « replace » efface les données absentes du fichier', async () => {
@@ -436,7 +453,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(5);
+    expect(payload.schemaVersion).toBe(6);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1305,10 +1322,10 @@ describe('copilote : isolation lecture seule & local', () => {
       }
       await finishWorkout(w.id);
     }
-    const before = JSON.stringify({ ...(await exportAll()), exportedAt: '' });
+    const before = JSON.stringify({ ...(await exportAll()), exportedAt: '', checksum: '' }); // la somme de contrôle dépend de la date d'export
     const suggestions = await buildSessionSuggestions(copilotReadonlyAdapter, ['seed-bench-press', 'seed-dip']);
     const warnings = await buildTemplateWarnings(copilotReadonlyAdapter);
-    const after = JSON.stringify({ ...(await exportAll()), exportedAt: '' });
+    const after = JSON.stringify({ ...(await exportAll()), exportedAt: '', checksum: '' });
 
     expect(after).toBe(before);
     expect(suggestions).toHaveLength(1); // surcharge progressive prioritaire sur la stagnation
@@ -1329,6 +1346,167 @@ describe('copilote : isolation lecture seule & local', () => {
     expect(payload.sets.find((x) => x.id === s.id)?.rpe).toBe(7);
     const tampered = JSON.parse(JSON.stringify(await exportAll()));
     tampered.sets[0].rpe = 42;
+    tampered.checksum = computeChecksum(tampered); // fichier re-signé : on teste la validation du RPE, pas l'intégrité
     expect(parseExportPayload(tampered).sets[0]?.rpe).toBeNull();
+  });
+});
+
+// ───────────────────────────── V6 : export avancé & finitions ─────────────────────────────
+
+describe('export CSV', () => {
+  /** Lignes du CSV sans BOM ni ligne vide finale (aucune cellule de test ne contient de saut de ligne). */
+  const linesOf = (csv: string) => csv.slice(1).split('\r\n').filter(Boolean);
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 10, day, hour, minute).getTime();
+
+  it('échappe séparateur, guillemets et sauts de ligne, et neutralise les formules', () => {
+    expect(escapeCsvCell('Développé couché')).toBe('Développé couché');
+    expect(escapeCsvCell('Squat; pause')).toBe('"Squat; pause"');
+    expect(escapeCsvCell('Curl "araignée"')).toBe('"Curl ""araignée"""');
+    expect(escapeCsvCell('ligne 1\nligne 2')).toBe('"ligne 1\nligne 2"');
+    expect(escapeCsvCell(' espace ')).toBe('" espace "');
+    expect(escapeCsvCell('=HYPERLINK("x")')).toBe('"\'=HYPERLINK(""x"")"');
+    expect(escapeCsvCell('+33')).toBe("'+33");
+    expect(escapeCsvCell('-5')).toBe("'-5"); // texte : neutralisé
+    expect(escapeCsvCell('@SUM')).toBe("'@SUM");
+    expect(escapeCsvCell(-5)).toBe('-5'); // nombre : laissé tel quel
+    expect(escapeCsvCell(62.5)).toBe('62,5');
+    expect(escapeCsvCell(1 / 3)).toBe('0,33');
+    expect(escapeCsvCell(null)).toBe('');
+    expect(escapeCsvCell(Number.NaN)).toBe('');
+  });
+
+  it('produit un document compatible Excel : BOM UTF-8, séparateur ; et fins de ligne CRLF', () => {
+    const csv = toCsv(['A', 'B'], [[1.5, 'x'], [null, 'é']]);
+    expect(CSV_BOM).toBe('\uFEFF');
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv).toBe('\uFEFFA;B\r\n1,5;x\r\n;é\r\n');
+    expect(new TextEncoder().encode(csv).slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
+  });
+
+  it('liste chaque série validée avec les 14 colonnes attendues', () => {
+    const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
+    const workouts = [
+      { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null },
+      { id: 'w1', startedAt: at(20, 18, 0), endedAt: at(20, 19, 0), templateId: 'tpl-gym-push' },
+    ];
+    const sets = [
+      makeSet({ id: 'b1', workoutId: 'w1', exerciseId: 'seed-bench-press', order: 0, weightKg: 80, reps: 10, rpe: 8, completedAt: at(20, 18, 5) }),
+      makeSet({ id: 'b2', workoutId: 'w1', exerciseId: 'seed-bench-press', order: 1, weightKg: 82.5, reps: 8, completedAt: at(20, 18, 9) }),
+      makeSet({ id: 'skip', workoutId: 'w1', exerciseId: 'seed-bench-press', order: 2, weightKg: 85, reps: 5, completed: false, completedAt: null }),
+      makeSet({ id: 'p1', workoutId: 'w2', exerciseId: 'seed-pull-up', order: 0, addedWeightKg: 10, bodyweightKg: 80, reps: 8, completedAt: at(21, 18, 10) }),
+      makeSet({ id: 's1', workoutId: 'w2', exerciseId: 'seed-sprint', order: 1, durationSec: 13.84, distanceMeters: 100, completedAt: at(21, 18, 20) }),
+    ];
+    const lines = linesOf(buildSetsCsv({ exercises, workouts, sets, templates: SEED_TEMPLATES, bodyweightKg: 75 }));
+
+    expect(SETS_CSV_HEADER).toHaveLength(14);
+    expect(lines[0]).toBe(SETS_CSV_HEADER.join(';'));
+    expect(lines).toHaveLength(1 + 4); // série non validée exclue
+    expect(lines.slice(1).every((l) => l.split(';').length === 14)).toBe(true);
+    // Charge : 1RM Epley 80 × (1 + 10/30) = 106,67 ; tonnage 800
+    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;1;80;;10;;;8;106,67;800');
+    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;2;82,5;;8;;;;104,5;660');
+    // Poids du corps : poids relevé (80) + lest (10) = 90 kg → 1RM 114, tonnage 720
+    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Dorsaux;1;;10;8;;;;114;720');
+    // Chrono : durée et distance, pas de 1RM, tonnage 0
+    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0');
+  });
+
+  it('exporte la biométrie avec la moyenne glissante sur 7 jours', () => {
+    const csv = buildBodyweightCsv([
+      { id: 'b', date: '2026-11-03', weightKg: 79, note: 'après "cheat meal"' },
+      { id: 'a', date: '2026-11-01', weightKg: 81, note: '' },
+    ]);
+    expect(linesOf(csv)).toEqual([
+      'Date;Poids (kg);Moyenne 7 jours (kg);Note',
+      '2026-11-01;81;81;',
+      '2026-11-03;79;80;"après ""cheat meal"""',
+    ]);
+  });
+
+  it('nomme les fichiers avec la date du jour', () => {
+    const day = new Date(2026, 0, 5, 23, 59).getTime();
+    expect(backupFileName(day)).toBe('tracklab-backup-2026-01-05.json');
+    expect(setsCsvFileName(day)).toBe('tracklab-seances-2026-01-05.csv');
+    expect(bodyweightCsvFileName(day)).toBe('tracklab-biometrie-2026-01-05.csv');
+  });
+});
+
+describe('sauvegarde JSON v6 vérifiée', () => {
+  it('calcule une somme de contrôle indépendante de l\u2019ordre des clés et du champ checksum', () => {
+    expect(stableStringify({ b: 1, a: { d: [2, { f: 1, e: 0 }], c: null } })).toBe('{"a":{"c":null,"d":[2,{"e":0,"f":1}]},"b":1}');
+    const sum = computeChecksum({ x: 1, y: [1, 2] });
+    expect(sum).toMatch(/^fnv1a-[0-9a-f]{8}$/);
+    expect(computeChecksum({ y: [1, 2], x: 1, checksum: 'ignoré' })).toBe(sum);
+    expect(computeChecksum({ x: 1, y: [1, 3] })).not.toBe(sum);
+  });
+
+  it('signe l\u2019export et réimporte un fichier intact', async () => {
+    await syncSeedExercises();
+    await logWorkout('seed-bench-press', 80, 8);
+    const exported = await exportAll();
+    expect(exported.schemaVersion).toBe(6);
+    expect(isChecksumValid({ ...exported })).toBe(true);
+    const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
+    expect(() => parseExportPayload(file)).not.toThrow();
+  });
+
+  it('rejette un fichier v6 modifié, tronqué ou sans somme de contrôle', async () => {
+    await syncSeedExercises();
+    await logWorkout('seed-bench-press', 80, 8);
+    const exported = await exportAll();
+    const file = () => JSON.parse(JSON.stringify(exported));
+
+    const edited = file();
+    edited.sets[0].reps = 20;
+    expect(() => parseExportPayload(edited)).toThrow(/somme de contrôle invalide/);
+
+    const truncated = file();
+    truncated.workouts = [];
+    truncated.sets = [];
+    expect(() => parseExportPayload(truncated)).toThrow(/somme de contrôle invalide/);
+
+    const unsigned = file();
+    delete unsigned.checksum;
+    expect(() => parseExportPayload(unsigned)).toThrow(/somme de contrôle invalide/);
+  });
+
+  it('accepte toujours les sauvegardes V1 à V5, qui n\u2019ont pas de somme de contrôle', () => {
+    for (const schemaVersion of [1, 2, 3, 4, 5]) {
+      expect(() => parseExportPayload({ app: 'TrackLab', schemaVersion, exercises: [], workouts: [], sets: [] })).not.toThrow();
+    }
+  });
+
+  it('mémorise la dernière sauvegarde et la conserve lors d\u2019un import', async () => {
+    expect((await getSettings()).lastBackupAt).toBeNull();
+    const file = JSON.parse(JSON.stringify(await exportAll())); // contient lastBackupAt = null
+    await markBackupDone(1_800_000_000_000);
+    expect((await getSettings()).lastBackupAt).toBe(1_800_000_000_000);
+    await importAll(parseExportPayload(file));
+    expect((await getSettings()).lastBackupAt).toBe(1_800_000_000_000); // pas écrasée par le fichier
+  });
+
+  it('rappelle une sauvegarde au-delà de 14 jours', () => {
+    const now = new Date(2026, 10, 27, 12).getTime();
+    const daysAgo = (d: number) => now - d * 86_400_000;
+    expect(backupStatus(null, now)).toEqual({ daysSince: null, overdue: true });
+    expect(backupStatus(daysAgo(0.5), now)).toEqual({ daysSince: 0, overdue: false });
+    expect(backupStatus(daysAgo(14), now)).toEqual({ daysSince: 14, overdue: false });
+    expect(backupStatus(daysAgo(15), now)).toEqual({ daysSince: 15, overdue: true });
+  });
+
+  it('compte les données enregistrées pour le diagnostic', async () => {
+    await syncSeedExercises();
+    await syncSeedTemplates();
+    await logWorkout('seed-bench-press', 80, 8);
+    const active = await startWorkout();
+    await addSet(active.id, 'seed-dip', { reps: 10 }); // séance en cours, série non validée
+    await saveBodyMetric('2026-11-01', 80);
+    expect(await getDataStats()).toEqual({
+      workouts: 1,
+      completedSets: 1,
+      exercises: SEED_EXERCISES.length,
+      bodyMetrics: 1,
+      templates: SEED_TEMPLATES.length,
+    });
   });
 });

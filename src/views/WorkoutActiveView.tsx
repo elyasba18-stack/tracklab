@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, Check, Flag, Play, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Flag, Play, Plus, Sparkles, Sun, Trash2, X } from 'lucide-react';
 import {
   addExercise,
   addSet,
@@ -15,6 +15,7 @@ import {
   getSetsForWorkout,
   getTemplate,
   getTemplates,
+  saveSettings,
   startWorkout,
   startWorkoutFromTemplate,
   updateSet,
@@ -60,6 +61,70 @@ import {
 } from '../copilot/analyzer';
 
 const EMPTY_SETS: WorkoutSet[] = [];
+
+type WakeLockStatus = 'active' | 'off' | 'unsupported' | 'denied';
+
+/**
+ * Mode salle (V6) : garde l'écran allumé pendant la séance (Screen Wake Lock API).
+ * Le navigateur libère le verrou quand l'app passe en arrière-plan ; il est
+ * ré-acquis automatiquement au retour au premier plan.
+ */
+function useWakeLock(enabled: boolean): WakeLockStatus {
+  const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+  const [status, setStatus] = useState<WakeLockStatus>(supported ? 'off' : 'unsupported');
+
+  useEffect(() => {
+    if (!supported || !enabled) {
+      setStatus(supported ? 'off' : 'unsupported');
+      return;
+    }
+    let sentinel: WakeLockSentinel | null = null;
+    let disposed = false;
+
+    const acquire = async () => {
+      if (document.visibilityState !== 'visible' || (sentinel && !sentinel.released)) return;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (disposed) {
+          void lock.release();
+          return;
+        }
+        sentinel = lock;
+        setStatus('active');
+        lock.addEventListener('release', () => {
+          if (!disposed) setStatus('off');
+        });
+      } catch {
+        if (!disposed) setStatus('denied'); // économie d'énergie, onglet non visible…
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      void sentinel?.release();
+    };
+  }, [enabled, supported]);
+
+  return status;
+}
+
+/** Retour haptique léger (si la vibration est activée dans Réglages). */
+function haptic(enabled: boolean, pattern: number | number[]): void {
+  if (enabled && 'vibrate' in navigator) navigator.vibrate(pattern);
+}
+
+const WAKE_LABELS: Record<WakeLockStatus, string> = {
+  active: 'Écran maintenu allumé',
+  off: 'Verrouillage automatique',
+  unsupported: 'Non pris en charge par ce navigateur',
+  denied: 'Refusé (économie d’énergie ?)',
+};
 
 function useNow(intervalMs: number, active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -291,6 +356,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const finishConfirm = useTwoStepConfirm();
   const { decisions, decide } = useCopilotDecisions(workout?.id);
+  const wakeLock = useWakeLock(Boolean(workout) && settings.keepScreenOn);
   const now = useNow(1000, Boolean(workout));
   const fatigue = useMuscleFatigue();
 
@@ -367,7 +433,11 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   async function handleToggle(set: WorkoutSet, patch: SetPatch = {}) {
     const completed = !set.completed;
     await updateSet(set.id, { ...patch, completed });
-    if (completed) startRestTimer(restFor(set.exerciseId));
+    if (!completed) return;
+    startRestTimer(restFor(set.exerciseId));
+    // Retour haptique : bref à la validation, double si la série bat un record.
+    const marks = markRecordSets(await getCompletedSetsForExercise(set.exerciseId), modeOf(set.exerciseId), bodyweightKg);
+    haptic(settings.vibration, marks.has(set.id) ? [12, 60, 12] : 10);
   }
 
   /** Exécuté uniquement sur clic « Appliquer cette séance » : pré-remplit les séries non validées. */
@@ -417,6 +487,21 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
             <div className="stat-label">Séries validées</div>
           </div>
         </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.keepScreenOn}
+          className="wake-toggle"
+          disabled={wakeLock === 'unsupported'}
+          onClick={() => void saveSettings({ ...settings, keepScreenOn: !settings.keepScreenOn })}
+        >
+          <Sun size={18} aria-hidden="true" className={wakeLock === 'active' ? 'wake-icon--on' : undefined} />
+          <span className="wake-text">
+            <span className="wake-title">Mode salle · écran actif</span>
+            <span className="wake-sub">{settings.keepScreenOn ? WAKE_LABELS[wakeLock] : 'Désactivé'}</span>
+          </span>
+          <span className="switch" aria-hidden="true" />
+        </button>
       </header>
 
       {(suggestions ?? [])

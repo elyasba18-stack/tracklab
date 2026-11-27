@@ -13,6 +13,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - `npm test` : tests unitaires (Vitest)
   - `npm run build` : typecheck + build de production avec Service Worker
   - `npm run preview` : sert le build (seul mode où le Service Worker est actif)
+- **Déploiement :** `dist/` est statique, avec des chemins relatifs (`base: './'`). Il se publie tel quel à la racine d'un domaine (Vercel, Cloudflare Pages) ou dans un sous-dossier (GitHub Pages). HTTPS obligatoire pour l'installation, le mode hors ligne et le Wake Lock.
 
 ## 2. Direction artistique (Apple / instrumentation Porsche)
 
@@ -30,11 +31,14 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 - **Retenue :** un panneau unique avec séparateurs fins plutôt qu'une pile de cartes. L'effet verre (`backdrop-filter`) est réservé aux couches qui se superposent au contenu (barre d'onglets). Pas d'icône, de chiffre ou de couleur décorative.
 - **Navigation (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
 - **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
+- **Terrain (V6) :** mode salle (Wake Lock `screen`, activé par défaut, ré-acquis au retour au premier plan) ; retour haptique bref à la validation d'une série (`vibrate(10)`), double sur un PR, si la vibration est activée ; états vides avec une action ; arrière-plans primaires en `#000000` pur.
 
 ## 3. Sécurité & garde-fous (« Jarvis bridé »)
 
 - **Zéro OpenAI :** aucune dépendance, SDK, endpoint ou référence à OpenAI dans le code, la config ou les dépendances.
 - **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données. La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
+- **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` au format 6, signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
+- **Exports CSV (V6) :** UTF-8 avec BOM écrit `'﻿'` (jamais en caractère littéral), séparateur `;`, virgule décimale, fins de ligne CRLF ; toute cellule texte commençant par `= + - @` est neutralisée (injection de formule).
 - **Copilote en lecture seule (`src/copilot/`, V5) :**
   - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
   - Toutes les données exposées au copilote sont typées `Readonly<...>` et gelées (`Object.freeze`).
@@ -48,6 +52,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 ```text
 src/
 ├── main.tsx           Point d'entrée + enregistrement du Service Worker
+├── pwa.ts             État du Service Worker (mode « prompt » : mise à jour appliquée à la demande)
 ├── App.tsx            Onglets bas (Séance / Anatomie / Progression / Historique / Réglages) + minuteur global
 ├── index.css          Tokens et composants visuels
 ├── types/workout.ts   Types stricts du domaine : 12 groupes musculaires, modalités weighted / bodyweight / timed, modèles de séances
@@ -56,6 +61,7 @@ src/
 ├── utils/metrics.ts   Fonctions pures (charge effective PDC + lest, volume, tonnage, formatage chrono / distance)
 ├── utils/muscleFatigue.ts  Moteur de fatigue (7 j glissants, récupération 72 h, 4 états, couleurs)
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
+├── utils/export.ts         Sauvegarde JSON signée, exports CSV séances / biométrie, rappel de sauvegarde
 ├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG, ProgressChart (courbes SVG tactiles)
 ├── views/             WorkoutActiveView, AnatomyView, ProgressionView, HistoryView, SettingsView
 ├── copilot/           Adaptateur en lecture seule + moteur d'analyse local (analyzer.ts)
@@ -77,3 +83,5 @@ src/
 - **V6 :** export CSV / JSON avancé, optimisation batterie OLED et finitions UX.
 
 On ne commence une version qu'une fois la précédente stable et testée.
+
+**État :** V1 à V6 livrées (v6.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

@@ -34,6 +34,8 @@ interface ProgressChartProps {
   formatY: (y: number) => string;
   formatX: (x: number) => string;
   ariaLabel: string;
+  /** Texte affiché sans données : dire quoi faire pour en obtenir. */
+  emptyMessage?: string;
 }
 
 const W = 340;
@@ -42,7 +44,15 @@ const PAD = { left: 6, right: 44, top: 14, bottom: 24 };
 const PLOT_W = W - PAD.left - PAD.right;
 const PLOT_H = H - PAD.top - PAD.bottom;
 
-export function ProgressChart({ series, target, interactiveSeriesId, formatY, formatX, ariaLabel }: ProgressChartProps) {
+export function ProgressChart({
+  series,
+  target,
+  interactiveSeriesId,
+  formatY,
+  formatX,
+  ariaLabel,
+  emptyMessage = 'Pas encore assez de données.',
+}: ProgressChartProps) {
   const active = series.find((s) => s.id === interactiveSeriesId) ?? series[series.length - 1];
   const activePoints = active?.points ?? [];
   const [selected, setSelected] = useState<number | null>(null);
@@ -68,7 +78,7 @@ export function ProgressChart({ series, target, interactiveSeriesId, formatY, fo
   }, [series, target]);
 
   if (!domain || !active || activePoints.length === 0) {
-    return <div className="chart-empty muted">Pas encore assez de données.</div>;
+    return <div className="chart-empty muted">{emptyMessage}</div>;
   }
 
   const sx = (x: number) => PAD.left + ((x - domain.minX) / (domain.maxX - domain.minX)) * PLOT_W;

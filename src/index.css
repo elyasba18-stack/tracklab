@@ -1378,6 +1378,78 @@ button.list-row:active {
   font-weight: 700;
 }
 
+/* ───────────── Finitions terrain (V6) ───────────── */
+.empty-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.wake-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--touch-lg);
+  margin-top: 12px;
+  padding: 8px 12px 8px 14px;
+  border: var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  text-align: left;
+  color: var(--text-2);
+}
+
+.wake-toggle:disabled {
+  opacity: 0.5;
+}
+
+.wake-icon--on {
+  color: var(--orange);
+}
+
+.wake-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wake-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wake-sub {
+  font-size: 13px;
+}
+
+.backup-overdue {
+  color: var(--orange);
+}
+
+.status-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.status-dot--offline-ready {
+  background: var(--green);
+}
+
+.status-dot--update-available,
+.status-dot--installing {
+  background: var(--orange);
+}
+
+.status-dot--error {
+  background: var(--red);
+}
+
 /* ───────────── Navigation flottante « Liquid Glass » (V5) ─────────────
    Seule couche en verre de l'app : elle flotte au-dessus du contenu (couche fonctionnelle).
    Deux états, animés uniquement en transform / opacity :
@@ -1572,9 +1644,15 @@ button.list-row:active {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *,
   *::before,
   *::after {
     transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

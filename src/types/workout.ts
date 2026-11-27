@@ -150,6 +150,10 @@ export interface AppSettings {
   targetWeightKg: number | null;
   /** Poids de corps utilisé tant qu'aucune mesure n'est enregistrée (V4). */
   defaultBodyweightKg: number;
+  /** Garder l'écran allumé pendant une séance (Wake Lock, V6). */
+  keepScreenOn: boolean;
+  /** Dernière sauvegarde JSON exportée (V6), `null` si jamais. */
+  lastBackupAt: number | null;
 }
 
 export interface SettingsEntry {
@@ -157,9 +161,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 5 as const;
+export const EXPORT_SCHEMA_VERSION = 6 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -173,6 +177,8 @@ export interface ExportPayload {
   /** Absent des exports V1 – V3 : restauré comme liste vide. */
   templates: WorkoutTemplate[];
   settings: AppSettings;
+  /** Somme de contrôle du contenu (V6, obligatoire à partir du format 6). */
+  checksum?: string;
 }
 
 export const CATEGORY_LABELS: Record<ExerciseCategory, string> = {

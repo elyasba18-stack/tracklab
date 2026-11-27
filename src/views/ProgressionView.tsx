@@ -165,6 +165,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
           </div>
           <ProgressChart
             ariaLabel="Courbe du poids de corps"
+            emptyMessage="Enregistrez votre poids du jour ci-dessus : la courbe démarre dès la première mesure."
             series={[
               { id: 'daily', points: visible.map((p) => ({ x: p.day, y: p.weightKg })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
               { id: 'average', points: visible.map((p) => ({ x: p.day, y: p.average })), color: COLORS.steel, strokeWidth: 2.5 },
@@ -210,7 +211,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
 
 // ───────────────────────────── Performances ─────────────────────────────
 
-function PerformanceSection() {
+function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) {
   const exercises = useLiveQuery(getExercises, []);
   const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
   const trained = useLiveQuery(async () => {
@@ -267,7 +268,11 @@ function PerformanceSection() {
       <div className="section">
         <h2 className="section-title">Performances</h2>
         <div className="panel empty">
-          <p className="muted">Terminez une séance pour suivre votre progression.</p>
+          <p className="empty-title">Aucune performance enregistrée</p>
+          <p className="muted">1RM estimé, records et courbes apparaissent après votre première séance terminée.</p>
+          <button type="button" className="btn btn-primary btn-block" onClick={onStartWorkout}>
+            Démarrer une séance
+          </button>
         </div>
       </div>
     );
@@ -355,14 +360,14 @@ function PerformanceSection() {
   );
 }
 
-export function ProgressionView({ settings }: { settings: AppSettings }) {
+export function ProgressionView({ settings, onStartWorkout }: { settings: AppSettings; onStartWorkout: () => void }) {
   return (
     <section className="view">
       <header className="view-header">
         <h1 className="title">Progression</h1>
       </header>
       <BodyweightSection targetKg={settings.targetWeightKg} />
-      <PerformanceSection />
+      <PerformanceSection onStartWorkout={onStartWorkout} />
     </section>
   );
 }

@@ -1,16 +1,62 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { Download, FileSpreadsheet, RefreshCw, Upload } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { exportAll, getLatestBodyMetric, importAll, parseExportPayload, saveSettings } from '../db/database';
+import {
+  exportAll,
+  getBodyMetrics,
+  getDataStats,
+  getEffectiveBodyweight,
+  getLatestBodyMetric,
+  importAll,
+  markBackupDone,
+  parseExportPayload,
+  saveSettings,
+} from '../db/database';
 import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 import { COPILOT_ENGINE } from '../copilot/analyzer';
+import {
+  backupFileName,
+  backupStatus,
+  BACKUP_REMINDER_DAYS,
+  bodyweightCsvFileName,
+  buildBodyweightCsv,
+  buildSetsCsv,
+  setsCsvFileName,
+} from '../utils/export';
+import { applyPwaUpdate, usePwaState, type PwaState } from '../pwa';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
 
 type Message = { kind: 'ok' | 'error'; text: string };
+
+const longDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+
+const PWA_LABELS: Record<PwaState, { title: string; sub: string }> = {
+  'offline-ready': { title: 'Prêt hors ligne', sub: "L'app démarre et fonctionne sans réseau" },
+  'update-available': { title: 'Mise à jour disponible', sub: 'Téléchargée, appliquée au rechargement' },
+  installing: { title: 'Installation…', sub: 'Mise en cache de l’app pour le mode hors ligne' },
+  dev: { title: 'Mode développement', sub: 'Service Worker actif uniquement sur le build (npm run preview)' },
+  unsupported: { title: 'Non pris en charge', sub: 'Ce navigateur ne gère pas le mode hors ligne' },
+  error: { title: 'Erreur', sub: "L'enregistrement du Service Worker a échoué" },
+};
+
+/** Télécharge un fichier généré localement (aucun envoi réseau). */
+function downloadFile(name: string, content: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const formatBytes = (bytes: number): string =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} Ko` : `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
 
 export function SettingsView({ settings }: { settings: AppSettings }) {
   const [pending, setPending] = useState<ExportPayload | null>(null);
@@ -19,31 +65,47 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   const importConfirm = useTwoStepConfirm(5000);
   const fileInput = useRef<HTMLInputElement>(null);
   const latestWeight = useLiveQuery(async () => (await getLatestBodyMetric())?.weightKg ?? null, []);
+  const stats = useLiveQuery(getDataStats, []);
+  const pwa = usePwaState();
+  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
+  const backup = backupStatus(settings.lastBackupAt, Date.now());
 
   useEffect(() => {
     navigator.storage
       ?.persisted?.()
       .then(setPersisted)
       .catch(() => setPersisted(null));
-  }, []);
+    navigator.storage
+      ?.estimate?.()
+      .then((e) => setStorage({ usage: e.usage ?? 0, quota: e.quota ?? 0 }))
+      .catch(() => setStorage(null));
+  }, [stats]);
 
   const update = (patch: Partial<AppSettings>) => void saveSettings({ ...settings, ...patch });
 
   async function handleExport() {
+    const now = Date.now();
     const payload = await exportAll();
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `tracklab-${payload.exportedAt.slice(0, 10)}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(backupFileName(now), JSON.stringify(payload, null, 2), 'application/json');
+    await markBackupDone(now);
     setMessage({
       kind: 'ok',
-      text: `Export prêt : ${payload.workouts.length} séances, ${payload.sets.length} séries.`,
+      text: `Sauvegarde prête : ${payload.workouts.length} séances, ${payload.sets.length} séries (format ${payload.schemaVersion}, vérifiée à l'import).`,
     });
+  }
+
+  async function handleSetsCsv() {
+    const now = Date.now();
+    const payload = await exportAll();
+    const csv = buildSetsCsv({ ...payload, bodyweightKg: await getEffectiveBodyweight() });
+    downloadFile(setsCsvFileName(now), csv, 'text/csv;charset=utf-8');
+    setMessage({ kind: 'ok', text: `CSV des séances prêt : ${payload.sets.filter((x) => x.completed).length} séries validées.` });
+  }
+
+  async function handleBodyweightCsv() {
+    const metrics = await getBodyMetrics();
+    downloadFile(bodyweightCsvFileName(Date.now()), buildBodyweightCsv(metrics), 'text/csv;charset=utf-8');
+    setMessage({ kind: 'ok', text: `CSV de biométrie prêt : ${metrics.length} mesures.` });
   }
 
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
@@ -176,14 +238,42 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       </div>
 
       <div className="section">
-        <h2 className="section-title">Données</h2>
+        <h2 className="section-title">Sauvegarde & export</h2>
         <ul className="panel list">
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Dernière sauvegarde</span>
+              <span className={`list-row-sub${backup.overdue ? ' backup-overdue' : ''}`}>
+                {settings.lastBackupAt === null
+                  ? 'Aucune sauvegarde exportée'
+                  : `${longDate.format(settings.lastBackupAt)}${backup.daysSince === 0 ? " (aujourd'hui)" : ` (il y a ${backup.daysSince} j)`}`}
+              </span>
+            </span>
+          </li>
           <li>
             <button type="button" className="list-row" onClick={() => void handleExport()}>
               <Download size={20} className="accent" aria-hidden="true" />
               <span className="list-row-main">
-                <span className="list-row-title">Exporter en JSON</span>
-                <span className="list-row-sub">Sauvegarde complète du suivi</span>
+                <span className="list-row-title">Sauvegarde complète (JSON)</span>
+                <span className="list-row-sub">Toutes les données, avec somme de contrôle</span>
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="list-row" onClick={() => void handleSetsCsv()}>
+              <FileSpreadsheet size={20} className="accent" aria-hidden="true" />
+              <span className="list-row-main">
+                <span className="list-row-title">Séances (CSV)</span>
+                <span className="list-row-sub">Une ligne par série, pour Excel ou Google Sheets</span>
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="list-row" onClick={() => void handleBodyweightCsv()}>
+              <FileSpreadsheet size={20} className="accent" aria-hidden="true" />
+              <span className="list-row-main">
+                <span className="list-row-title">Biométrie (CSV)</span>
+                <span className="list-row-sub">Poids de corps et moyenne sur 7 jours</span>
               </span>
             </button>
           </li>
@@ -226,6 +316,52 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
             {message.text}
           </p>
         )}
+        {backup.overdue && !message && (
+          <p className="section-note backup-overdue" role="note">
+            {settings.lastBackupAt === null
+              ? 'Pensez à exporter une sauvegarde : vos données ne sont que sur cet appareil.'
+              : `Aucune sauvegarde depuis plus de ${BACKUP_REMINDER_DAYS} jours.`}
+          </p>
+        )}
+      </div>
+
+      <div className="section">
+        <h2 className="section-title">Hors ligne & stockage</h2>
+        <ul className="panel list">
+          <li className="list-row list-row--static">
+            <span className={`status-dot status-dot--${pwa}`} aria-hidden="true" />
+            <span className="list-row-main">
+              <span className="list-row-title">{PWA_LABELS[pwa].title}</span>
+              <span className="list-row-sub">{PWA_LABELS[pwa].sub}</span>
+            </span>
+            {pwa === 'update-available' && (
+              <button type="button" className="btn btn-primary btn-compact" onClick={() => void applyPwaUpdate()}>
+                <RefreshCw size={16} aria-hidden="true" />
+                Recharger
+              </button>
+            )}
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Espace utilisé</span>
+              <span className="list-row-sub">IndexedDB et cache de l'app, sur cet appareil</span>
+            </span>
+            <span className="list-row-value num">{storage ? formatBytes(storage.usage) : '—'}</span>
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Données enregistrées</span>
+              <span className="list-row-sub num">
+                {stats
+                  ? `${stats.bodyMetrics} mesure${stats.bodyMetrics > 1 ? 's' : ''} · ${stats.templates} modèles · ${stats.exercises} exercices`
+                  : '—'}
+              </span>
+            </span>
+            <span className="list-row-value num">
+              {stats ? `${stats.workouts} séance${stats.workouts > 1 ? 's' : ''} · ${stats.completedSets} série${stats.completedSets > 1 ? 's' : ''}` : '—'}
+            </span>
+          </li>
+        </ul>
       </div>
 
       <div className="section">

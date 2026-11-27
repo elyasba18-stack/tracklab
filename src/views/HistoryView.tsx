@@ -34,7 +34,7 @@ const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
 const workoutDuration = (w: Workout): string =>
   formatDuration(((w.endedAt ?? w.startedAt) - w.startedAt) / 1000);
 
-export function HistoryView() {
+export function HistoryView({ onStartWorkout }: { onStartWorkout: () => void }) {
   const [filter, setFilter] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const deleteConfirm = useTwoStepConfirm();
@@ -100,7 +100,11 @@ export function HistoryView() {
 
       {data && data.workouts.length === 0 && (
         <div className="panel empty">
-          <p className="muted">Aucune séance terminée pour l'instant.</p>
+          <p className="empty-title">Pas encore d'historique</p>
+          <p className="muted">Vos séances terminées apparaîtront ici, avec leurs séries et leur volume.</p>
+          <button type="button" className="btn btn-primary btn-block" onClick={onStartWorkout}>
+            Démarrer une séance
+          </button>
         </div>
       )}
 

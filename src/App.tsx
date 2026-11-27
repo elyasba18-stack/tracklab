@@ -79,8 +79,8 @@ export default function App() {
       <main className="app-main">
         {tab === 'workout' && <WorkoutActiveView settings={settings} />}
         {tab === 'anatomy' && <AnatomyView />}
-        {tab === 'progression' && <ProgressionView settings={settings} />}
-        {tab === 'history' && <HistoryView />}
+        {tab === 'progression' && <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />}
+        {tab === 'history' && <HistoryView onStartWorkout={() => selectTab('workout')} />}
         {tab === 'settings' && <SettingsView settings={settings} />}
       </main>
 
