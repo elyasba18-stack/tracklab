@@ -29,11 +29,11 @@ export const COPILOT_ENGINE = Object.freeze({
   remoteEnabled: false as const,
   remoteEndpoint: null as string | null,
   /**
-   * Fournisseur envisagé pour la saisie en langage naturel (V6.1). Désactivé : aucune
-   * clé, aucun appel. L'activer enverrait le texte saisi à un service externe ; ce sera
-   * un choix explicite de l'utilisateur, jamais un comportement par défaut.
+   * Saisie en langage naturel (V7) : Gemini (gemini-parser.ts) seulement si l'utilisateur
+   * a enregistré sa propre clé ; sinon, ou hors ligne, parseur local. Les recommandations
+   * de ce module restent 100 % locales (`remoteEnabled: false`).
    */
-  plannedRemoteProvider: 'gemini' as const,
+  languageProvider: 'gemini' as const,
 });
 
 // ───────────────────────────── Règles d'entraînement ─────────────────────────────

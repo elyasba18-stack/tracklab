@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, FileSpreadsheet, RefreshCw, Upload } from 'lucide-react';
+import { Download, Eye, EyeOff, FileSpreadsheet, RefreshCw, Upload, Wifi } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   exportAll,
@@ -17,6 +17,14 @@ import { formatDuration } from '../utils/metrics';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 import { COPILOT_ENGINE } from '../copilot/analyzer';
+import {
+  GEMINI_MODEL_LABELS,
+  GEMINI_MODELS,
+  isGeminiModel,
+  testGeminiConnection,
+  type ConnectionStatus,
+} from '../copilot/gemini-parser';
+import { clearGeminiKey, looksLikeGeminiKey, saveGeminiKey, saveGeminiModel, useGeminiConfig, useOnline } from '../geminiConfig';
 import {
   backupFileName,
   backupStatus,
@@ -53,6 +61,128 @@ function downloadFile(name: string, content: string, type: string): void {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const CONNECTION_LABELS: Record<ConnectionStatus | 'untested', string> = {
+  connected: 'Connecté',
+  'missing-key': 'Clé non configurée',
+  'invalid-key': 'Erreur : clé refusée',
+  offline: 'Erreur / Hors ligne',
+  error: 'Erreur',
+  untested: 'Non testée',
+};
+
+/** Réglages du copilote IA : clé Google AI Studio (locale), modèle, test de connexion. */
+function GeminiSection() {
+  const config = useGeminiConfig();
+  const online = useOnline();
+  const [draft, setDraft] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<{ status: ConnectionStatus; message: string } | null>(null);
+
+  const status: ConnectionStatus | 'untested' = !config.apiKey ? 'missing-key' : (result?.status ?? 'untested');
+  const masked = config.apiKey ? `${config.apiKey.slice(0, 4)}••••${config.apiKey.slice(-4)}` : null;
+
+  async function runTest() {
+    setTesting(true);
+    setResult(await testGeminiConnection({ apiKey: config.apiKey ?? '', model: config.model, online }));
+    setTesting(false);
+  }
+
+  return (
+    <div className="section">
+      <h2 className="section-title">Copilote IA (Google AI Studio)</h2>
+      <div className="panel">
+        <div className="list-row list-row--static">
+          <span className="list-row-main">
+            <span className="list-row-title">État</span>
+            <span className="list-row-sub">{masked ? `Clé enregistrée : ${masked}` : 'Aucune clé : analyse locale uniquement'}</span>
+          </span>
+          <span className={`connection-badge connection-badge--${status}`}>{CONNECTION_LABELS[status]}</span>
+        </div>
+
+        <form
+          className="panel-pad gemini-form list--bordered"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!draft.trim()) return;
+            saveGeminiKey(draft);
+            setDraft('');
+            setVisible(false);
+            setResult(null);
+          }}
+        >
+          <label className="gemini-key">
+            <span className="sr-only">Clé API Google AI Studio</span>
+            <input
+              type={visible ? 'text' : 'password'}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={config.apiKey ? 'Remplacer la clé (AIza…)' : 'Coller votre clé (AIza…)'}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              inputMode="text"
+            />
+            <button type="button" className="icon-btn icon-btn--plain" onClick={() => setVisible((v) => !v)} aria-label={visible ? 'Masquer la clé' : 'Afficher la clé'}>
+              {visible ? <EyeOff size={20} /> : <Eye size={20} />}
+            </button>
+          </label>
+          {draft.trim() !== '' && !looksLikeGeminiKey(draft) && (
+            <p className="section-note backup-overdue">Format inhabituel : une clé Google AI Studio commence par « AIza ».</p>
+          )}
+          <div className="button-row">
+            <button type="submit" className="btn btn-primary" disabled={!draft.trim()}>
+              Enregistrer la clé
+            </button>
+            {config.apiKey && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  clearGeminiKey();
+                  setResult(null);
+                }}
+              >
+                Supprimer
+              </button>
+            )}
+          </div>
+        </form>
+
+        <div className="panel-pad list--bordered gemini-model">
+          <label className="section">
+            <span className="section-title">Modèle</span>
+            <select
+              className="select"
+              value={config.model}
+              onChange={(e) => {
+                if (isGeminiModel(e.target.value)) saveGeminiModel(e.target.value);
+                setResult(null);
+              }}
+            >
+              {GEMINI_MODELS.map((model) => (
+                <option key={model} value={model}>
+                  {GEMINI_MODEL_LABELS[model]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn btn-ghost btn-block" onClick={() => void runTest()} disabled={testing || !config.apiKey}>
+            <Wifi size={18} aria-hidden="true" />
+            {testing ? 'Test en cours…' : 'Tester la connexion'}
+          </button>
+          {result && result.status !== 'connected' && <p className="section-note error">{result.message}</p>}
+        </div>
+      </div>
+      <p className="section-note">
+        Clé gratuite sur aistudio.google.com. Elle reste sur cet appareil (hors des sauvegardes). Seules la phrase saisie dans le
+        copilote et la liste des exercices sont envoyées à Google ; hors ligne ou sans clé, l'analyse locale prend le relais.
+        Rien n'est enregistré sans votre validation.
+      </p>
+    </div>
+  );
 }
 
 const formatBytes = (bytes: number): string =>
@@ -364,6 +494,8 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         </ul>
       </div>
 
+      <GeminiSection />
+
       <div className="section">
         <h2 className="section-title">À propos</h2>
         <ul className="panel list">
@@ -382,16 +514,6 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
               </span>
             </span>
             <span className="list-row-value">Lecture seule</span>
-          </li>
-          <li className="list-row list-row--static">
-            <span className="list-row-main">
-              <span className="list-row-title">Saisie en langage naturel</span>
-              <span className="list-row-sub">
-                Parseur local, hors ligne · API {COPILOT_ENGINE.plannedRemoteProvider === 'gemini' ? 'Gemini' : 'externe'} prête à
-                configurer, désactivée : aucun texte n'est envoyé
-              </span>
-            </span>
-            <span className="list-row-value">Locale</span>
           </li>
           <li className="list-row list-row--static">
             <span className="list-row-main">

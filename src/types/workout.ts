@@ -72,6 +72,8 @@ export interface Workout {
   endedAt: number | null;
   /** Modèle d'origine (V4), `null` pour une séance libre. */
   templateId: string | null;
+  /** Titre libre (V7, séances consignées a posteriori), `null` sinon. */
+  title: string | null;
 }
 
 export interface WorkoutSet {
@@ -95,6 +97,25 @@ export interface WorkoutSet {
   rpe: number | null;
   completed: boolean;
   completedAt: number | null;
+}
+
+/** Série saisie hors séance en direct (carnet rétroactif, copilote) : valeurs + RPE. */
+export interface SetDraft {
+  weightKg: number;
+  addedWeightKg: number;
+  reps: number;
+  durationSec: number;
+  distanceMeters: number | null;
+  rpe: number | null;
+}
+
+/** Séance passée à consigner dans le Carnet (V7). */
+export interface PastWorkoutDraft {
+  /** Début de la séance (ms). */
+  startedAt: number;
+  title: string | null;
+  templateId: string | null;
+  entries: Array<{ exerciseId: string; sets: SetDraft[] }>;
 }
 
 /** Champs modifiables d'une série depuis l'UI. */
@@ -161,9 +182,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 6 as const;
+export const EXPORT_SCHEMA_VERSION = 7 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7];
 
 export interface ExportPayload {
   app: 'TrackLab';

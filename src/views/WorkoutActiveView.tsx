@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, Flag, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
+import { AlertTriangle, Flag, LayoutTemplate, Pencil, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
 import {
   addExercise,
   addSet,
@@ -49,6 +49,7 @@ import {
 } from '../utils/metrics';
 import { markRecordSets, type RecordKind } from '../utils/progression';
 import { ExercisePicker } from '../components/ExercisePicker';
+import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
@@ -149,9 +150,10 @@ interface TemplateRowProps {
   warning: CopilotSuggestion | undefined;
   alternativeName: string | undefined;
   onStart: (templateId: string) => void;
+  onEdit: (template: WorkoutTemplate) => void;
 }
 
-function TemplateRow({ template, warning, alternativeName, onStart }: TemplateRowProps) {
+function TemplateRow({ template, warning, alternativeName, onStart, onEdit }: TemplateRowProps) {
   const confirm = useTwoStepConfirm();
   const [warningOpen, setWarningOpen] = useState(false);
   return (
@@ -179,6 +181,11 @@ function TemplateRow({ template, warning, alternativeName, onStart }: TemplateRo
             <Play size={18} className="accent" aria-hidden="true" />
           )}
         </button>
+        {template.isCustom && (
+          <button type="button" className="icon-btn icon-btn--plain" onClick={() => onEdit(template)} aria-label={`Modifier le modèle ${template.name}`}>
+            <Pencil size={18} />
+          </button>
+        )}
         {template.isCustom && (
           <button
             type="button"
@@ -215,8 +222,10 @@ function TemplateRow({ template, warning, alternativeName, onStart }: TemplateRo
   );
 }
 
-function StartScreen() {
+function StartScreen({ defaultRestSec }: { defaultRestSec: number }) {
   const templates = useLiveQuery(getTemplates, []);
+  const exercises = useLiveQuery(getExercises, []);
+  const [editor, setEditor] = useState<{ template?: WorkoutTemplate } | null>(null);
   const warnings = useLiveQuery(() => buildTemplateWarnings(copilotReadonlyAdapter), []);
   const [environment, setEnvironment] = useState<TemplateEnvironment | null>(null);
   const visible = (templates ?? []).filter((t) => environment === null || t.environment === environment);
@@ -227,10 +236,16 @@ function StartScreen() {
         <h1 className="title">Séance</h1>
       </header>
 
-      <button type="button" className="btn btn-primary btn-block" onClick={() => void startWorkout()}>
-        <Play size={20} />
-        Séance libre
-      </button>
+      <div className="start-actions">
+        <button type="button" className="btn btn-primary btn-block" onClick={() => void startWorkout()}>
+          <Play size={20} aria-hidden="true" />
+          Séance libre
+        </button>
+        <button type="button" className="btn btn-glass btn-block" onClick={() => setEditor({})} disabled={!exercises}>
+          <LayoutTemplate size={20} aria-hidden="true" />
+          Créer un modèle
+        </button>
+      </div>
 
       <div className="section">
         <h2 className="section-title">Modèles</h2>
@@ -252,15 +267,20 @@ function StartScreen() {
               warning={warnings?.get(t.id)}
               alternativeName={templates?.find((other) => other.id === warnings?.get(t.id)?.alternativeTemplateId)?.name}
               onStart={(id) => void startWorkoutFromTemplate(id)}
+              onEdit={(template) => setEditor({ template })}
             />
           ))}
           {templates && visible.length === 0 && <li className="list-empty muted">Aucun modèle pour cet environnement.</li>}
         </ul>
         <p className="section-note">
-          Les séries prévues sont pré-remplies avec votre dernière performance. Enregistrez une séance terminée comme
-          modèle depuis l'Historique.
+          Les séries prévues sont pré-remplies avec votre dernière performance. Vous pouvez aussi enregistrer une séance
+          terminée comme modèle depuis le Carnet.
         </p>
       </div>
+
+      {editor && exercises && (
+        <TemplateEditor initial={editor.template} exercises={exercises} defaultRestSec={defaultRestSec} onClose={() => setEditor(null)} />
+      )}
     </section>
   );
 }
@@ -321,7 +341,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   }, [completedByExercise, modeOf, bodyweightKg]);
 
   if (workout === undefined) return <section className="view" />;
-  if (workout === null) return <StartScreen />;
+  if (workout === null) return <StartScreen defaultRestSec={settings.restSeconds} />;
 
   const workoutId = workout.id;
   const itemFor = (exerciseId: string): TemplateItem | undefined =>

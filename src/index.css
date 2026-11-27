@@ -1710,6 +1710,264 @@ button.list-row:active {
   }
 }
 
+/* ───────────── V7 : séance, éditeurs, copilote IA ───────────── */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Double bouton de l'onglet Séance : deux cibles équilibrées côte à côte. */
+.start-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.start-actions .btn {
+  padding: 0 12px;
+  font-size: 16px;
+}
+
+/* Bouton secondaire translucide (Liquid Glass léger). */
+.btn-glass {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+.sheet-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.text-input {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 14px;
+  border: var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  color-scheme: dark;
+}
+
+.editor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 12px var(--gutter);
+}
+
+.editor-item-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.editor-item-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.editor-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Champ numérique compact (séries, reps, kg…) : 48 px de haut. */
+.mini-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 64px;
+  flex: 1 1 64px;
+}
+
+.mini-field input {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 6px;
+  border: var(--border);
+  border-radius: var(--radius-s);
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.mini-field input:focus {
+  outline: none;
+  border-color: var(--steel);
+}
+
+.mini-field span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.preview-sets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-set {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.preview-set .set-index {
+  align-self: center;
+  width: 18px;
+  margin-top: -14px;
+}
+
+.preview-set .icon-btn {
+  flex: none;
+}
+
+.preview-action {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: var(--border);
+}
+
+.preview-exercise {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.preview-date {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.preview-date input {
+  min-height: var(--touch);
+  padding: 0 12px;
+  border: var(--border);
+  border-radius: var(--radius-s);
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 16px;
+  color-scheme: dark;
+}
+
+.copilot-source {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--steel);
+}
+
+.copilot-mic {
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.copilot-mic--on {
+  background: var(--red);
+  color: #fff;
+}
+
+.copilot-badge--on {
+  border-color: rgba(52, 199, 89, 0.45);
+  color: var(--green);
+}
+
+.connection-badge {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.connection-badge--connected {
+  border-color: rgba(52, 199, 89, 0.5);
+  color: var(--green);
+}
+
+.connection-badge--invalid-key,
+.connection-badge--offline,
+.connection-badge--error {
+  border-color: rgba(255, 59, 48, 0.5);
+  color: var(--red);
+}
+
+.gemini-form,
+.gemini-model {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gemini-key {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 14px;
+  border: var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.gemini-key input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.gemini-key input:focus {
+  outline: none;
+}
+
 /* ───────────── Navigation flottante « Liquid Glass » (V5) ─────────────
    Seule couche en verre de l'app : elle flotte au-dessus du contenu (couche fonctionnelle).
    Deux états, animés uniquement en transform / opacity :

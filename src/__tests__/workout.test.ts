@@ -22,11 +22,13 @@ import {
   markBackupDone,
   getTemplates,
   importAll,
+  logPastWorkout,
   normalizeMuscleIds,
   normalizeTrackingMode,
   parseExportPayload,
   saveBodyMetric,
   saveSettings,
+  saveTemplate,
   saveWorkoutAsTemplate,
   startWorkout,
   startWorkoutFromTemplate,
@@ -74,7 +76,16 @@ import {
   summarizeFatigueWarnings,
   targetRepRange,
 } from '../copilot/analyzer';
-import { matchExercise, parseWorkoutCommand } from '../copilot/nlParser';
+import { interpretLocally, matchExercise, parseWorkoutCommand } from '../copilot/nlParser';
+import {
+  buildGeminiRequest,
+  extractGeminiText,
+  GEMINI_RESPONSE_SCHEMA,
+  interpretCommand,
+  parseGeminiActions,
+  testGeminiConnection,
+} from '../copilot/gemini-parser';
+import { looksLikeGeminiKey } from '../geminiConfig';
 import {
   backupFileName,
   backupStatus,
@@ -425,10 +436,10 @@ describe('migration Dexie v1 → dernière version', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(5);
+      expect(upgraded.verno).toBe(6);
       expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
       expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs'] });
-      expect(await upgraded.workouts.get('w1')).toEqual({ ...v1Workout, templateId: null });
+      expect(await upgraded.workouts.get('w1')).toEqual({ ...v1Workout, templateId: null, title: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...v1Set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 120, vibration: false, sound: true });
       // Nouveaux index v2 opérationnels
@@ -455,7 +466,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(6);
+    expect(payload.schemaVersion).toBe(7);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -749,10 +760,10 @@ describe('biométrie en base', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(5);
+      expect(upgraded.verno).toBe(6);
       const { tracking: _legacy, ...rest } = exercise;
       expect(await upgraded.exercises.get('seed-dip')).toEqual({ ...rest, trackingMode: 'bodyweight', tracksDistance: false });
-      expect(await upgraded.workouts.get('w1')).toEqual({ ...workout, templateId: null });
+      expect(await upgraded.workouts.get('w1')).toEqual({ ...workout, templateId: null, title: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect(await upgraded.bodyMetrics.count()).toBe(0);
       expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 60, vibration: true, sound: false });
@@ -991,7 +1002,7 @@ describe('modèles de séances & migration v4', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(5);
+      expect(upgraded.verno).toBe(6);
       const pull = await upgraded.exercises.get('pull');
       expect(pull).toMatchObject({ trackingMode: 'bodyweight', tracksDistance: false });
       expect(pull && 'tracking' in pull).toBe(false);
@@ -1000,7 +1011,7 @@ describe('modèles de séances & migration v4', () => {
       expect(await upgraded.sets.get('s-pull')).toMatchObject({ weightKg: 0, addedWeightKg: 10, reps: 8, distanceMeters: null, bodyweightKg: null });
       expect(await upgraded.sets.get('s-bench')).toMatchObject({ weightKg: 80, addedWeightKg: 0, reps: 5 });
       expect(await upgraded.sets.get('s-plank')).toMatchObject({ durationSec: 60, distanceMeters: null });
-      expect(await upgraded.workouts.get('w1')).toEqual({ id: 'w1', startedAt: 1000, endedAt: 2000, templateId: null });
+      expect(await upgraded.workouts.get('w1')).toEqual({ id: 'w1', startedAt: 1000, endedAt: 2000, templateId: null, title: null });
       expect(await upgraded.bodyMetrics.get('m1')).toEqual({ id: 'm1', date: '2026-11-01', weightKg: 81, note: '' });
       expect(await upgraded.templates.count()).toBe(0);
     } finally {
@@ -1301,15 +1312,22 @@ describe('copilote : isolation lecture seule & local', () => {
     expect(analyzer).toMatch(/from '\.\/readonly-adapter'/);
   });
 
-  it('aucun appel réseau ni SDK externe dans src/copilot/ (100 % local)', () => {
-    for (const [file, code] of Object.entries(sources)) {
-      // Motif reconstruit pour ne laisser aucune référence littérale au fournisseur dans le dépôt.
-      expect(code, `${file} : SDK d'IA externe interdit`).not.toMatch(new RegExp(['open', 'ai'].join(''), 'i'));
-      expect(code, `${file} : fetch interdit`).not.toMatch(/\bfetch\s*\(/);
-      expect(code, `${file} : XHR interdit`).not.toMatch(/XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
+  it('réseau : seul gemini-parser.ts appelle l\u2019API officielle Google, aucun SDK tiers ni clé dans le code', () => {
+    const app = import.meta.glob(['../**/*.{ts,tsx}', '!../__tests__/**'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const NETWORK = /globalThis\.fetch|window\.fetch|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/;
+    for (const [file, code] of Object.entries(app)) {
+      // Motif reconstruit pour ne laisser aucune référence littérale au fournisseur exclu dans le dépôt.
+      expect(code, `${file} : SDK d'IA tiers interdit`).not.toMatch(new RegExp(['open', 'ai'].join(''), 'i'));
       expect(code, `${file} : import distant interdit`).not.toMatch(/from\s+['"]https?:/);
+      expect(code, `${file} : clé API en dur interdite`).not.toMatch(/AIza[0-9A-Za-z_-]{30,}/);
+      if (!file.endsWith('copilot/gemini-parser.ts')) expect(code, `${file} : accès réseau interdit`).not.toMatch(NETWORK);
     }
-    expect(COPILOT_ENGINE).toEqual({ mode: 'local', remoteEnabled: false, remoteEndpoint: null, plannedRemoteProvider: 'gemini' });
+    const gemini = Object.entries(app).find(([file]) => file.endsWith('copilot/gemini-parser.ts'))![1];
+    const hosts = [...gemini.matchAll(/https:\/\/([^/`'"$\s;]+)/g)].map((m) => m[1]);
+    expect(new Set(hosts.map((h) => (h === '${GEMINI_HOST}' ? 'generativelanguage.googleapis.com' : h)))).toEqual(new Set(['generativelanguage.googleapis.com']));
+    expect(gemini).toContain("export const GEMINI_HOST = 'generativelanguage.googleapis.com';");
+    expect(gemini).not.toMatch(/[?&]key=/); // la clé ne passe jamais dans l'URL
+    expect(COPILOT_ENGINE).toEqual({ mode: 'local', remoteEnabled: false, remoteEndpoint: null, languageProvider: 'gemini' });
     expect(Object.isFrozen(COPILOT_ENGINE)).toBe(true);
   });
 
@@ -1388,8 +1406,8 @@ describe('export CSV', () => {
   it('liste chaque série validée avec les 14 colonnes attendues', () => {
     const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
     const workouts = [
-      { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null },
-      { id: 'w1', startedAt: at(20, 18, 0), endedAt: at(20, 19, 0), templateId: 'tpl-gym-push' },
+      { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null },
+      { id: 'w1', startedAt: at(20, 18, 0), endedAt: at(20, 19, 0), templateId: 'tpl-gym-push', title: null },
     ];
     const sets = [
       makeSet({ id: 'b1', workoutId: 'w1', exerciseId: 'seed-bench-press', order: 0, weightKg: 80, reps: 10, rpe: 8, completedAt: at(20, 18, 5) }),
@@ -1446,7 +1464,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(6);
+    expect(exported.schemaVersion).toBe(7);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1589,5 +1607,284 @@ describe('terminologie : « Volume total »', () => {
       expect(code, `${file} contient « Tonnage »`).not.toMatch(/(?<![A-Za-z])Tonnage/);
     }
     expect(SETS_CSV_HEADER).toContain('Volume total (kg)');
+  });
+});
+
+// ───────────────────────────── V7 : copilote Gemini, modèles personnels, carnet rétroactif ─────────────────────────────
+
+describe('copilote IA : requête et réponses Gemini', () => {
+  const NOW = new Date(2026, 10, 27, 10, 0).getTime();
+  const gemini = (actions: unknown, extra: Record<string, unknown> = {}) => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ actions, ...extra }) }] } }],
+  });
+  const set = (fields: Record<string, unknown>) => ({ weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 0, distanceMeters: null, rpe: null, ...fields });
+
+  it('construit une requête JSON structurée vers l\u2019hôte officiel, clé dans l\u2019en-tête', () => {
+    const { url, init } = buildGeminiRequest('4x10 dc 75 kg', { apiKey: 'AIzaTEST', model: 'gemini-2.5-flash', exercises: SEED_EXERCISES, now: NOW });
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+    expect(url).not.toContain('AIzaTEST');
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIzaTEST');
+    const body = JSON.parse(String(init.body));
+    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', temperature: 0 });
+    expect(body.generationConfig.responseSchema).toEqual(JSON.parse(JSON.stringify(GEMINI_RESPONSE_SCHEMA)));
+    const system: string = body.systemInstruction.parts[0].text;
+    expect(system).toContain('seed-bench-press | Développé couché (barre) | weighted');
+    expect(system).toContain('dc'); // synonymes français injectés
+    expect(system).toContain('2026-11-27');
+    expect(body.contents[0].parts[0].text).toBe('4x10 dc 75 kg');
+  });
+
+  it('extrait le texte JSON et signale blocage ou réponse vide', () => {
+    expect(extractGeminiText(gemini([]))).toEqual({ text: '{"actions":[]}' });
+    expect(extractGeminiText({ promptFeedback: { blockReason: 'SAFETY' } })).toEqual({ error: expect.stringMatching(/SAFETY/) });
+    expect(extractGeminiText({ candidates: [] })).toEqual({ error: 'Réponse Gemini vide.' });
+    expect(extractGeminiText('n/a')).toEqual({ error: 'Réponse Gemini illisible.' });
+  });
+
+  it('valide les actions : identifiants connus, champs cohérents avec la modalité, bornes', () => {
+    const { actions, warnings, error } = parseGeminiActions(
+      {
+        actions: [
+          { kind: 'add-sets', exerciseId: 'seed-bench-press', sets: Array.from({ length: 4 }, () => set({ weightKg: 75, reps: 10, rpe: 8, addedWeightKg: 99 })) },
+          { kind: 'add-sets', exerciseId: 'seed-pull-up', sets: [set({ reps: 12, addedWeightKg: 10, weightKg: 50 })] },
+          { kind: 'add-sets', exerciseId: 'seed-plank', sets: [set({ durationSec: 45, reps: 30 })] },
+          { kind: 'add-sets', exerciseId: 'seed-inconnu', sets: [set({ reps: 10 })] },
+          { kind: 'add-sets', exerciseId: 'seed-squat', sets: Array.from({ length: 30 }, () => set({ weightKg: 1e6, reps: 5 })) },
+          { kind: 'adjust-load', exerciseId: 'seed-bench-press', weightKg: 80, addedWeightKg: 5, reps: null },
+        ],
+      },
+      SEED_EXERCISES,
+      NOW,
+    );
+    expect(error).toBeNull();
+    expect(warnings).toEqual(['Exercice inconnu ignoré (seed-inconnu).', 'Exercice inconnu ignoré (seed-squat).']);
+    expect(actions[0]).toEqual({ kind: 'add-sets', exerciseId: 'seed-bench-press', sets: Array(4).fill({ weightKg: 75, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: 8 }) });
+    expect(actions[1]).toMatchObject({ sets: [{ weightKg: 0, addedWeightKg: 10, reps: 12 }] });
+    expect(actions[2]).toMatchObject({ sets: [{ durationSec: 45, reps: 0 }] });
+    expect(actions[3]).toEqual({ kind: 'adjust-load', exerciseId: 'seed-bench-press', weightKg: 80, addedWeightKg: null, reps: null });
+  });
+
+  it('borne charges et nombre de séries proposés par le modèle', () => {
+    const { actions } = parseGeminiActions(
+      { actions: [{ kind: 'add-sets', exerciseId: 'seed-back-squat', sets: Array.from({ length: 30 }, () => set({ weightKg: 1e6, reps: 5 })) }] },
+      SEED_EXERCISES,
+      NOW,
+    );
+    expect(actions[0]?.kind === 'add-sets' && actions[0].sets).toHaveLength(20);
+    expect(actions[0]?.kind === 'add-sets' && actions[0].sets[0]?.weightKg).toBe(1000);
+  });
+
+  it('date les séances passées en heure locale, jamais dans le futur', () => {
+    const { actions } = parseGeminiActions(
+      {
+        actions: [
+          { kind: 'log-past-session', date: '2026-11-26T19:30', title: 'Maison', entries: [{ exerciseId: 'seed-pull-up', sets: [set({ reps: 12, addedWeightKg: 10 })] }] },
+          { kind: 'log-past-session', date: '2026-11-25', entries: [{ exerciseId: 'seed-plank', sets: [set({ durationSec: 45 })] }] },
+          { kind: 'log-past-session', date: '2030-01-01T10:00', entries: [{ exerciseId: 'seed-plank', sets: [set({ durationSec: 30 })] }] },
+          { kind: 'log-past-session', date: 'hier', entries: [{ exerciseId: 'seed-plank', sets: [set({ durationSec: 30 })] }] },
+        ],
+      },
+      SEED_EXERCISES,
+      NOW,
+    );
+    expect(actions.map((a) => a.kind === 'log-past-session' && a.startedAt)).toEqual([
+      new Date(2026, 10, 26, 19, 30).getTime(),
+      new Date(2026, 10, 25, 18, 0).getTime(),
+      NOW, // futur ramené à maintenant
+    ]);
+    expect(actions[0]).toMatchObject({ title: 'Maison' });
+  });
+
+  it('rejette un JSON au mauvais format avec un message lisible', () => {
+    expect(parseGeminiActions({ nope: true }, SEED_EXERCISES, NOW).error).toBe('Réponse Gemini au mauvais format.');
+    expect(parseGeminiActions({ actions: [], error: 'Phrase incomprise.' }, SEED_EXERCISES, NOW).error).toBe('Phrase incomprise.');
+  });
+});
+
+describe('copilote IA : appel, repli hors ligne, test de connexion', () => {
+  const NOW = new Date(2026, 10, 27, 10, 0).getTime();
+  const okResponse = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+  const base = { model: 'gemini-2.5-flash' as const, exercises: SEED_EXERCISES, now: NOW };
+  const geminiBody = {
+    candidates: [
+      {
+        content: {
+          parts: [
+            {
+              text: JSON.stringify({
+                actions: [{ kind: 'add-sets', exerciseId: 'seed-bench-press', sets: Array(4).fill({ weightKg: 75, addedWeightKg: 0, reps: 10, durationSec: 0, rpe: 8 }) }],
+              }),
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it('utilise Gemini quand la clé est là et le réseau disponible', async () => {
+    const calls: Array<[string, RequestInit]> = [];
+    const result = await interpretCommand("J'ai fait 4 séries de 10 au développé couché à 75 kg, RPE 8", {
+      ...base,
+      apiKey: 'AIzaTEST',
+      online: true,
+      fetchImpl: (url, init) => {
+        calls.push([url, init]);
+        return okResponse(geminiBody);
+      },
+    });
+    expect(result).toMatchObject({ source: 'gemini', model: 'gemini-2.5-flash', error: null });
+    expect(result.actions).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0]).not.toContain('AIza');
+    expect((calls[0]![1].headers as Record<string, string>)['x-goog-api-key']).toBe('AIzaTEST');
+  });
+
+  it('bascule sur le parseur local hors ligne, sans clé ou si Gemini échoue', async () => {
+    const neverCalled = () => {
+      throw new Error('réseau appelé à tort');
+    };
+    const offline = await interpretCommand('4x10 développé couché 75kg', { ...base, apiKey: 'AIzaTEST', online: false, fetchImpl: neverCalled });
+    expect(offline).toMatchObject({ source: 'local', notice: 'Hors ligne : analyse locale.', error: null });
+    expect(offline.actions[0]).toMatchObject({ kind: 'add-sets', exerciseId: 'seed-bench-press' });
+
+    const noKey = await interpretCommand('tractions 4x8 +10kg', { ...base, apiKey: null, online: true, fetchImpl: neverCalled });
+    expect(noKey).toMatchObject({ source: 'local', notice: 'Clé API non configurée : analyse locale.' });
+
+    const down = await interpretCommand('sprint 100m 13.4s', { ...base, apiKey: 'AIzaTEST', online: true, fetchImpl: () => Promise.reject(new TypeError('Failed to fetch')) });
+    expect(down).toMatchObject({ source: 'local', notice: 'Gemini injoignable : analyse locale.' });
+    expect(down.actions[0]).toMatchObject({ exerciseId: 'seed-sprint', sets: [{ distanceMeters: 100, durationSec: 13.4 }] });
+
+    const refused = await interpretCommand('4x10 développé couché 75kg', {
+      ...base,
+      apiKey: 'AIzaBAD',
+      online: true,
+      fetchImpl: () => Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve({}) }),
+    });
+    expect(refused.source).toBe('local');
+    expect(refused.notice).toMatch(/Clé API refusée/);
+
+    const confused = await interpretCommand('3x12 curl haltères 12 kg', {
+      ...base,
+      apiKey: 'AIzaTEST',
+      online: true,
+      fetchImpl: () => okResponse({ candidates: [{ content: { parts: [{ text: '{"actions":[]}' }] } }] }),
+    });
+    expect(confused).toMatchObject({ source: 'local', notice: "Gemini n'a rien reconnu : analyse locale." });
+  });
+
+  it('teste la connexion : clé absente, hors ligne, connecté, clé refusée, erreur', async () => {
+    const status = (code: number) => () => Promise.resolve({ ok: code === 200, status: code, json: () => Promise.resolve({}) });
+    expect((await testGeminiConnection({ apiKey: ' ', model: 'gemini-2.5-flash' })).status).toBe('missing-key');
+    expect((await testGeminiConnection({ apiKey: 'AIzaX', model: 'gemini-2.5-flash', online: false })).status).toBe('offline');
+    expect((await testGeminiConnection({ apiKey: 'AIzaX', model: 'gemini-2.5-flash', fetchImpl: status(200) })).status).toBe('connected');
+    expect((await testGeminiConnection({ apiKey: 'AIzaX', model: 'gemini-2.5-flash', fetchImpl: status(400) })).status).toBe('invalid-key');
+    expect((await testGeminiConnection({ apiKey: 'AIzaX', model: 'gemini-2.5-flash', fetchImpl: status(500) })).status).toBe('error');
+    expect((await testGeminiConnection({ apiKey: 'AIzaX', model: 'gemini-2.5-flash', fetchImpl: () => Promise.reject(new TypeError('x')) })).status).toBe('offline');
+    expect(looksLikeGeminiKey('AIza' + 'x'.repeat(35))).toBe(true);
+    expect(looksLikeGeminiKey('sk-123')).toBe(false);
+  });
+
+  it('comprend localement plusieurs exercices et une séance d\u2019hier', () => {
+    const now = new Date(2026, 10, 27, 10, 0).getTime();
+    const result = interpretLocally('Hier à la maison : 4x12 tractions lestées à 10 kg et 3x45s gainage', SEED_EXERCISES, now);
+    expect(result.error).toBeNull();
+    expect(result.actions).toEqual([
+      {
+        kind: 'log-past-session',
+        startedAt: new Date(2026, 10, 26, 18, 0).getTime(),
+        title: null,
+        entries: [
+          { exerciseId: 'seed-pull-up', sets: Array(4).fill({ weightKg: 0, addedWeightKg: 10, reps: 12, durationSec: 0, distanceMeters: null, rpe: null }) },
+          { exerciseId: 'seed-plank', sets: Array(3).fill({ weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 45, distanceMeters: null, rpe: null }) },
+        ],
+      },
+    ]);
+    const today = interpretLocally("J'ai fait 4 séries de 10 au développé couché à 75 kg, RPE 8", SEED_EXERCISES, now);
+    expect(today.actions).toEqual([
+      { kind: 'add-sets', exerciseId: 'seed-bench-press', sets: Array(4).fill({ weightKg: 75, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: 8 }) },
+    ]);
+  });
+});
+
+describe('modèles personnels & carnet rétroactif', () => {
+  it('crée, modifie et supprime un modèle personnel par environnement', async () => {
+    await syncSeedExercises();
+    await syncSeedTemplates();
+    const item = (exerciseId: string) => ({ exerciseId, sets: 3, repsMin: 12, repsMax: 8, durationSec: null, distanceMeters: null, restSec: 75 });
+    const created = await saveTemplate({ name: '  Parc du dimanche ', environment: 'outdoor', estimatedMinutes: 40, items: [item('seed-pull-up'), item('seed-dip')] });
+    expect(created).toMatchObject({ name: 'Parc du dimanche', environment: 'outdoor', isCustom: true, estimatedMinutes: 40 });
+    expect(created.items[0]).toMatchObject({ repsMin: 8, repsMax: 12, restSec: 75 }); // fourchette remise dans l'ordre
+    expect((await getTemplates()).filter((t) => t.environment === 'outdoor').map((t) => t.id)).toContain(created.id);
+
+    const updated = await saveTemplate({ name: 'Parc', environment: 'home', estimatedMinutes: 30, items: [item('seed-push-up')] }, created.id);
+    expect(updated.id).toBe(created.id);
+    expect(await db.templates.get(created.id)).toMatchObject({ name: 'Parc', environment: 'home', items: [{ exerciseId: 'seed-push-up' }] });
+
+    // Éditer un modèle fourni crée une copie personnelle, l'original reste intact.
+    const copy = await saveTemplate({ name: 'Jambes (perso)', environment: 'gym', estimatedMinutes: 50, items: [item('seed-leg-press')] }, 'tpl-gym-legs');
+    expect(copy.id).not.toBe('tpl-gym-legs');
+    expect((await db.templates.get('tpl-gym-legs'))?.name).toBe('Jambes');
+
+    await expect(saveTemplate({ name: ' ', environment: 'gym', estimatedMinutes: 30, items: [item('seed-dip')] })).rejects.toThrow(/nom/);
+    await expect(saveTemplate({ name: 'Vide', environment: 'gym', estimatedMinutes: 30, items: [] })).rejects.toThrow(/au moins un exercice/);
+    await expect(saveTemplate({ name: 'Fantôme', environment: 'gym', estimatedMinutes: 30, items: [item('seed-yoga')] })).rejects.toThrow(/introuvable/);
+
+    await deleteTemplate(created.id);
+    expect(await db.templates.get(created.id)).toBeUndefined();
+  });
+
+  it('consigne une séance passée datée, avec séries validées, dans le Carnet', async () => {
+    await syncSeedExercises();
+    await saveBodyMetric('2026-11-20', 80);
+    await saveBodyMetric('2026-11-27', 90); // mesure postérieure : ne doit pas servir
+    const startedAt = new Date(2026, 10, 25, 18, 30).getTime();
+    const draftSet = (fields: Partial<{ weightKg: number; addedWeightKg: number; reps: number; durationSec: number; rpe: number | null }>) => ({
+      weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 0, distanceMeters: null, rpe: null, ...fields,
+    });
+    const workout = await logPastWorkout(
+      {
+        startedAt,
+        title: 'Rattrapage',
+        templateId: null,
+        entries: [
+          { exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 75, reps: 10, rpe: 8 }), draftSet({ weightKg: 75, reps: 9 })] },
+          { exerciseId: 'seed-pull-up', sets: [draftSet({ reps: 8, addedWeightKg: 10, weightKg: 40 })] },
+          { exerciseId: 'seed-dip', sets: [] }, // ignoré
+        ],
+      },
+      new Date(2026, 10, 27, 12).getTime(),
+    );
+    expect(workout).toMatchObject({ startedAt, title: 'Rattrapage', templateId: null });
+    expect(workout.endedAt).toBeGreaterThan(startedAt);
+    expect(await getActiveWorkout()).toBeUndefined(); // séance terminée, pas en cours
+
+    const sets = await getSetsForWorkout(workout.id);
+    expect(sets).toHaveLength(3);
+    expect(sets.every((s) => s.completed && (s.completedAt ?? 0) > startedAt)).toBe(true);
+    expect(sets[0]).toMatchObject({ weightKg: 75, reps: 10, rpe: 8 });
+    expect(sets[2]).toMatchObject({ weightKg: 0, addedWeightKg: 10, reps: 8, bodyweightKg: 80 }); // poids du 20/11
+    expect((await getFinishedWorkouts()).map((w) => w.id)).toContain(workout.id);
+    expect((await getExerciseHistory('seed-bench-press'))[0]?.workout.id).toBe(workout.id);
+  });
+
+  it('refuse une séance future ou vide', async () => {
+    await syncSeedExercises();
+    const now = new Date(2026, 10, 27, 12).getTime();
+    const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
+    await expect(logPastWorkout({ startedAt: now + 3_600_000, title: null, templateId: null, entries }, now)).rejects.toThrow(/futur/);
+    await expect(logPastWorkout({ startedAt: now - 3_600_000, title: null, templateId: null, entries: [] }, now)).rejects.toThrow(/au moins une série/);
+  });
+
+  it('exporte le titre des séances (format 7) et accepte encore un fichier v6 signé', async () => {
+    await syncSeedExercises();
+    const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
+    const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
+    const file = JSON.parse(JSON.stringify(await exportAll()));
+    expect(file.schemaVersion).toBe(7);
+    expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
+
+    const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
+    v6.checksum = computeChecksum(v6);
+    expect(parseExportPayload(v6).workouts.find((w) => w.id === workout.id)?.title).toBeNull();
   });
 });

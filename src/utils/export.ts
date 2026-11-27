@@ -174,7 +174,7 @@ export function buildSetsCsv({ exercises, workouts, sets, templates, bodyweightK
     const oneRepMax = mode === 'timed' ? 0 : estimateOneRepMax(effectiveLoadKg(set, mode, bodyweightKg), set.reps);
     return [
       dateTime(set.completedAt ?? workout?.startedAt ?? 0),
-      workout?.templateId ? (templateName.get(workout.templateId) ?? 'Modèle supprimé') : 'Séance libre',
+      workout?.title ?? (workout?.templateId ? (templateName.get(workout.templateId) ?? 'Modèle supprimé') : 'Séance libre'),
       exercise?.name ?? 'Exercice inconnu',
       exercise ? CATEGORY_LABELS[exercise.category] : '',
       primary ? MUSCLE_LABELS[primary] : '',

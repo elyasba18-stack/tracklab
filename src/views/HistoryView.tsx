@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookmarkPlus, ChevronDown, Trash2 } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, ChevronDown, Trash2 } from 'lucide-react';
 import {
   deleteWorkout,
   getEffectiveBodyweight,
@@ -8,9 +8,11 @@ import {
   getExercises,
   getFinishedWorkouts,
   getSetsForWorkouts,
+  getTemplates,
   saveWorkoutAsTemplate,
 } from '../db/database';
-import type { Exercise, Workout, WorkoutSet } from '../types/workout';
+import { PastWorkoutEditor } from '../components/PastWorkoutEditor';
+import type { Exercise, PastWorkoutDraft, Workout, WorkoutSet } from '../types/workout';
 import {
   completedSetCount,
   DEFAULT_BODYWEIGHT_KG,
@@ -34,7 +36,25 @@ const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
 const workoutDuration = (w: Workout): string =>
   formatDuration(((w.endedAt ?? w.startedAt) - w.startedAt) / 1000);
 
-export function HistoryView({ onStartWorkout }: { onStartWorkout: () => void }) {
+interface HistoryViewProps {
+  onStartWorkout: () => void;
+  /** Séance passée proposée par le copilote, à ouvrir dans le formulaire. */
+  pastDraft: PastWorkoutDraft | null;
+  onPastDraftConsumed: () => void;
+}
+
+/** Carnet (V7, ex-Historique) : séances passées, filtre par exercice, saisie rétroactive. */
+export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: HistoryViewProps) {
+  const templates = useLiveQuery(getTemplates, []);
+  const [editor, setEditor] = useState<{ draft: PastWorkoutDraft | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!pastDraft) return;
+    setEditor({ draft: pastDraft });
+    onPastDraftConsumed();
+  }, [pastDraft, onPastDraftConsumed]);
+
   const [filter, setFilter] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const deleteConfirm = useTwoStepConfirm();
@@ -81,8 +101,18 @@ export function HistoryView({ onStartWorkout }: { onStartWorkout: () => void }) 
   return (
     <section className="view">
       <header className="view-header">
-        <h1 className="title">Historique</h1>
+        <h1 className="title">Carnet</h1>
       </header>
+
+      <button type="button" className="btn btn-glass btn-block" onClick={() => setEditor({ draft: null })} disabled={!exercises}>
+        <CalendarPlus size={20} aria-hidden="true" />
+        Consigner une séance
+      </button>
+      {notice && (
+        <p className="section-note copilot-feedback" role="status">
+          {notice}
+        </p>
+      )}
 
       {usedExercises.length > 0 && (
         <label className="section">
@@ -137,7 +167,10 @@ export function HistoryView({ onStartWorkout }: { onStartWorkout: () => void }) 
               <li key={workout.id}>
                 <button type="button" className="list-row" aria-expanded={isOpen} onClick={() => toggleOpen(workout.id)}>
                   <span className="list-row-main">
-                    <span className="list-row-title">{dateFormatter.format(workout.startedAt)}</span>
+                    <span className="list-row-title">
+                      {dateFormatter.format(workout.startedAt)}
+                      {workout.title ? <span className="muted"> · {workout.title}</span> : null}
+                    </span>
                     <span className="list-row-sub num">
                       {workoutDuration(workout)} · {completedSetCount(sets)} série{completedSetCount(sets) > 1 ? 's' : ''} · {names}
                     </span>
@@ -181,6 +214,18 @@ export function HistoryView({ onStartWorkout }: { onStartWorkout: () => void }) 
             );
           })}
         </ul>
+      )}
+      {editor && exercises && (
+        <PastWorkoutEditor
+          initial={editor.draft}
+          exercises={exercises}
+          templates={templates ?? []}
+          onClose={() => setEditor(null)}
+          onSaved={(message) => {
+            setEditor(null);
+            setNotice(message);
+          }}
+        />
       )}
     </section>
   );

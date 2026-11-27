@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowUp, Check, Sparkles, X } from 'lucide-react';
-import { addSet, getActiveWorkout, getSetsForWorkout, startWorkout, updateSet } from '../db/database';
-import type { WorkoutSet } from '../types/workout';
+import { ArrowUp, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
+import { addSet, getActiveWorkout, getSetsForWorkout, logPastWorkout, startWorkout, updateSet } from '../db/database';
+import type { PastWorkoutDraft, WorkoutSet } from '../types/workout';
+import { SetDraftList } from './SetDraftEditor';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import {
   buildSessionSuggestions,
@@ -11,14 +12,18 @@ import {
   summarizeFatigueWarnings,
   type CopilotSuggestion,
 } from '../copilot/analyzer';
-import { NL_EXAMPLE, parseWorkoutCommand, type ParsedCommand } from '../copilot/nlParser';
+import { NL_EXAMPLE } from '../copilot/nlParser';
+import { interpretCommand } from '../copilot/gemini-parser';
+import { countSets, type InterpretResult, type ParsedWorkoutAction } from '../copilot/actions';
+import { useGeminiConfig, useOnline } from '../geminiConfig';
+import { formatKg } from '../utils/metrics';
 
 /**
- * Copilote (V6.1) : bouton flottant Liquid Glass + panneau qui s'ouvre vers le haut.
+ * Copilote (V6.1 → V7) : bouton flottant Liquid Glass + panneau qui s'ouvre vers le haut.
  *
- * Le copilote (src/copilot/) ne fait que LIRE et PROPOSER. Les seules écritures de ce
- * composant (pré-remplir des séries, en ajouter) sont déclenchées par un clic explicite
- * sur « Appliquer » ou « Ajouter » : aucune écriture automatique dans IndexedDB.
+ * Le copilote (src/copilot/) ne fait que LIRE et PROPOSER. Les écritures de ce composant
+ * (pré-remplir, ajouter des séries, consigner une séance passée) ne partent que d'un clic
+ * explicite sur « Appliquer » ou « Valider et enregistrer ».
  */
 
 type Decision = 'applied' | 'dismissed';
@@ -34,7 +39,6 @@ function readDecisions(scope: string): Record<string, Decision> {
   }
 }
 
-/** Décisions de l'utilisateur (Appliqué / Ignoré), mémorisées par séance (ou hors séance). */
 function useDecisions(scope: string) {
   const [decisions, setDecisions] = useState<Record<string, Decision>>(() => readDecisions(scope));
   useEffect(() => setDecisions(readDecisions(scope)), [scope]);
@@ -46,17 +50,75 @@ function useDecisions(scope: string) {
   return { decisions, decide };
 }
 
+// ───────────────────────────── Dictée (Web Speech API) ─────────────────────────────
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+const SpeechRecognitionImpl: SpeechRecognitionCtor | undefined =
+  typeof window === 'undefined'
+    ? undefined
+    : ((window as unknown as { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor })
+        .SpeechRecognition ??
+      (window as unknown as { webkitSpeechRecognition?: SpeechRecognitionCtor }).webkitSpeechRecognition);
+
+/** Dictée en français si le navigateur la propose (sinon : micro du clavier, ex. Gboard). */
+function useDictation(onText: (text: string) => void) {
+  const [listening, setListening] = useState(false);
+  const recognition = useRef<SpeechRecognitionLike | null>(null);
+  useEffect(() => () => recognition.current?.stop(), []);
+  if (!SpeechRecognitionImpl) return { supported: false, listening: false, toggle: () => undefined };
+  const toggle = () => {
+    if (listening) {
+      recognition.current?.stop();
+      return;
+    }
+    const r = new SpeechRecognitionImpl!();
+    r.lang = 'fr-FR';
+    r.interimResults = true;
+    r.continuous = false;
+    r.onresult = (event) => onText(Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' '));
+    r.onend = () => setListening(false);
+    r.onerror = () => setListening(false);
+    recognition.current = r;
+    setListening(true);
+    r.start();
+  };
+  return { supported: true, listening, toggle };
+}
+
+// ───────────────────────────── Prévisualisation éditable ─────────────────────────────
+
+const toInputDateTime = (t: number) => {
+  const d = new Date(t);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 interface CopilotDockProps {
-  /** Défilement vers le bas en cours : le bouton se range en languette sur le bord droit. */
+  /** Défilement vers le bas : le bouton se range en languette sur le bord droit. */
   tucked: boolean;
   /** Onglet affiché : le panneau se ferme quand on change d'onglet. */
   tab: string;
+  /** Ouvre le formulaire du Carnet pré-rempli avec une séance passée proposée. */
+  onEditPastSession: (draft: PastWorkoutDraft) => void;
 }
 
-export function CopilotDock({ tucked, tab }: CopilotDockProps) {
+export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const fabRef = useRef<HTMLButtonElement>(null);
+  const gemini = useGeminiConfig();
+  const online = useOnline();
 
   const workout = useLiveQuery(async () => (await getActiveWorkout()) ?? null, []);
   const sets = useLiveQuery(async () => (workout ? getSetsForWorkout(workout.id) : EMPTY_SETS), [workout?.id]) ?? EMPTY_SETS;
@@ -65,16 +127,13 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
     async () => (exerciseKey ? buildSessionSuggestions(copilotReadonlyAdapter, exerciseKey.split('|')) : []),
     [exerciseKey],
   );
-  // Hors séance : alerte de fatigue avant de choisir un modèle (une seule carte).
   const fatigue = useLiveQuery(async () => {
     if (workout) return null;
-    const [warnings, templates] = await Promise.all([
-      buildTemplateWarnings(copilotReadonlyAdapter),
-      copilotReadonlyAdapter.listTemplates(),
-    ]);
+    const [warnings, templates] = await Promise.all([buildTemplateWarnings(copilotReadonlyAdapter), copilotReadonlyAdapter.listTemplates()]);
     return summarizeFatigueWarnings(warnings, templates);
   }, [workout?.id, workout === null]);
   const exercises = useLiveQuery(() => copilotReadonlyAdapter.listExercises(), []);
+  const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
 
   const { decisions, decide } = useDecisions(workout?.id ?? 'idle');
   const items = useMemo(
@@ -83,10 +142,13 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
   );
   const pending = items.filter((s) => decisions[s.id] !== 'applied').length;
 
-  // Saisie rapide (parseur local)
   const [text, setText] = useState('');
-  const [parsed, setParsed] = useState<ParsedCommand | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<InterpretResult | null>(null);
+  const [actions, setActions] = useState<ParsedWorkoutAction[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const dictation = useDictation(setText);
+  const usesGemini = Boolean(gemini.apiKey) && online;
 
   useEffect(() => setOpen(false), [tab]);
   useEffect(() => {
@@ -101,7 +163,6 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
-  /** Clic « Appliquer » : pré-remplit les séries non validées de l'exercice concerné. */
   async function apply(item: CopilotSuggestion) {
     const plan = planSuggestion(item, sets);
     if (plan.length > 0) {
@@ -113,31 +174,70 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
     decide(item.id, 'applied');
   }
 
-  function analyse(e: FormEvent) {
+  async function analyse(e: FormEvent) {
     e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true);
     setFeedback(null);
-    const result = parseWorkoutCommand(text, exercises ?? []);
-    if (result.ok) setParsed(result.command);
-    else {
-      setParsed(null);
-      setFeedback({ kind: 'error', text: result.error });
-    }
+    const interpreted = await interpretCommand(text, { apiKey: gemini.apiKey, model: gemini.model, online, exercises: exercises ?? [] });
+    setResult(interpreted);
+    setActions(interpreted.actions);
+    if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
+    setBusy(false);
   }
 
-  /** Clic « Ajouter » : crée les séries (non validées) dans la séance en cours ou une nouvelle. */
-  async function addParsed(command: ParsedCommand) {
-    const target = workout ?? (await startWorkout());
-    for (let i = 0; i < command.sets; i++) {
-      const set = await addSet(target.id, command.exercise.id, command.values);
-      if (command.rpe !== null) await updateSet(set.id, { rpe: command.rpe });
-    }
-    setParsed(null);
-    setText('');
-    setFeedback({
-      kind: 'ok',
-      text: `${command.sets} série${command.sets > 1 ? 's' : ''} ajoutée${command.sets > 1 ? 's' : ''} à la séance : validez-les au fil de l'effort.`,
-    });
+  function reset() {
+    setResult(null);
+    setActions([]);
   }
+
+  /** « Valider et enregistrer » : seule écriture de la saisie en langage naturel. */
+  async function commit() {
+    let added = 0;
+    let logged = 0;
+    let adjusted = 0;
+    const errors: string[] = [];
+    for (const action of actions) {
+      if (action.kind === 'add-sets' && action.sets.length > 0) {
+        const target = (await getActiveWorkout()) ?? (await startWorkout());
+        for (const draft of action.sets) {
+          const set = await addSet(target.id, action.exerciseId, draft);
+          if (draft.rpe !== null) await updateSet(set.id, { rpe: draft.rpe });
+          added++;
+        }
+      } else if (action.kind === 'log-past-session') {
+        try {
+          await logPastWorkout({ startedAt: action.startedAt, title: action.title, templateId: null, entries: action.entries });
+          logged++;
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : 'Séance passée non enregistrée.');
+        }
+      } else if (action.kind === 'adjust-load') {
+        const active = await getActiveWorkout();
+        const targets = active ? (await getSetsForWorkout(active.id)).filter((s) => s.exerciseId === action.exerciseId && !s.completed) : [];
+        if (targets.length === 0) errors.push('Aucune série restante à ajuster dans la séance en cours.');
+        for (const set of targets) {
+          await updateSet(set.id, {
+            ...(action.weightKg !== null ? { weightKg: action.weightKg } : {}),
+            ...(action.addedWeightKg !== null ? { addedWeightKg: action.addedWeightKg } : {}),
+            ...(action.reps !== null ? { reps: action.reps } : {}),
+          });
+          adjusted++;
+        }
+      }
+    }
+    const parts = [
+      added > 0 ? `${added} série${added > 1 ? 's' : ''} ajoutée${added > 1 ? 's' : ''} à la séance (à valider)` : null,
+      logged > 0 ? `${logged} séance${logged > 1 ? 's' : ''} consignée${logged > 1 ? 's' : ''} dans le Carnet` : null,
+      adjusted > 0 ? `${adjusted} série${adjusted > 1 ? 's' : ''} ajustée${adjusted > 1 ? 's' : ''}` : null,
+    ].filter(Boolean);
+    setFeedback(errors.length > 0 && parts.length === 0 ? { kind: 'error', text: errors.join(' ') } : { kind: 'ok', text: `${parts.join(' · ')}.${errors.length ? ` ${errors.join(' ')}` : ''}` });
+    reset();
+    setText('');
+  }
+
+  const updateAction = (index: number, next: ParsedWorkoutAction) => setActions((list) => list.map((a, i) => (i === index ? next : a)));
+  const nameOf = (id: string) => exerciseById.get(id)?.name ?? 'Exercice inconnu';
 
   return (
     <div className="copilot-dock">
@@ -150,7 +250,7 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
               <Sparkles size={18} aria-hidden="true" />
               <div>
                 <h2>Copilote</h2>
-                <p>Analyse locale · hors ligne · lecture seule</p>
+                <p>{usesGemini ? `Gemini · ${gemini.model} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}</p>
               </div>
             </div>
             <button type="button" className="icon-btn icon-btn--plain" onClick={() => setOpen(false)} aria-label="Fermer">
@@ -161,9 +261,7 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
           <div className="copilot-panel-body">
             <h3 className="copilot-section">Recommandations</h3>
             {items.length === 0 ? (
-              <p className="copilot-empty">
-                {workout ? 'Rien à signaler sur les exercices de cette séance.' : 'Rien à signaler : aucun muscle en surcharge.'}
-              </p>
+              <p className="copilot-empty">{workout ? 'Rien à signaler sur les exercices de cette séance.' : 'Rien à signaler : aucun muscle en surcharge.'}</p>
             ) : (
               <ul className="copilot-items">
                 {items.map((item) => (
@@ -193,33 +291,108 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
               </ul>
             )}
 
-            <h3 className="copilot-section">Saisie rapide</h3>
-            <form className="copilot-input" onSubmit={analyse}>
+            <h3 className="copilot-section">Dites ce que vous avez fait</h3>
+            <form className="copilot-input" onSubmit={(e) => void analyse(e)}>
               <input
                 type="text"
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value);
-                  setParsed(null);
+                  reset();
                 }}
                 placeholder={NL_EXAMPLE}
-                aria-label="Décrire des séries en langage naturel"
+                aria-label="Décrire des séries en langage naturel (dictée possible)"
                 enterKeyHint="send"
                 autoComplete="off"
               />
-              <button type="submit" className="copilot-send" aria-label="Analyser" disabled={text.trim() === ''}>
+              {dictation.supported && (
+                <button
+                  type="button"
+                  className={`copilot-mic${dictation.listening ? ' copilot-mic--on' : ''}`}
+                  aria-pressed={dictation.listening}
+                  aria-label={dictation.listening ? 'Arrêter la dictée' : 'Dicter'}
+                  onClick={dictation.toggle}
+                >
+                  {dictation.listening ? <MicOff size={20} /> : <Mic size={20} />}
+                </button>
+              )}
+              <button type="submit" className="copilot-send" aria-label="Analyser" disabled={text.trim() === '' || busy}>
                 <ArrowUp size={20} strokeWidth={2.5} />
               </button>
             </form>
+            {busy && <p className="copilot-empty">{usesGemini ? 'Gemini analyse la phrase…' : 'Analyse…'}</p>}
 
-            {parsed && (
+            {result && actions.length > 0 && (
               <div className="copilot-preview">
-                <p className="copilot-message num">{parsed.summary}</p>
+                <p className="copilot-source">
+                  {result.source === 'gemini' ? `Interprété par Gemini (${result.model})` : 'Interprété localement'}
+                  {result.notice ? ` · ${result.notice}` : ''}
+                </p>
+                {actions.map((action, index) => (
+                  <div key={index} className="preview-action">
+                    {action.kind === 'add-sets' && (
+                      <>
+                        <p className="copilot-title">Ajouter à la séance · {nameOf(action.exerciseId)}</p>
+                        <SetDraftList exercise={exerciseById.get(action.exerciseId)} sets={action.sets} onChange={(s) => updateAction(index, { ...action, sets: s })} />
+                      </>
+                    )}
+                    {action.kind === 'log-past-session' && (
+                      <>
+                        <p className="copilot-title">Séance passée à consigner</p>
+                        <label className="preview-date">
+                          <span>Date et heure</span>
+                          <input
+                            type="datetime-local"
+                            value={toInputDateTime(action.startedAt)}
+                            max={toInputDateTime(Date.now())}
+                            onChange={(e) => {
+                              const t = new Date(e.target.value).getTime();
+                              if (Number.isFinite(t)) updateAction(index, { ...action, startedAt: Math.min(t, Date.now()) });
+                            }}
+                          />
+                        </label>
+                        {action.entries.map((entry, k) => (
+                          <div key={k}>
+                            <p className="preview-exercise">{nameOf(entry.exerciseId)}</p>
+                            <SetDraftList
+                              exercise={exerciseById.get(entry.exerciseId)}
+                              sets={entry.sets}
+                              onChange={(s) => updateAction(index, { ...action, entries: action.entries.map((x, j) => (j === k ? { ...x, sets: s } : x)) })}
+                            />
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-compact"
+                          onClick={() => {
+                            onEditPastSession({ startedAt: action.startedAt, title: action.title, templateId: null, entries: action.entries });
+                            reset();
+                            setOpen(false);
+                          }}
+                        >
+                          Modifier dans le Carnet
+                        </button>
+                      </>
+                    )}
+                    {action.kind === 'adjust-load' && (
+                      <p className="copilot-title num">
+                        Ajuster · {nameOf(action.exerciseId)} :{' '}
+                        {[
+                          action.weightKg !== null ? `${formatKg(action.weightKg)} kg` : null,
+                          action.addedWeightKg !== null ? `lest ${formatKg(action.addedWeightKg)} kg` : null,
+                          action.reps !== null ? `${action.reps} reps` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
                 <div className="copilot-actions">
-                  <button type="button" className="btn btn-primary btn-compact" onClick={() => void addParsed(parsed)}>
-                    {workout ? 'Ajouter à la séance' : 'Démarrer et ajouter'}
+                  <button type="button" className="btn btn-primary btn-compact" onClick={() => void commit()} disabled={countSets(actions) === 0 && !actions.some((a) => a.kind === 'adjust-load')}>
+                    Valider et enregistrer
                   </button>
-                  <button type="button" className="btn btn-ghost btn-compact" onClick={() => setParsed(null)}>
+                  <button type="button" className="btn btn-ghost btn-compact" onClick={reset}>
                     Annuler
                   </button>
                 </div>
@@ -230,8 +403,9 @@ export function CopilotDock({ tucked, tab }: CopilotDockProps) {
                 {feedback.text}
               </p>
             )}
-            <p className="copilot-badge">
-              <Sparkles size={12} aria-hidden="true" /> API Gemini prête à configurer dans Réglages · désactivée
+            <p className={`copilot-badge${usesGemini ? ' copilot-badge--on' : ''}`}>
+              <Sparkles size={12} aria-hidden="true" />
+              {usesGemini ? 'Gemini actif · seule la phrase est envoyée' : gemini.apiKey ? 'Hors ligne : parseur local' : 'API Gemini à configurer dans Réglages'}
             </p>
           </div>
         </section>

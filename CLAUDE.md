@@ -37,7 +37,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
 ## 3. Sécurité & garde-fous (« Jarvis bridé »)
 
 - **Zéro OpenAI :** aucune dépendance, SDK, endpoint ou référence à OpenAI dans le code, la config ou les dépendances.
-- **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données. La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
+- **Souveraineté locale :** toutes les données restent dans IndexedDB, sur l'appareil. Aucun appel réseau vers un serveur de données, à une seule exception, décidée par l'utilisateur en V7 (voir « Copilote IA » ci-dessous). La sauvegarde et la restauration passent uniquement par un export / import JSON manuel (`src/views/SettingsView.tsx`). L'app demande le stockage persistant (`navigator.storage.persist()`).
 - **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` au format 6, signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
 - **Exports CSV (V6) :** UTF-8 avec BOM écrit `'﻿'` (jamais en caractère littéral), séparateur `;`, virgule décimale, fins de ligne CRLF ; toute cellule texte commençant par `= + - @` est neutralisée (injection de formule).
 - **Copilote en lecture seule (`src/copilot/`, V5) :**
@@ -47,7 +47,13 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - `src/copilot/analyzer.ts` (V5) ne lit **que** `readonly-adapter.ts` (jamais `src/db/`), n'écrit rien et ne fait aucun appel réseau : moteur local et déterministe (surcharge progressive, stagnation, alerte de fatigue > 80 %). L'endpoint externe (`COPILOT_ENGINE.remoteEndpoint`) est désactivé par défaut.
   - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
   - Interface (V6.1) : bouton flottant Liquid Glass 52 px en bas à droite (`CopilotDock.tsx`), rangé en languette au défilement vers le bas (zone de toucher ≥ 48 px), panneau qui s'ouvre vers le haut sans couvrir la pilule de navigation.
-  - Saisie en langage naturel : parseur **local** `src/copilot/nlParser.ts` (« 3x10 développé couché 75kg »), qui propose ; les séries ne sont ajoutées qu'après « Ajouter ». L'API Gemini est annoncée (`COPILOT_ENGINE.plannedRemoteProvider`) mais **désactivée** : aucune clé, aucun appel. L'activer enverrait du texte à un service externe, ce qui exige une décision explicite de l'utilisateur et une mise à jour de cette règle.
+  - Saisie en langage naturel : parseur **local** `src/copilot/nlParser.ts` (« 3x10 développé couché 75kg », plusieurs exercices, « hier »), toujours disponible hors ligne.
+- **Copilote IA Google Gemini (V7, opt-in) :**
+  - Seul `src/copilot/gemini-parser.ts` peut accéder au réseau, et uniquement à `https://generativelanguage.googleapis.com` (API REST officielle, JSON structuré). Aucun autre fichier de l'app ne fait d'appel réseau (vérifié par les tests).
+  - Actif seulement si l'utilisateur a enregistré **sa propre clé** Google AI Studio dans Réglages. Clé stockée uniquement dans le `localStorage` de l'appareil (`src/geminiConfig.ts`) : jamais dans le code, jamais dans IndexedDB, donc jamais dans les sauvegardes. Elle part dans l'en-tête `x-goog-api-key`, jamais dans l'URL.
+  - Données envoyées : la phrase saisie et la liste des exercices (identifiant, nom, modalité, synonymes). Ni historique, ni poids de corps, ni autre donnée.
+  - Gemini ne renvoie que des propositions (`ParsedWorkoutAction[]`) validées et bornées ; rien n'est écrit avant « Valider et enregistrer ». Hors ligne, sans clé ou en cas d'échec : parseur local, sans erreur bloquante.
+- **Carnet (V7) :** une séance passée se consigne sans chrono (`logPastWorkout`) ; ses séries sont validées et datées, le poids de corps retenu est la dernière mesure à cette date.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
 ## 4. Architecture
@@ -87,4 +93,4 @@ src/
 
 On ne commence une version qu'une fois la précédente stable et testée.
 
-**État :** V1 à V6.1 livrées (v6.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V7 livrées (v7.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

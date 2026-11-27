@@ -1,6 +1,7 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
+import { BookOpen, Dumbbell, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
+import type { PastWorkoutDraft } from './types/workout';
 import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
 import { CopilotDock } from './components/CopilotDock';
@@ -10,13 +11,13 @@ import { AnatomyView } from './views/AnatomyView';
 import { ProgressionView } from './views/ProgressionView';
 import { SettingsView } from './views/SettingsView';
 
-type Tab = 'workout' | 'anatomy' | 'progression' | 'history' | 'settings';
+type Tab = 'workout' | 'anatomy' | 'progression' | 'journal' | 'settings';
 
 const TABS: ReadonlyArray<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: 'workout', label: 'Séance', Icon: Dumbbell },
   { id: 'anatomy', label: 'Anatomie', Icon: PersonStanding },
   { id: 'progression', label: 'Progression', Icon: TrendingUp },
-  { id: 'history', label: 'Historique', Icon: History },
+  { id: 'journal', label: 'Carnet', Icon: BookOpen },
   { id: 'settings', label: 'Réglages', Icon: SettingsIcon },
 ];
 
@@ -60,6 +61,8 @@ export default function App() {
   const settings = useLiveQuery(getSettings, []) ?? DEFAULT_SETTINGS;
   const hasActiveWorkout = useLiveQuery(async () => Boolean(await getActiveWorkout()), []) ?? false;
   const [minimized, setMinimized] = useScrollMinimize(tab);
+  const [pastDraft, setPastDraft] = useState<PastWorkoutDraft | null>(null);
+  const clearPastDraft = useCallback(() => setPastDraft(null), []);
 
   useEffect(() => {
     void syncSeedExercises().then(() => syncSeedTemplates());
@@ -81,13 +84,22 @@ export default function App() {
         {tab === 'workout' && <WorkoutActiveView settings={settings} />}
         {tab === 'anatomy' && <AnatomyView />}
         {tab === 'progression' && <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />}
-        {tab === 'history' && <HistoryView onStartWorkout={() => selectTab('workout')} />}
+        {tab === 'journal' && (
+          <HistoryView onStartWorkout={() => selectTab('workout')} pastDraft={pastDraft} onPastDraftConsumed={clearPastDraft} />
+        )}
         {tab === 'settings' && <SettingsView settings={settings} />}
       </main>
 
       <RestTimer vibration={settings.vibration} sound={settings.sound} />
 
-      <CopilotDock tucked={minimized} tab={tab} />
+      <CopilotDock
+        tucked={minimized}
+        tab={tab}
+        onEditPastSession={(draft) => {
+          setPastDraft(draft);
+          selectTab('journal');
+        }}
+      />
 
       <div className="scroll-edge" aria-hidden="true" />
 
