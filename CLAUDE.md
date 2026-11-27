@@ -55,6 +55,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - `src/copilot/analyzer.ts` (V5) ne lit **que** `readonly-adapter.ts` (jamais `src/db/`), n'écrit rien et ne fait aucun appel réseau : moteur local et déterministe (surcharge progressive, stagnation, alerte de fatigue > 80 %). L'endpoint externe (`COPILOT_ENGINE.remoteEndpoint`) est désactivé par défaut.
   - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
   - Interface (V7.1) : bouton flottant Liquid Glass 52 px en bas à droite (`CopilotDock.tsx`), rangé en languette au défilement vers le bas (zone de toucher ≥ 48 px). Au toucher, un point lumineux apparaît en haut au centre (`env(safe-area-inset-top) + 12px`, indépendant de toute caméra ou Dynamic Island) et s'étire en barre Liquid Glass (courbe `cubic-bezier(0.22, 1, 0.36, 1)`, liseré titane, pulsation pendant la dictée), carte d'alertes et d'aperçu en dessous ; rien de tout cela avec Reduce Motion.
+  - Dictée (V8.1.1, `src/dictation.ts`) : le bouton d'invocation ouvre la barre ET lance la reconnaissance vocale (`fr-FR`, résultats provisoires) dans le même `onClick` (activation utilisateur exigée par Android / iOS). Liseré pulsant et micro animé pendant l'écoute, transcription écrite en direct dans le champ. Micro refusé, API absente ou rien entendu : repli silencieux sur le focus du champ texte, sans erreur ; après un refus, plus d'écoute automatique pendant la session. Le bouton micro coupe ou relance l'écoute ; fermer la barre l'arrête. La transcription n'est jamais exécutée seule : « Analyser » puis « Valider et enregistrer » restent obligatoires.
   - Saisie en langage naturel : parseur **local** `src/copilot/nlParser.ts` (« 3x10 développé couché 75kg », plusieurs exercices, « hier »), toujours disponible hors ligne.
 - **Copilote IA Google Gemini (V7, opt-in) :**
   - Seul `src/copilot/gemini-parser.ts` peut accéder au réseau, et uniquement à `https://generativelanguage.googleapis.com` (API REST officielle, JSON structuré). Aucun autre fichier de l'app ne fait d'appel réseau (vérifié par les tests).
@@ -114,5 +115,6 @@ On ne commence une version qu'une fois la précédente stable et testée.
 - **V7 / V7.1 :** copilote Gemini opt-in, créateur de modèles, Carnet rétroactif, circuits, déploiement GitHub Pages.
 - **V8 :** navigation à 5 onglets, Parcours (carte sombre, tracé, course GPS), outils terrain, édition du Carnet, records chronos et cycle.
 - **V8.1 :** centrage GPS automatique, Mode Poche OLED, télémétrie et synthèse de course (tracé coloré, vitesse / temps).
+- **V8.1.1 :** écoute vocale lancée dès l'ouverture du copilote.
 
-**État :** V1 à V8.1 livrées (v8.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V8.1.1 livrées (v8.1.1). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

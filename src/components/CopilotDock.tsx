@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { classifySpeechError, getSpeechRecognition, joinTranscript, type SpeechRecognitionLike } from '../dictation';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUp, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
 import { addSet, getActiveWorkout, getSetsForWorkout, logPastWorkout, startWorkout, updateSet } from '../db/database';
@@ -52,48 +53,65 @@ function useDecisions(scope: string) {
 
 // ───────────────────────────── Dictée (Web Speech API) ─────────────────────────────
 
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+const SpeechRecognitionImpl = getSpeechRecognition();
+/** Micro refusé pendant cette session : plus d'écoute automatique (le bouton micro reste). */
+let micDenied = false;
 
-const SpeechRecognitionImpl: SpeechRecognitionCtor | undefined =
-  typeof window === 'undefined'
-    ? undefined
-    : ((window as unknown as { SpeechRecognition?: SpeechRecognitionCtor; webkitSpeechRecognition?: SpeechRecognitionCtor })
-        .SpeechRecognition ??
-      (window as unknown as { webkitSpeechRecognition?: SpeechRecognitionCtor }).webkitSpeechRecognition);
-
-/** Dictée en français si le navigateur la propose (sinon : micro du clavier, ex. Gboard). */
-function useDictation(onText: (text: string) => void) {
+/**
+ * Dictée en français si le navigateur la propose (sinon : micro du clavier, ex. Gboard).
+ * `start()` est synchrone : à appeler directement dans le gestionnaire du toucher.
+ * `onFallback` est appelé quand l'écoute échoue ou s'achève sans rien entendre.
+ */
+function useDictation(onText: (text: string) => void, onFallback: () => void) {
   const [listening, setListening] = useState(false);
   const recognition = useRef<SpeechRecognitionLike | null>(null);
-  useEffect(() => () => recognition.current?.stop(), []);
-  if (!SpeechRecognitionImpl) return { supported: false, listening: false, toggle: () => undefined };
-  const toggle = () => {
-    if (listening) {
-      recognition.current?.stop();
-      return;
-    }
-    const r = new SpeechRecognitionImpl!();
-    r.lang = 'fr-FR';
-    r.interimResults = true;
-    r.continuous = false;
-    r.onresult = (event) => onText(Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' '));
-    r.onend = () => setListening(false);
-    r.onerror = () => setListening(false);
-    recognition.current = r;
-    setListening(true);
-    r.start();
+  const callbacks = useRef({ onText, onFallback });
+  callbacks.current = { onText, onFallback };
+  useEffect(() => () => recognition.current?.abort?.(), []);
+
+  const stop = () => {
+    recognition.current?.stop();
   };
-  return { supported: true, listening, toggle };
+
+  /** Lance l'écoute ; renvoie `false` si elle n'a pas pu démarrer. */
+  const start = (): boolean => {
+    if (!SpeechRecognitionImpl) return false;
+    recognition.current?.abort?.();
+    let heard = false;
+    try {
+      const r = new SpeechRecognitionImpl();
+      r.lang = 'fr-FR';
+      r.interimResults = true;
+      r.continuous = false;
+      r.onresult = (event) => {
+        heard = true;
+        callbacks.current.onText(joinTranscript(event.results));
+      };
+      r.onerror = (event) => {
+        if (classifySpeechError(event.error) === 'denied') micDenied = true;
+      };
+      r.onend = () => {
+        if (recognition.current === r) recognition.current = null;
+        setListening(false);
+        if (!heard) callbacks.current.onFallback();
+      };
+      recognition.current = r;
+      r.start();
+      setListening(true);
+      return true;
+    } catch {
+      recognition.current = null;
+      setListening(false);
+      return false;
+    }
+  };
+
+  const toggle = () => {
+    if (listening) stop();
+    else if (!start()) onFallback();
+  };
+
+  return { supported: Boolean(SpeechRecognitionImpl), listening, start, stop, toggle };
 }
 
 // ───────────────────────────── Prévisualisation éditable ─────────────────────────────
@@ -117,6 +135,8 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const fabRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [focusTick, setFocusTick] = useState(0);
   const gemini = useGeminiConfig();
   const online = useOnline();
 
@@ -147,10 +167,34 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
   const [result, setResult] = useState<InterpretResult | null>(null);
   const [actions, setActions] = useState<ParsedWorkoutAction[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const dictation = useDictation(setText);
+  const dictation = useDictation(
+    (heard) => {
+      setText(heard);
+      reset();
+    },
+    () => setFocusTick((n) => n + 1), // repli silencieux : saisie au clavier
+  );
   const usesGemini = Boolean(gemini.apiKey) && online;
 
   useEffect(() => setOpen(false), [tab]);
+  // Fermeture : l'écoute s'arrête avec la barre.
+  useEffect(() => {
+    if (!open) dictation.stop();
+  }, [open]); // seule la fermeture compte
+  useEffect(() => {
+    if (open && focusTick > 0) inputRef.current?.focus();
+  }, [open, focusTick]);
+
+  /** Bouton d'invocation : ouvre la barre ET lance l'écoute dans le même geste (activation utilisateur). */
+  function toggleOpen() {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+    const listening = !micDenied && dictation.start();
+    if (!listening) setFocusTick((n) => n + 1);
+  }
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -253,13 +297,14 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
             <form className="copilot-island" onSubmit={(e) => void analyse(e)}>
               <Sparkles size={18} className="copilot-island-icon" aria-hidden="true" />
               <input
+                ref={inputRef}
                 type="text"
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value);
                   reset();
                 }}
-                placeholder={NL_EXAMPLE}
+                placeholder={dictation.listening ? 'Je vous écoute…' : NL_EXAMPLE}
                 aria-label="Décrire des séries en langage naturel (dictée possible)"
                 enterKeyHint="send"
                 autoComplete="off"
@@ -415,7 +460,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={open ? 'Fermer le copilote' : `Ouvrir le copilote${pending > 0 ? ` (${pending} recommandation${pending > 1 ? 's' : ''})` : ''}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleOpen}
       >
         {open ? <X size={22} /> : <Sparkles size={22} />}
         {!open && pending > 0 && <span className="copilot-fab-badge num">{pending}</span>}

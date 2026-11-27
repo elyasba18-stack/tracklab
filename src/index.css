@@ -1938,9 +1938,13 @@ button.list-row:active {
 }
 
 /* En écoute vocale ou en analyse : liseré plus présent, pulsation lente. */
+/* Écoute ou analyse : la pulsation s'enchaîne APRÈS l'ouverture point → barre (V8.1.1 :
+   l'écoute démarre dès l'ouverture). */
 .copilot-top--listening .copilot-island,
 .copilot-top--busy .copilot-island {
-  animation: island-glow 1.6s ease-in-out infinite alternate;
+  animation:
+    island-open 560ms var(--island-ease) both,
+    island-glow 1.6s ease-in-out 560ms infinite alternate;
 }
 
 @keyframes island-glow {
@@ -2244,6 +2248,24 @@ button.list-row:active {
 .copilot-mic--on {
   background: var(--red);
   color: #fff;
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+/* Micro actif : anneau qui respire (supprimé avec Reduce Motion). */
+@keyframes mic-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(255, 59, 48, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-mic--on {
+    animation: none;
+  }
 }
 
 .copilot-badge--on {
