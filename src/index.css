@@ -19,11 +19,13 @@
   --text-3: #48484a;
 
   /* Accents (sens fixe) */
-  --blue: #007aff; /* actions */
+  --accent: #e5e5ea; /* titane glacé : actions primaires (texte noir) */
+  --on-accent: #000000;
+  --steel: #8e9bae; /* bleu-gris acier : courbes, icônes, états secondaires */
   --green: #34c759; /* série validée / PR */
   --orange: #ff9500; /* minuteur actif / alerte */
   --red: #ff3b30; /* suppression / échec */
-  --blue-tint: rgba(0, 122, 255, 0.16);
+  --steel-tint: rgba(142, 155, 174, 0.16);
   --orange-tint: rgba(255, 149, 0, 0.16);
   --red-tint: rgba(255, 59, 48, 0.16);
 
@@ -43,6 +45,13 @@
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --tabbar-h: 64px;
+  --tabbar-pad: 6px;
+  --tabbar-mini: 56px;
+  --nav-gap: 12px;
+  /* Hauteur occupée par la navigation : pilule complète ou minimisée. */
+  --nav-offset: calc(var(--tabbar-h) + var(--nav-gap) + var(--safe-b));
+  --nav-dur: 320ms;
+  --nav-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --rest-h: 0px;
 
   /* Mouvement : retour tactile uniquement, jamais lent */
@@ -100,7 +109,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -120,7 +129,7 @@ p {
 }
 
 .accent {
-  color: var(--blue);
+  color: var(--steel);
 }
 
 .error {
@@ -132,6 +141,11 @@ p {
   min-height: 100dvh;
 }
 
+/* Pilule minimisée : le minuteur redescend au-dessus de la mini-pilule. */
+.app--nav-minimized {
+  --nav-offset: calc(var(--tabbar-mini) + var(--nav-gap) + var(--safe-b));
+}
+
 .app:has(.rest-timer) {
   --rest-h: 80px;
 }
@@ -141,7 +155,7 @@ p {
   max-width: 720px;
   margin: 0 auto;
   padding: calc(var(--safe-t) + 16px) var(--gutter)
-    calc(var(--tabbar-h) + var(--safe-b) + var(--rest-h) + 24px);
+    calc(var(--tabbar-h) + var(--nav-gap) + var(--safe-b) + var(--rest-h) + 24px);
 }
 
 .view {
@@ -322,8 +336,8 @@ button.list-row:active {
 }
 
 .btn-primary {
-  background: var(--blue);
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .btn-success {
@@ -332,8 +346,8 @@ button.list-row:active {
 }
 
 .btn-tinted {
-  background: var(--blue-tint);
-  color: var(--blue);
+  background: var(--steel-tint);
+  color: var(--steel);
 }
 
 .btn-ghost {
@@ -551,7 +565,7 @@ button.list-row:active {
 
 .stepper-input:focus {
   outline: none;
-  color: var(--blue);
+  color: var(--steel);
 }
 
 .stepper-unit {
@@ -568,7 +582,8 @@ button.list-row:active {
   z-index: 19;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px);
+  bottom: calc(var(--nav-offset) + 8px);
+  transition: bottom var(--nav-dur) var(--nav-ease);
   max-width: 696px;
   margin: 0 auto;
   display: flex;
@@ -934,8 +949,8 @@ button.list-row:active {
 }
 
 .icon-btn--active {
-  background: var(--blue-tint);
-  color: var(--blue);
+  background: var(--steel-tint);
+  color: var(--steel);
 }
 
 .chip--filter {
@@ -1152,7 +1167,7 @@ button.list-row:active {
   padding: 0 var(--gutter) 4px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--blue);
+  color: var(--steel);
 }
 
 .set-row--pending .set-summary {
@@ -1247,50 +1262,313 @@ button.list-row:active {
   min-width: 0;
 }
 
-/* ───────────── Barre d'onglets (seule couche en verre : elle recouvre le contenu) ───────────── */
-.tabbar {
+.rpe-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rpe-label {
+  flex: none;
+  width: 48px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+.set-rpe {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* ───────────── Copilote « Jarvis bridé » (V5) ───────────── */
+.copilot-card {
+  padding: 12px var(--gutter) var(--gutter);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-color: rgba(142, 155, 174, 0.28);
+}
+
+.copilot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -8px;
+}
+
+.copilot-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--steel);
+}
+
+.copilot-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.copilot-message {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.copilot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.btn-compact {
+  min-height: var(--touch);
+  padding: 0 16px;
+  font-size: 15px;
+}
+
+.copilot-applied {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--touch);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--green);
+}
+
+.copilot-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 var(--gutter) var(--gutter);
+  padding: 12px 14px;
+  border-radius: var(--radius-m);
+  background: var(--orange-tint);
+  border: 1px solid rgba(255, 149, 0, 0.3);
+}
+
+.copilot-inline .copilot-eyebrow {
+  color: var(--orange);
+}
+
+.copilot-inline .copilot-message {
+  color: var(--text);
+}
+
+.fatigue-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 149, 0, 0.5);
+  color: var(--orange);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ───────────── Navigation flottante « Liquid Glass » (V5) ─────────────
+   Seule couche en verre de l'app : elle flotte au-dessus du contenu (couche fonctionnelle).
+   Deux états, animés uniquement en transform / opacity :
+   - pilule complète (5 onglets, indicateur interne glissant) ;
+   - pilule minimisée (onglet actif seul) pendant un défilement vers le bas. */
+.glass {
+  background: rgba(28, 28, 30, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08); /* reflet spéculaire */
+}
+
+/* Effet de bord de défilement : le contenu s'estompe sous la pilule au lieu d'un fond plein. */
+.scroll-edge {
+  position: fixed;
+  z-index: 18;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--nav-offset) + 24px);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.6) 45%, transparent 100%);
+  pointer-events: none;
+  transition: opacity var(--nav-dur) var(--nav-ease);
+}
+
+.app--nav-minimized .scroll-edge {
+  opacity: 0.55;
+}
+
+.tabbar-dock {
   position: fixed;
   z-index: 20;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: calc(var(--nav-gap) + var(--safe-b));
+  height: var(--tabbar-h);
   display: flex;
-  justify-content: space-around;
-  padding: 6px 8px calc(6px + var(--safe-b));
-  background: rgba(0, 0, 0, 0.72);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-top: var(--border);
+  justify-content: center;
+  pointer-events: none; /* seules les pilules captent le toucher */
+}
+
+.tabbar {
+  position: relative;
+  display: flex;
+  width: min(calc(100% - 24px), 440px);
+  height: var(--tabbar-h);
+  padding: var(--tabbar-pad);
+  border-radius: var(--radius-pill);
+  pointer-events: auto;
+  transform-origin: 50% 100%;
+  transition:
+    transform var(--nav-dur) var(--nav-ease),
+    opacity var(--nav-dur) var(--nav-ease);
+}
+
+.tabbar-indicator {
+  position: absolute;
+  top: var(--tabbar-pad);
+  bottom: var(--tabbar-pad);
+  left: var(--tabbar-pad);
+  width: calc((100% - 2 * var(--tabbar-pad)) / var(--tab-count));
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
+  transform: translateX(calc(100% * var(--tab-index)));
+  transition: transform 420ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .tab {
   position: relative;
+  z-index: 1;
   flex: 1;
-  max-width: 160px;
-  min-height: 52px;
+  min-width: var(--touch);
+  min-height: var(--touch);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
+  border-radius: var(--radius-pill);
   color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
-  transition: transform var(--dur) var(--ease);
+  transition:
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
 }
 
+.tab-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* Onglet actif : monochrome (HIG : pas d'accent coloré sur les libellés de barre). */
 .tab[aria-current='page'] {
-  color: var(--blue);
+  color: var(--text);
 }
 
 .tab-dot {
   position: absolute;
-  top: 6px;
-  left: calc(50% + 10px);
+  top: 5px;
+  left: calc(50% + 9px);
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--orange);
+  box-shadow: 0 0 0 2px rgba(28, 28, 30, 0.9);
+}
+
+.tab-dot--mini {
+  top: 10px;
+  left: auto;
+  right: 10px;
+}
+
+.tabbar-mini {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: var(--tabbar-mini);
+  height: var(--tabbar-mini);
+  margin-left: calc(var(--tabbar-mini) / -2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(12px) scale(0.6);
+  transition:
+    transform var(--nav-dur) var(--nav-ease),
+    opacity var(--nav-dur) var(--nav-ease);
+}
+
+/* État minimisé : la pilule complète se rétracte, la mini-pilule prend le relais. */
+.app--nav-minimized .tabbar {
+  opacity: 0;
+  transform: translateY(calc(100% + var(--nav-gap))) scale(0.92);
+  pointer-events: none;
+}
+
+.app--nav-minimized .tabbar-mini {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.tab:active,
+.tabbar-mini:active {
+  transform: scale(0.94);
+}
+
+/* Accessibilité (liquid-glass.md › Review checklist, point 5) */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: #1c1c1e;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .glass {
+    background: #1c1c1e;
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+
+  .tabbar-indicator {
+    background: rgba(255, 255, 255, 0.24);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabbar,
+  .tabbar-mini {
+    transition: opacity 120ms linear;
+  }
+
+  .app--nav-minimized .tabbar,
+  .tabbar-mini {
+    transform: none;
+  }
+
+  .tabbar-indicator {
+    transition: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

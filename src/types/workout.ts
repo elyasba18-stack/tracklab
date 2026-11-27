@@ -91,13 +91,15 @@ export interface WorkoutSet {
   distanceMeters: number | null;
   /** Poids de corps au moment de la validation (`bodyweight`), sinon `null`. */
   bodyweightKg: number | null;
+  /** Effort perçu (RPE 6 à 10, V5), `null` si non renseigné. */
+  rpe: number | null;
   completed: boolean;
   completedAt: number | null;
 }
 
 /** Champs modifiables d'une série depuis l'UI. */
 export type SetPatch = Partial<
-  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'completed'>
+  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'rpe' | 'completed'>
 >;
 export type SetValues = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'>;
 
@@ -155,9 +157,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 4 as const;
+export const EXPORT_SCHEMA_VERSION = 5 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5];
 
 export interface ExportPayload {
   app: 'TrackLab';

@@ -6,6 +6,7 @@ import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
+import { COPILOT_ENGINE } from '../copilot/analyzer';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
 
@@ -235,6 +236,16 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
               <span className="list-row-title">Version</span>
             </span>
             <span className="list-row-value num">v{version}</span>
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Copilote d'analyse</span>
+              <span className="list-row-sub">
+                {COPILOT_ENGINE.mode === 'local' ? 'Moteur local, hors ligne' : 'Moteur distant'} · endpoint externe{' '}
+                {COPILOT_ENGINE.remoteEnabled ? 'activé' : 'désactivé'}
+              </span>
+            </span>
+            <span className="list-row-value">Lecture seule</span>
           </li>
           <li className="list-row list-row--static">
             <span className="list-row-main">

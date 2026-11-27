@@ -5,8 +5,8 @@
  *  - n'importer depuis ../db/database QUE des fonctions de lecture préfixées `get*` ;
  *  - ne jamais importer `db`, `dexie`, ni aucune fonction d'écriture / suppression ;
  *  - toute donnée exposée est gelée (Object.freeze) et typée Readonly ;
- *  - le copilote ne produit que des suggestions, appliquées uniquement après
- *    validation manuelle de l'utilisateur dans l'UI.
+ *  - le copilote ne produit que des suggestions (src/copilot/analyzer.ts), appliquées
+ *    uniquement après validation manuelle de l'utilisateur dans l'UI.
  */
 import {
   getBodyMetrics,
@@ -66,6 +66,8 @@ export interface CopilotReadonlyAdapter {
   readonly listTemplates: () => Promise<ReadonlyArray<ReadonlyTemplate>>;
   /** V4 — séries validées d'un exercice avec leur charge effective (PDC + lest) ou leur chrono. */
   readonly getHybridPerformance: (exerciseId: string) => Promise<FrozenList<HybridSetView>>;
+  /** V5 — poids de corps utilisé pour la charge effective (dernière mesure, sinon réglage). */
+  readonly getEffectiveBodyweight: () => Promise<number>;
 }
 
 export interface ReadonlyTemplate extends Readonly<Omit<WorkoutTemplate, 'items'>> {
@@ -103,15 +105,6 @@ async function contextFor(exerciseId: string) {
   };
 }
 
-/** Une suggestion n'est jamais appliquée automatiquement. */
-export interface CopilotSuggestion {
-  readonly id: string;
-  readonly kind: 'progressive-overload' | 'stagnation';
-  readonly exerciseId: string;
-  readonly message: string;
-  readonly requiresHumanApproval: true;
-}
-
 function freezeList<T extends object>(items: readonly T[]): FrozenList<T> {
   return Object.freeze(items.map((item) => Object.freeze({ ...item })));
 }
@@ -147,6 +140,7 @@ export const copilotReadonlyAdapter: CopilotReadonlyAdapter = Object.freeze({
   getBodyweightTrend: async () => freezeList(rollingAverage(await getBodyMetrics())),
   listTemplates: async () =>
     Object.freeze((await getTemplates()).map((t) => Object.freeze({ ...t, items: freezeList(t.items) }))),
+  getEffectiveBodyweight: () => getEffectiveBodyweight(),
   getHybridPerformance: async (exerciseId: string) => {
     const { mode, bodyweightKg, sessions } = await contextFor(exerciseId);
     return freezeList(

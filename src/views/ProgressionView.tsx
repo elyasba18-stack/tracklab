@@ -29,7 +29,8 @@ import {
 import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 
-const COLORS = { blue: '#007AFF', green: '#34C759', grey: '#8E8E93' } as const;
+/** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
+const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
 
 const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const shortDateUtc = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -166,7 +167,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
             ariaLabel="Courbe du poids de corps"
             series={[
               { id: 'daily', points: visible.map((p) => ({ x: p.day, y: p.weightKg })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
-              { id: 'average', points: visible.map((p) => ({ x: p.day, y: p.average })), color: COLORS.blue, strokeWidth: 2.5 },
+              { id: 'average', points: visible.map((p) => ({ x: p.day, y: p.average })), color: COLORS.steel, strokeWidth: 2.5 },
             ]}
             interactiveSeriesId="average"
             target={targetKg !== null ? { y: targetKg, color: COLORS.green, label: 'Objectif' } : null}
@@ -179,7 +180,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
               Mesures
             </li>
             <li>
-              <span className="legend-line legend-line--thick" style={{ background: COLORS.blue }} />
+              <span className="legend-line legend-line--thick" style={{ background: COLORS.steel }} />
               Moyenne 7 j
             </li>
             {targetKg !== null && (
@@ -325,7 +326,7 @@ function PerformanceSection() {
         )}
         <ProgressChart
           ariaLabel={`Progression ${METRICS[activeMetric].label}`}
-          series={[{ id: activeMetric, points: chartPoints, color: COLORS.blue, strokeWidth: 2.5, showDots: true }]}
+          series={[{ id: activeMetric, points: chartPoints, color: COLORS.steel, strokeWidth: 2.5, showDots: true }]}
           formatY={METRICS[activeMetric].format}
           formatX={(x) => shortDate.format(x)}
         />

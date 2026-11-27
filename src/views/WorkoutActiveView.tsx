@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Flag, Play, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Flag, Play, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import {
   addExercise,
   addSet,
@@ -51,6 +51,13 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
+import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
+import {
+  buildSessionSuggestions,
+  buildTemplateWarnings,
+  planSuggestion,
+  type CopilotSuggestion,
+} from '../copilot/analyzer';
 
 const EMPTY_SETS: WorkoutSet[] = [];
 
@@ -77,29 +84,72 @@ function formatTarget(item: TemplateItem): string {
 
 // ───────────────────────────── Choix du modèle ─────────────────────────────
 
-function TemplateRow({ template, onStart }: { template: WorkoutTemplate; onStart: () => void }) {
+interface TemplateRowProps {
+  template: WorkoutTemplate;
+  warning: CopilotSuggestion | undefined;
+  alternativeName: string | undefined;
+  onStart: (templateId: string) => void;
+}
+
+function TemplateRow({ template, warning, alternativeName, onStart }: TemplateRowProps) {
   const confirm = useTwoStepConfirm();
+  const [warningOpen, setWarningOpen] = useState(false);
   return (
-    <li className="template-row">
-      <button type="button" className="list-row" onClick={onStart}>
-        <span className="list-row-main">
-          <span className="list-row-title">{template.name}</span>
-          <span className="list-row-sub num">
-            {template.estimatedMinutes} min · {template.items.length} exercice{template.items.length > 1 ? 's' : ''}
-            {template.isCustom ? ' · personnel' : ''}
-          </span>
-        </span>
-        <Play size={18} className="accent" aria-hidden="true" />
-      </button>
-      {template.isCustom && (
+    <li className="template-item">
+      <div className="template-row">
         <button
           type="button"
-          className={`icon-btn ${confirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
-          onClick={() => confirm.trigger(() => void deleteTemplate(template.id))}
-          aria-label={confirm.armed ? 'Confirmer la suppression' : `Supprimer le modèle ${template.name}`}
+          className="list-row"
+          aria-expanded={warning ? warningOpen : undefined}
+          onClick={() => (warning ? setWarningOpen((open) => !open) : onStart(template.id))}
         >
-          <Trash2 size={18} />
+          <span className="list-row-main">
+            <span className="list-row-title">{template.name}</span>
+            <span className="list-row-sub num">
+              {template.estimatedMinutes} min · {template.items.length} exercice{template.items.length > 1 ? 's' : ''}
+              {template.isCustom ? ' · personnel' : ''}
+            </span>
+          </span>
+          {warning ? (
+            <span className="fatigue-badge" aria-label="Alerte de fatigue">
+              <AlertTriangle size={14} aria-hidden="true" />
+              Fatigue
+            </span>
+          ) : (
+            <Play size={18} className="accent" aria-hidden="true" />
+          )}
         </button>
+        {template.isCustom && (
+          <button
+            type="button"
+            className={`icon-btn ${confirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
+            onClick={() => confirm.trigger(() => void deleteTemplate(template.id))}
+            aria-label={confirm.armed ? 'Confirmer la suppression' : `Supprimer le modèle ${template.name}`}
+          >
+            <Trash2 size={18} />
+          </button>
+        )}
+      </div>
+      {warning && warningOpen && (
+        <div className="copilot-inline" role="alert">
+          <p className="copilot-eyebrow">
+            <Sparkles size={13} aria-hidden="true" /> Copilote · local
+          </p>
+          <p className="copilot-message">{warning.message}</p>
+          <div className="copilot-actions">
+            {warning.alternativeTemplateId && alternativeName && (
+              <button type="button" className="btn btn-primary btn-compact" onClick={() => onStart(warning.alternativeTemplateId!)}>
+                Démarrer « {alternativeName} »
+              </button>
+            )}
+            <button type="button" className="btn btn-warn btn-compact" onClick={() => onStart(template.id)}>
+              Démarrer quand même
+            </button>
+            <button type="button" className="btn btn-ghost btn-compact" onClick={() => setWarningOpen(false)}>
+              Annuler
+            </button>
+          </div>
+        </div>
       )}
     </li>
   );
@@ -107,6 +157,7 @@ function TemplateRow({ template, onStart }: { template: WorkoutTemplate; onStart
 
 function StartScreen() {
   const templates = useLiveQuery(getTemplates, []);
+  const warnings = useLiveQuery(() => buildTemplateWarnings(copilotReadonlyAdapter), []);
   const [environment, setEnvironment] = useState<TemplateEnvironment | null>(null);
   const visible = (templates ?? []).filter((t) => environment === null || t.environment === environment);
 
@@ -135,7 +186,13 @@ function StartScreen() {
         </div>
         <ul className="panel list">
           {visible.map((t) => (
-            <TemplateRow key={t.id} template={t} onStart={() => void startWorkoutFromTemplate(t.id)} />
+            <TemplateRow
+              key={t.id}
+              template={t}
+              warning={warnings?.get(t.id)}
+              alternativeName={templates?.find((other) => other.id === warnings?.get(t.id)?.alternativeTemplateId)?.name}
+              onStart={(id) => void startWorkoutFromTemplate(id)}
+            />
           ))}
           {templates && visible.length === 0 && <li className="list-empty muted">Aucun modèle pour cet environnement.</li>}
         </ul>
@@ -145,6 +202,75 @@ function StartScreen() {
         </p>
       </div>
     </section>
+  );
+}
+
+// ───────────────────────────── Copilote (validation humaine) ─────────────────────────────
+
+type CopilotDecision = 'applied' | 'dismissed';
+const decisionKey = (workoutId: string) => `tracklab.copilot.${workoutId}`;
+
+function readDecisions(workoutId: string): Record<string, CopilotDecision> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(decisionKey(workoutId)) ?? '{}');
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, CopilotDecision>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Décisions de l'utilisateur par suggestion, mémorisées pour la séance en cours. */
+function useCopilotDecisions(workoutId: string | undefined) {
+  const [decisions, setDecisions] = useState<Record<string, CopilotDecision>>({});
+  useEffect(() => setDecisions(workoutId ? readDecisions(workoutId) : {}), [workoutId]);
+  const decide = (id: string, decision: CopilotDecision) => {
+    if (!workoutId) return;
+    const next = { ...readDecisions(workoutId), [id]: decision };
+    localStorage.setItem(decisionKey(workoutId), JSON.stringify(next));
+    setDecisions(next);
+  };
+  return { decisions, decide };
+}
+
+interface SuggestionCardProps {
+  item: CopilotSuggestion;
+  applied: boolean;
+  onApply: () => void;
+  onDismiss: () => void;
+}
+
+function SuggestionCard({ item, applied, onApply, onDismiss }: SuggestionCardProps) {
+  return (
+    <article className="panel copilot-card" aria-label={item.title}>
+      <div className="copilot-head">
+        <p className="copilot-eyebrow">
+          <Sparkles size={13} aria-hidden="true" /> Copilote · local
+        </p>
+        <button type="button" className="icon-btn icon-btn--plain" onClick={onDismiss} aria-label="Ignorer cette suggestion">
+          <X size={18} />
+        </button>
+      </div>
+      <h2 className="copilot-title">{item.title}</h2>
+      <p className="copilot-message num">{item.message}</p>
+      <div className="copilot-actions">
+        {applied ? (
+          <span className="copilot-applied">
+            <Check size={16} strokeWidth={3} aria-hidden="true" /> Appliqué aux séries restantes
+          </span>
+        ) : (
+          <>
+            {item.target && (
+              <button type="button" className="btn btn-primary btn-compact" onClick={onApply}>
+                Appliquer cette séance
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-compact" onClick={onDismiss}>
+              Ignorer
+            </button>
+          </>
+        )}
+      </div>
+    </article>
   );
 }
 
@@ -164,6 +290,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const finishConfirm = useTwoStepConfirm();
+  const { decisions, decide } = useCopilotDecisions(workout?.id);
   const now = useNow(1000, Boolean(workout));
   const fatigue = useMuscleFatigue();
 
@@ -202,6 +329,12 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     return result;
   }, [completedByExercise, modeOf, bodyweightKg]);
 
+  // Copilote : lecture seule via l'adaptateur ; rien n'est appliqué sans clic.
+  const suggestions = useLiveQuery(
+    async () => (groupKey ? buildSessionSuggestions(copilotReadonlyAdapter, groupKey.split('|')) : []),
+    [groupKey],
+  );
+
   if (workout === undefined) return <section className="view" />;
   if (workout === null) return <StartScreen />;
 
@@ -235,6 +368,18 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     const completed = !set.completed;
     await updateSet(set.id, { ...patch, completed });
     if (completed) startRestTimer(restFor(set.exerciseId));
+  }
+
+  /** Exécuté uniquement sur clic « Appliquer cette séance » : pré-remplit les séries non validées. */
+  async function handleApply(item: CopilotSuggestion) {
+    const plan = planSuggestion(item, sets);
+    if (plan.length > 0) {
+      for (const step of plan) await updateSet(step.setId, step.patch);
+    } else if (item.exerciseId && item.target) {
+      const last = [...sets].reverse().find((s) => s.exerciseId === item.exerciseId);
+      await addSet(workoutId, item.exerciseId, { ...(last ?? {}), ...item.target });
+    }
+    decide(item.id, 'applied');
   }
 
   async function handleFinish() {
@@ -273,6 +418,18 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
           </div>
         </div>
       </header>
+
+      {(suggestions ?? [])
+        .filter((item) => decisions[item.id] !== 'dismissed')
+        .map((item) => (
+          <SuggestionCard
+            key={item.id}
+            item={item}
+            applied={decisions[item.id] === 'applied'}
+            onApply={() => void handleApply(item)}
+            onDismiss={() => decide(item.id, 'dismissed')}
+          />
+        ))}
 
       {groups.map((group) => {
         const exercise = exerciseById.get(group.exerciseId);

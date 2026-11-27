@@ -25,8 +25,10 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - fond principal `#000000`
   - cartes `#141416` avec bordure fine `1px solid rgba(255, 255, 255, 0.08)`
   - texte `#F5F5F7` (principal) / `#8E8E93` (secondaire)
-  - accents : `#007AFF` (actions), `#34C759` (série validée / PR), `#FF9500` (minuteur actif / alerte), `#FF3B30` (suppression / échec)
+  - accents (V5, instrumentation Porsche / titane) : `#E5E5EA` titane glacé pour les actions primaires (texte `#000000`), `#8E9BAE` bleu-gris acier pour les courbes, icônes et états secondaires, `#34C759` (série validée / PR), `#FF9500` (minuteur actif / alerte), `#FF3B30` (suppression / échec)
+  - le bleu système `#007AFF` est proscrit
 - **Retenue :** un panneau unique avec séparateurs fins plutôt qu'une pile de cartes. L'effet verre (`backdrop-filter`) est réservé aux couches qui se superposent au contenu (barre d'onglets). Pas d'icône, de chiffre ou de couleur décorative.
+- **Navigation (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
 - **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
 
 ## 3. Sécurité & garde-fous (« Jarvis bridé »)
@@ -37,6 +39,8 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
   - Toutes les données exposées au copilote sont typées `Readonly<...>` et gelées (`Object.freeze`).
   - Le copilote ne fait que **proposer** (`requiresHumanApproval: true`). Toute modification de programme ou suppression de donnée exige une validation manuelle dans l'UI.
+  - `src/copilot/analyzer.ts` (V5) ne lit **que** `readonly-adapter.ts` (jamais `src/db/`), n'écrit rien et ne fait aucun appel réseau : moteur local et déterministe (surcharge progressive, stagnation, alerte de fatigue > 80 %). L'endpoint externe (`COPILOT_ENGINE.remoteEndpoint`) est désactivé par défaut.
+  - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer cette séance » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
 ## 4. Architecture
@@ -54,7 +58,7 @@ src/
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
 ├── components/        RestTimer, SetLoggerRow, ExercisePicker, MuscleMapSVG, ProgressChart (courbes SVG tactiles)
 ├── views/             WorkoutActiveView, AnatomyView, ProgressionView, HistoryView, SettingsView
-├── copilot/           [V5] adaptateur en lecture seule
+├── copilot/           Adaptateur en lecture seule + moteur d'analyse local (analyzer.ts)
 └── __tests__/         Tests unitaires
 ```
 

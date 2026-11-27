@@ -164,6 +164,8 @@ function useStopwatch(setId: string) {
 // ───────────────────────────── Ligne de série ─────────────────────────────
 
 const ADDED_WEIGHT_PRESETS = [0, 5, 10, 15] as const;
+/** Effort perçu : 6 (facile) à 10 (échec). Optionnel ; sert au copilote (surcharge progressive). */
+const RPE_VALUES = [6, 7, 8, 9, 10] as const;
 
 interface SetLoggerRowProps {
   set: WorkoutSet;
@@ -214,6 +216,7 @@ export function SetLoggerRow({
         <span className="set-index num">{index + 1}</span>
         <button type="button" className="set-summary num" onClick={() => setManualOpen(true)} aria-label={`Modifier la série ${index + 1}`}>
           {summary}
+          {set.rpe !== null && <span className="set-rpe"> · RPE {set.rpe}</span>}
         </button>
         {records && records.length > 0 && (
           <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
@@ -288,6 +291,25 @@ export function SetLoggerRow({
           </div>
           <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
         </>
+      )}
+
+      {mode !== 'timed' && (
+        <div className="rpe-row">
+          <span className="rpe-label">RPE</span>
+          <div className="segmented segmented--compact" role="group" aria-label="Effort perçu (RPE), optionnel">
+            {RPE_VALUES.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="segment num"
+                aria-pressed={set.rpe === value}
+                onClick={() => onChange({ rpe: set.rpe === value ? null : value })}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {mode === 'timed' && (

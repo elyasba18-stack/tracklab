@@ -189,14 +189,14 @@ type Rgb = readonly [number, number, number];
 const NEUTRAL: Rgb = [0x2c, 0x2c, 0x2e];
 
 /**
- * Une teinte par état : gris neutre → bleu → ambre → rouge. À l'intérieur d'un
+ * Une teinte par état : gris neutre → acier → ambre → rouge. À l'intérieur d'un
  * état, la couleur monte du sombre (mélangée au gris) vers la teinte pleine.
- * On ne mélange jamais deux teintes entre elles (bleu + ambre donneraient un
+ * On ne mélange jamais deux teintes entre elles (acier + ambre donneraient un
  * kaki terne) : les 4 états restent nets, le dégradé reste subtil.
  */
 const COLOR_BANDS: ReadonlyArray<{ max: number; color: Rgb; startMix: number }> = [
   { max: FATIGUE_THRESHOLDS.fresh, color: NEUTRAL, startMix: 1 },
-  { max: FATIGUE_THRESHOLDS.recovering, color: [0x00, 0x7a, 0xff], startMix: 0.35 },
+  { max: FATIGUE_THRESHOLDS.recovering, color: [0x8e, 0x9b, 0xae], startMix: 0.35 },
   { max: FATIGUE_THRESHOLDS.worked, color: [0xff, 0x95, 0x00], startMix: 0.55 },
   { max: 100, color: [0xff, 0x3b, 0x30], startMix: 0.75 },
 ];

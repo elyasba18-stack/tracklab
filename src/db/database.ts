@@ -125,6 +125,26 @@ export class TrackLabDB extends Dexie {
             if (w.templateId === undefined) w.templateId = null;
           });
       });
+
+    // v5 (TrackLab 5.0) : effort perçu (RPE) sur les séries, utilisé par le copilote.
+    // Schéma d'index inchangé ; champ ajouté à `null` sur les séries existantes.
+    this.version(5)
+      .stores({
+        exercises: 'id, name, category, *muscles',
+        workouts: 'id, startedAt',
+        sets: 'id, workoutId, exerciseId, completedAt',
+        settings: 'key',
+        bodyMetrics: 'id, &date',
+        templates: 'id, environment',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('sets')
+          .toCollection()
+          .modify((s: Record<string, unknown>) => {
+            if (s.rpe === undefined) s.rpe = null;
+          }),
+      );
   }
 }
 
@@ -209,6 +229,7 @@ function buildSet(workoutId: string, exerciseId: string, order: number, values: 
     durationSec: values.durationSec ?? 0,
     distanceMeters: values.distanceMeters ?? null,
     bodyweightKg: null,
+    rpe: null,
     completed: false,
     completedAt: null,
   };
@@ -741,6 +762,7 @@ function parseSet(v: unknown, i: number, modeOf: (exerciseId: string) => Trackin
     durationSec: isNumber(durationSec) ? durationSec : 0,
     distanceMeters: positiveOrNull(v.distanceMeters),
     bodyweightKg: positiveOrNull(v.bodyweightKg),
+    rpe: isNumber(v.rpe) && v.rpe >= 1 && v.rpe <= 10 ? v.rpe : null,
     completed,
     completedAt: isNumber(completedAt) ? completedAt : null,
   };
@@ -784,7 +806,7 @@ function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>):
   };
 }
 
-/** Valide un JSON importé (formats V1 à V4) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V5) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');
