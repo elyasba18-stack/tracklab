@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, Check, Flag, Play, Plus, Sparkles, Sun, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Flag, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
 import {
   addExercise,
   addSet,
@@ -53,12 +53,7 @@ import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
-import {
-  buildSessionSuggestions,
-  buildTemplateWarnings,
-  planSuggestion,
-  type CopilotSuggestion,
-} from '../copilot/analyzer';
+import { buildTemplateWarnings, type CopilotSuggestion } from '../copilot/analyzer';
 
 const EMPTY_SETS: WorkoutSet[] = [];
 
@@ -270,75 +265,6 @@ function StartScreen() {
   );
 }
 
-// ───────────────────────────── Copilote (validation humaine) ─────────────────────────────
-
-type CopilotDecision = 'applied' | 'dismissed';
-const decisionKey = (workoutId: string) => `tracklab.copilot.${workoutId}`;
-
-function readDecisions(workoutId: string): Record<string, CopilotDecision> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(decisionKey(workoutId)) ?? '{}');
-    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, CopilotDecision>) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** Décisions de l'utilisateur par suggestion, mémorisées pour la séance en cours. */
-function useCopilotDecisions(workoutId: string | undefined) {
-  const [decisions, setDecisions] = useState<Record<string, CopilotDecision>>({});
-  useEffect(() => setDecisions(workoutId ? readDecisions(workoutId) : {}), [workoutId]);
-  const decide = (id: string, decision: CopilotDecision) => {
-    if (!workoutId) return;
-    const next = { ...readDecisions(workoutId), [id]: decision };
-    localStorage.setItem(decisionKey(workoutId), JSON.stringify(next));
-    setDecisions(next);
-  };
-  return { decisions, decide };
-}
-
-interface SuggestionCardProps {
-  item: CopilotSuggestion;
-  applied: boolean;
-  onApply: () => void;
-  onDismiss: () => void;
-}
-
-function SuggestionCard({ item, applied, onApply, onDismiss }: SuggestionCardProps) {
-  return (
-    <article className="panel copilot-card" aria-label={item.title}>
-      <div className="copilot-head">
-        <p className="copilot-eyebrow">
-          <Sparkles size={13} aria-hidden="true" /> Copilote · local
-        </p>
-        <button type="button" className="icon-btn icon-btn--plain" onClick={onDismiss} aria-label="Ignorer cette suggestion">
-          <X size={18} />
-        </button>
-      </div>
-      <h2 className="copilot-title">{item.title}</h2>
-      <p className="copilot-message num">{item.message}</p>
-      <div className="copilot-actions">
-        {applied ? (
-          <span className="copilot-applied">
-            <Check size={16} strokeWidth={3} aria-hidden="true" /> Appliqué aux séries restantes
-          </span>
-        ) : (
-          <>
-            {item.target && (
-              <button type="button" className="btn btn-primary btn-compact" onClick={onApply}>
-                Appliquer cette séance
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost btn-compact" onClick={onDismiss}>
-              Ignorer
-            </button>
-          </>
-        )}
-      </div>
-    </article>
-  );
-}
-
 // ───────────────────────────── Séance en cours ─────────────────────────────
 
 export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
@@ -355,7 +281,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const finishConfirm = useTwoStepConfirm();
-  const { decisions, decide } = useCopilotDecisions(workout?.id);
   const wakeLock = useWakeLock(Boolean(workout) && settings.keepScreenOn);
   const now = useNow(1000, Boolean(workout));
   const fatigue = useMuscleFatigue();
@@ -394,12 +319,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     }
     return result;
   }, [completedByExercise, modeOf, bodyweightKg]);
-
-  // Copilote : lecture seule via l'adaptateur ; rien n'est appliqué sans clic.
-  const suggestions = useLiveQuery(
-    async () => (groupKey ? buildSessionSuggestions(copilotReadonlyAdapter, groupKey.split('|')) : []),
-    [groupKey],
-  );
 
   if (workout === undefined) return <section className="view" />;
   if (workout === null) return <StartScreen />;
@@ -440,18 +359,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     haptic(settings.vibration, marks.has(set.id) ? [12, 60, 12] : 10);
   }
 
-  /** Exécuté uniquement sur clic « Appliquer cette séance » : pré-remplit les séries non validées. */
-  async function handleApply(item: CopilotSuggestion) {
-    const plan = planSuggestion(item, sets);
-    if (plan.length > 0) {
-      for (const step of plan) await updateSet(step.setId, step.patch);
-    } else if (item.exerciseId && item.target) {
-      const last = [...sets].reverse().find((s) => s.exerciseId === item.exerciseId);
-      await addSet(workoutId, item.exerciseId, { ...(last ?? {}), ...item.target });
-    }
-    decide(item.id, 'applied');
-  }
-
   async function handleFinish() {
     stopRestTimer();
     await finishWorkout(workoutId);
@@ -477,7 +384,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         <div className="stats">
           <div>
             <div className="stat-value num">{formatKg(totalVolume(sets, volumeCtx))} kg</div>
-            <div className="stat-label">Volume</div>
+            <div className="stat-label">Volume total</div>
           </div>
           <div>
             <div className="stat-value num">
@@ -503,18 +410,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
           <span className="switch" aria-hidden="true" />
         </button>
       </header>
-
-      {(suggestions ?? [])
-        .filter((item) => decisions[item.id] !== 'dismissed')
-        .map((item) => (
-          <SuggestionCard
-            key={item.id}
-            item={item}
-            applied={decisions[item.id] === 'applied'}
-            onApply={() => void handleApply(item)}
-            onDismiss={() => decide(item.id, 'dismissed')}
-          />
-        ))}
 
       {groups.map((group) => {
         const exercise = exerciseById.get(group.exerciseId);

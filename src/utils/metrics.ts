@@ -57,7 +57,7 @@ export function totalVolume(sets: readonly VolumeSet[], ctx?: VolumeContext): nu
   return round2(sets.reduce((sum, s) => sum + volumeIn(s, ctx), 0));
 }
 
-/** Tonnage par exercice : `exerciseId → kg`. */
+/** Volume total par exercice (tonnage interne) : `exerciseId → kg`. */
 export function tonnageByExercise(
   sets: readonly (LoadInput & Pick<WorkoutSet, 'exerciseId'>)[],
   ctx?: VolumeContext,

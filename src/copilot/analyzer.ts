@@ -28,6 +28,12 @@ export const COPILOT_ENGINE = Object.freeze({
   mode: 'local' as const,
   remoteEnabled: false as const,
   remoteEndpoint: null as string | null,
+  /**
+   * Fournisseur envisagé pour la saisie en langage naturel (V6.1). Désactivé : aucune
+   * clé, aucun appel. L'activer enverrait le texte saisi à un service externe ; ce sera
+   * un choix explicite de l'utilisateur, jamais un comportement par défaut.
+   */
+  plannedRemoteProvider: 'gemini' as const,
 });
 
 // ───────────────────────────── Règles d'entraînement ─────────────────────────────
@@ -333,6 +339,37 @@ export function analyzeTemplateFatigue(
     target: null,
     muscles: Object.freeze(overloaded.map((m) => Object.freeze(m))),
     alternativeTemplateId: alternative?.id ?? null,
+  });
+}
+
+/**
+ * Une seule carte pour toutes les alertes de fatigue (au lieu d'une par modèle) :
+ * muscles concernés (pire %), modèles à éviter et modèle conseillé.
+ */
+export function summarizeFatigueWarnings(
+  warnings: ReadonlyMap<string, CopilotSuggestion>,
+  templates: readonly Pick<WorkoutTemplate, 'id' | 'name'>[],
+): CopilotSuggestion | null {
+  if (warnings.size === 0) return null;
+  const worst = new Map<MuscleGroup, number>();
+  for (const warning of warnings.values()) {
+    for (const m of warning.muscles) worst.set(m.muscle, Math.max(worst.get(m.muscle) ?? 0, m.percent));
+  }
+  const muscles = [...worst].map(([muscle, percent]) => ({ muscle, percent })).sort((a, b) => b.percent - a.percent);
+  const nameOf = (id: string) => templates.find((t) => t.id === id)?.name ?? id;
+  const avoid = [...warnings.keys()].map((id) => `« ${nameOf(id)} »`);
+  const alternativeId = [...warnings.values()].find((w) => w.alternativeTemplateId)?.alternativeTemplateId ?? null;
+  return suggestion({
+    id: `fatigue:${muscles.map((m) => m.muscle).join('-')}`,
+    kind: 'fatigue-warning',
+    exerciseId: null,
+    title: 'Fatigue élevée',
+    message: `${muscles.map((m) => `${MUSCLE_LABELS[m.muscle]} ${m.percent} %`).join(', ')} au-dessus de ${FATIGUE_ALERT_PERCENT} % sur 72 h. À éviter aujourd'hui : ${avoid.join(', ')}.${
+      alternativeId ? ` Plus adapté : « ${nameOf(alternativeId)} ».` : ''
+    }`,
+    target: null,
+    muscles: Object.freeze(muscles.map((m) => Object.freeze(m))),
+    alternativeTemplateId: alternativeId,
   });
 }
 

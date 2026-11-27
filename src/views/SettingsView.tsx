@@ -385,6 +385,16 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           </li>
           <li className="list-row list-row--static">
             <span className="list-row-main">
+              <span className="list-row-title">Saisie en langage naturel</span>
+              <span className="list-row-sub">
+                Parseur local, hors ligne · API {COPILOT_ENGINE.plannedRemoteProvider === 'gemini' ? 'Gemini' : 'externe'} prête à
+                configurer, désactivée : aucun texte n'est envoyé
+              </span>
+            </span>
+            <span className="list-row-value">Locale</span>
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
               <span className="list-row-title">Stockage</span>
               <span className="list-row-sub">Sur cet appareil uniquement</span>
             </span>

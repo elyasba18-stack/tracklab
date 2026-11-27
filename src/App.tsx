@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Dumbbell, History, PersonStanding, Settings as SettingsIcon, TrendingUp, type LucideIcon } from 'lucide-react';
 import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
 import { RestTimer } from './components/RestTimer';
+import { CopilotDock } from './components/CopilotDock';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
 import { AnatomyView } from './views/AnatomyView';
@@ -85,6 +86,8 @@ export default function App() {
       </main>
 
       <RestTimer vibration={settings.vibration} sound={settings.sound} />
+
+      <CopilotDock tucked={minimized} tab={tab} />
 
       <div className="scroll-edge" aria-hidden="true" />
 

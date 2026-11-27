@@ -30,6 +30,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - le bleu système `#007AFF` est proscrit
 - **Retenue :** un panneau unique avec séparateurs fins plutôt qu'une pile de cartes. L'effet verre (`backdrop-filter`) est réservé aux couches qui se superposent au contenu (barre d'onglets). Pas d'icône, de chiffre ou de couleur décorative.
 - **Navigation (V5) :** pilule flottante « Liquid Glass » centrée (`.glass` : `rgba(28, 28, 30, 0.72)`, `blur(24px) saturate(180%)`, bordure spéculaire `rgba(255, 255, 255, 0.14)`), indicateur interne glissant, libellés monochromes. Au défilement vers le bas elle se **minimise** (onglet actif seul, 56 px) sans jamais disparaître (HIG `tab-bars.md`), et revient au moindre défilement vers le haut, en haut et en bas de page. Repli opaque avec Reduce Transparency / Increase Contrast, sans mouvement avec Reduce Motion.
+- **Terminologie :** l'interface et les exports disent « Volume total » (jamais « tonnage », qui reste un nom interne de variable).
 - **Zéro fioriture :** pas d'animations lentes (au plus 150 ms, retour tactile uniquement), pas de modales imbriquées pendant une séance active. Les confirmations destructrices se font en deux touches sur le même bouton, sans boîte de dialogue.
 - **Terrain (V6) :** mode salle (Wake Lock `screen`, activé par défaut, ré-acquis au retour au premier plan) ; retour haptique bref à la validation d'une série (`vibrate(10)`), double sur un PR, si la vibration est activée ; états vides avec une action ; arrière-plans primaires en `#000000` pur.
 
@@ -44,7 +45,9 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - Toutes les données exposées au copilote sont typées `Readonly<...>` et gelées (`Object.freeze`).
   - Le copilote ne fait que **proposer** (`requiresHumanApproval: true`). Toute modification de programme ou suppression de donnée exige une validation manuelle dans l'UI.
   - `src/copilot/analyzer.ts` (V5) ne lit **que** `readonly-adapter.ts` (jamais `src/db/`), n'écrit rien et ne fait aucun appel réseau : moteur local et déterministe (surcharge progressive, stagnation, alerte de fatigue > 80 %). L'endpoint externe (`COPILOT_ENGINE.remoteEndpoint`) est désactivé par défaut.
-  - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer cette séance » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
+  - Une suggestion ne modifie la séance qu'après un clic sur « Appliquer » (pré-remplissage des séries non validées via `planSuggestion`) ; « Ignorer » la masque pour la séance.
+  - Interface (V6.1) : bouton flottant Liquid Glass 52 px en bas à droite (`CopilotDock.tsx`), rangé en languette au défilement vers le bas (zone de toucher ≥ 48 px), panneau qui s'ouvre vers le haut sans couvrir la pilule de navigation.
+  - Saisie en langage naturel : parseur **local** `src/copilot/nlParser.ts` (« 3x10 développé couché 75kg »), qui propose ; les séries ne sont ajoutées qu'après « Ajouter ». L'API Gemini est annoncée (`COPILOT_ENGINE.plannedRemoteProvider`) mais **désactivée** : aucune clé, aucun appel. L'activer enverrait du texte à un service externe, ce qui exige une décision explicite de l'utilisateur et une mise à jour de cette règle.
   - Un test (`src/__tests__/workout.test.ts`) vérifie ces imports et doit rester vert.
 
 ## 4. Architecture
@@ -84,4 +87,4 @@ src/
 
 On ne commence une version qu'une fois la précédente stable et testée.
 
-**État :** V1 à V6 livrées (v6.0.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V6.1 livrées (v6.1.0). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

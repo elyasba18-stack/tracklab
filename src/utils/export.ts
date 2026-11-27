@@ -129,7 +129,7 @@ export const SETS_CSV_HEADER = [
   'Distance (m)',
   'RPE',
   '1RM estimé (kg)',
-  'Tonnage (kg)',
+  'Volume total (kg)',
 ] as const;
 
 const dateTime = (timestamp: number): string => {

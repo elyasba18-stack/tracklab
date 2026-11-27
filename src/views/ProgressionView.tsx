@@ -50,7 +50,7 @@ const kg1 = (v: number) => `${formatKg(Math.round(v * 10) / 10)} kg`;
 const METRICS: Record<Metric, { label: string; format: (v: number) => string }> = {
   oneRepMax: { label: '1RM est.', format: kg1 },
   maxWeight: { label: 'Charge', format: (v) => `${formatKg(v)} kg` },
-  tonnage: { label: 'Tonnage', format: (v) => `${formatKg(Math.round(v))} kg` },
+  tonnage: { label: 'Volume total', format: (v) => `${formatKg(Math.round(v))} kg` },
   bestReps: { label: 'Reps', format: (v) => `${v} reps` },
   bestDuration: { label: 'Durée', format: (v) => formatDuration(v) },
   bestTime: { label: 'Chrono', format: (v) => formatChrono(v) },
@@ -278,7 +278,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
     );
   }
 
-  const tonnageKpi = { label: 'Tonnage total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` };
+  const tonnageKpi = { label: 'Volume total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` };
   const kpis =
     mode === 'weighted'
       ? [{ label: '1RM est. max', value: kg1(summary.bestOneRepMax) }, { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` }, tonnageKpi]
@@ -292,7 +292,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
                 }
               : { label: 'Durée max', value: formatDuration(summary.bestDuration) },
             { label: 'Séances', value: String(summary.sessions) },
-            { label: 'Tonnage', value: '—' },
+            { label: 'Volume total', value: '—' },
           ];
 
   const chartPoints = points

@@ -71,8 +71,10 @@ import {
   COPILOT_ENGINE,
   isCompound,
   planSuggestion,
+  summarizeFatigueWarnings,
   targetRepRange,
 } from '../copilot/analyzer';
+import { matchExercise, parseWorkoutCommand } from '../copilot/nlParser';
 import {
   backupFileName,
   backupStatus,
@@ -1307,7 +1309,7 @@ describe('copilote : isolation lecture seule & local', () => {
       expect(code, `${file} : XHR interdit`).not.toMatch(/XMLHttpRequest|WebSocket|EventSource|sendBeacon/);
       expect(code, `${file} : import distant interdit`).not.toMatch(/from\s+['"]https?:/);
     }
-    expect(COPILOT_ENGINE).toEqual({ mode: 'local', remoteEnabled: false, remoteEndpoint: null });
+    expect(COPILOT_ENGINE).toEqual({ mode: 'local', remoteEnabled: false, remoteEndpoint: null, plannedRemoteProvider: 'gemini' });
     expect(Object.isFrozen(COPILOT_ENGINE)).toBe(true);
   });
 
@@ -1508,5 +1510,84 @@ describe('sauvegarde JSON v6 vérifiée', () => {
       bodyMetrics: 1,
       templates: SEED_TEMPLATES.length,
     });
+  });
+});
+
+// ───────────────────────────── V6.1 : saisie en langage naturel & terminologie ─────────────────────────────
+
+describe('copilote : saisie en langage naturel (parseur local)', () => {
+  const parse = (text: string) => parseWorkoutCommand(text, SEED_EXERCISES);
+  const ok = (text: string) => {
+    const result = parse(text);
+    if (!result.ok) throw new Error(result.error);
+    return result.command;
+  };
+
+  it('comprend « 3x10 développé couché 75kg »', () => {
+    const command = ok('3x10 développé couché 75kg');
+    expect(command.exercise.id).toBe('seed-bench-press');
+    expect(command.sets).toBe(3);
+    expect(command.values).toEqual({ weightKg: 75, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null });
+    expect(command.summary).toBe('3 × 10 reps · 75 kg · Développé couché (barre)');
+  });
+
+  it('accepte ×, *, @, virgule décimale, ordre libre et RPE', () => {
+    expect(ok('développé couché machine 4×8 @60')).toMatchObject({ sets: 4, exercise: { id: 'seed-chest-press' }, values: { reps: 8, weightKg: 60 } });
+    expect(ok('3*12 curl haltères 12,5 kg rpe 8')).toMatchObject({ sets: 3, rpe: 8, exercise: { id: 'seed-db-curl' }, values: { weightKg: 12.5 } });
+    expect(ok('SQUAT BARRE 5x5 100KG').exercise.id).toBe('seed-back-squat');
+  });
+
+  it('gère poids du corps (lest), chrono et distance', () => {
+    expect(ok('tractions 4x8 +10kg')).toMatchObject({ exercise: { id: 'seed-pull-up' }, values: { reps: 8, addedWeightKg: 10, weightKg: 0 } });
+    expect(ok('pompes 3x20').values).toMatchObject({ reps: 20, addedWeightKg: 0 });
+    expect(ok('gainage 3x45s')).toMatchObject({ exercise: { id: 'seed-plank' }, values: { durationSec: 45 } });
+    expect(ok('corde à sauter 2x3min').values.durationSec).toBe(180);
+    expect(ok('sprint 6x100m')).toMatchObject({ sets: 6, exercise: { id: 'seed-sprint' }, values: { distanceMeters: 100 } });
+  });
+
+  it('explique ce qui manque au lieu de deviner', () => {
+    expect(parse('développé couché 75kg')).toMatchObject({ ok: false, error: expect.stringMatching(/séries × répétitions/) });
+    expect(parse('3x10 yoga')).toMatchObject({ ok: false, error: expect.stringMatching(/Exercice non reconnu : « yoga »/) });
+    expect(parse('3x10 75kg')).toMatchObject({ ok: false, error: expect.stringMatching(/Précisez l/) });
+    expect(parse('25x10 squat')).toMatchObject({ ok: false, error: expect.stringMatching(/Entre 1 et 20/) });
+    expect(parse('squat barre 3x30s')).toMatchObject({ ok: false, error: expect.stringMatching(/répétitions et en kg/) });
+  });
+
+  it('reconnaît un exercice sans dépendre de l\u2019ordre de la liste', () => {
+    expect(matchExercise('développé couché', SEED_EXERCISES)?.id).toBe('seed-bench-press');
+    expect(matchExercise('développé couché', [...SEED_EXERCISES].reverse())?.id).toBe('seed-bench-press');
+    expect(matchExercise('gainage', SEED_EXERCISES)?.id).toBe('seed-plank'); // correspondance exacte prioritaire
+    expect(matchExercise('xyz', SEED_EXERCISES)).toBeNull();
+  });
+
+  it('regroupe les alertes de fatigue en une seule recommandation', () => {
+    const byId = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
+    const fatigue = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m, { percent: 10 }])) as Record<(typeof MUSCLE_GROUPS)[number], { percent: number }>;
+    fatigue.chest = { percent: 92 };
+    fatigue.triceps = { percent: 85 };
+    const warnings = new Map(
+      SEED_TEMPLATES.map((t) => [t.id, analyzeTemplateFatigue(t, byId, fatigue, SEED_TEMPLATES)] as const).filter(
+        (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => entry[1] !== null,
+      ),
+    );
+    expect(warnings.size).toBeGreaterThan(1);
+    const summary = summarizeFatigueWarnings(warnings, SEED_TEMPLATES);
+    expect(summary).toMatchObject({ kind: 'fatigue-warning', target: null, requiresHumanApproval: true });
+    expect(summary?.muscles.map((m) => m.muscle)).toEqual(['chest', 'triceps']);
+    expect(summary?.message).toMatch(/Pectoraux 92 %, Triceps 85 %/);
+    expect(summary?.message).toMatch(/« Haut du corps · Poussée »/);
+    expect(summarizeFatigueWarnings(new Map(), SEED_TEMPLATES)).toBeNull();
+  });
+});
+
+describe('terminologie : « Volume total »', () => {
+  const ui = import.meta.glob(['../**/*.{ts,tsx}', '!../__tests__/**'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+
+  it('n\u2019affiche plus « Tonnage » nulle part (noms internes en minuscules conservés)', () => {
+    expect(Object.keys(ui).length).toBeGreaterThan(10);
+    for (const [file, code] of Object.entries(ui)) {
+      expect(code, `${file} contient « Tonnage »`).not.toMatch(/(?<![A-Za-z])Tonnage/);
+    }
+    expect(SETS_CSV_HEADER).toContain('Volume total (kg)');
   });
 });
