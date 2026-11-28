@@ -3768,3 +3768,44 @@ button.list-row:active {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+
+/* ───────────── V10.3.1 : toast de confirmation d'export ───────────── */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + var(--nav-gap) + var(--safe-b) + 16px);
+  z-index: 60;
+  width: min(calc(100% - 2 * var(--gutter)), 520px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px 6px 16px;
+  border-radius: var(--radius-l);
+  animation: toast-in 150ms var(--ease);
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.toast--warn .toast-text {
+  color: var(--orange);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}

@@ -2,10 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Eye, EyeOff, FileSpreadsheet, LocateOff, RefreshCw, RotateCcw, Upload, Wifi, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  exportAll,
-  getBodyMetrics,
   getDataStats,
-  getEffectiveBodyweight,
   getExercises,
   getLatestBodyMetric,
   importAll,
@@ -18,6 +15,8 @@ import {
 } from '../db/database';
 import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
+import { downloadTextFile } from '../utils/download';
+import { exportBodyMetricsCsv, exportFullBackupJson, exportWorkoutsCsv, type ExportFile } from '../db/exports';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 import { COPILOT_ENGINE } from '../copilot/analyzer';
@@ -52,13 +51,8 @@ import {
 import { forgetLastPosition, readLastPosition } from '../lastPosition';
 import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
-  backupFileName,
   backupStatus,
   BACKUP_REMINDER_DAYS,
-  bodyweightCsvFileName,
-  buildBodyweightCsv,
-  buildSetsCsv,
-  setsCsvFileName,
 } from '../utils/export';
 import { applyPwaUpdate, checkForUpdate, usePwaState, type ManualCheckResult, type PwaState } from '../pwa';
 
@@ -85,17 +79,6 @@ const PWA_LABELS: Record<PwaState, { title: string; sub: string }> = {
 };
 
 /** Télécharge un fichier généré localement (aucun envoi réseau). */
-function downloadFile(name: string, content: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 const CONNECTION_LABELS: Record<ConnectionStatus | 'untested', string> = {
   connected: 'Connecté',
   'missing-key': 'Clé non configurée',
@@ -401,6 +384,13 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   const [pending, setPending] = useState<ExportPayload | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
+  const [toast, setToast] = useState<{ text: string; warn: boolean; id: number } | null>(null);
+  const showToast = (text: string, warn = false) => setToast({ text, warn, id: Date.now() });
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), toast.warn ? 9000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const [importing, setImporting] = useState(false);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const importConfirm = useTwoStepConfirm(5000);
@@ -424,30 +414,26 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
 
   const update = (patch: Partial<AppSettings>) => void saveSettings({ ...settings, ...patch });
 
-  async function handleExport() {
-    const now = Date.now();
-    const payload = await exportAll();
-    downloadFile(backupFileName(now), JSON.stringify(payload, null, 2), 'application/json');
-    await markBackupDone(now);
-    setMessage({
-      kind: 'ok',
-      text: `Sauvegarde prête : ${payload.workouts.length} séances, ${payload.sets.length} séries (format ${payload.schemaVersion}, vérifiée à l'import).`,
-    });
+  /**
+   * Exports (V10.3.1) : chaque fichier est construit après la lecture complète des tables,
+   * téléchargé (URL gardée 15 s pour Android), puis confirmé par un toast avec le décompte
+   * exact, ou un avertissement si rien n'est enregistré dans ce navigateur.
+   */
+  async function runExport(build: () => Promise<ExportFile>, afterDownload?: (now: number) => Promise<void>) {
+    try {
+      const now = Date.now();
+      const file = await build();
+      downloadTextFile(file.fileName, file.content, file.mimeType);
+      if (afterDownload && !file.empty) await afterDownload(now);
+      showToast(file.summary, file.empty);
+    } catch (err) {
+      showToast(err instanceof Error ? `Export impossible : ${err.message}` : 'Export impossible.', true);
+    }
   }
 
-  async function handleSetsCsv() {
-    const now = Date.now();
-    const payload = await exportAll();
-    const csv = buildSetsCsv({ ...payload, bodyweightKg: await getEffectiveBodyweight() });
-    downloadFile(setsCsvFileName(now), csv, 'text/csv;charset=utf-8');
-    setMessage({ kind: 'ok', text: `CSV des séances prêt : ${payload.sets.filter((x) => x.completed).length} séries validées.` });
-  }
-
-  async function handleBodyweightCsv() {
-    const metrics = await getBodyMetrics();
-    downloadFile(bodyweightCsvFileName(Date.now()), buildBodyweightCsv(metrics), 'text/csv;charset=utf-8');
-    setMessage({ kind: 'ok', text: `CSV de biométrie prêt : ${metrics.length} mesures.` });
-  }
+  const handleExport = () => runExport(exportFullBackupJson, markBackupDone);
+  const handleSetsCsv = () => runExport(exportWorkoutsCsv);
+  const handleBodyweightCsv = () => runExport(exportBodyMetricsCsv);
 
   /**
    * Import universel (V10.3) : JSON, CSV et PDF, plusieurs fichiers. Une sauvegarde TrackLab
@@ -473,7 +459,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         if (format === 'json') {
           let raw: unknown;
           try {
-            raw = JSON.parse((await file.text()).replace(/^﻿/, ''));
+            raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
           } catch {
             throw new Error(`${file.name} : JSON illisible.`);
           }
@@ -547,6 +533,14 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
 
   return (
     <section className="view">
+      {toast && (
+        <div key={toast.id} className={`toast glass${toast.warn ? ' toast--warn' : ''}`} role="status" aria-live="polite">
+          <p className="toast-text">{toast.text}</p>
+          <button type="button" className="icon-btn icon-btn--plain" onClick={() => setToast(null)} aria-label="Fermer la confirmation">
+            <X size={18} />
+          </button>
+        </div>
+      )}
       <header className="view-header">
         <h1 className="title">Réglages</h1>
       </header>

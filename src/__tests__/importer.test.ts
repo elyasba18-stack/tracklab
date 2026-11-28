@@ -177,7 +177,7 @@ describe('JSON : sauvegarde TrackLab (V10) et format alternatif', () => {
 
 describe('CSV de séances : séparateur « ; », colonnes dans le désordre', () => {
   const csv = [
-    '﻿Reps;Charge (kg);Mouvement;Jour;N° série;Nom de la séance;Ressenti effort (RPE);Commentaire',
+    '\uFEFFReps;Charge (kg);Mouvement;Jour;N° série;Nom de la séance;Ressenti effort (RPE);Commentaire',
     '8;80,5;Développé couché (barre);20/11/2026 18:30;1;Push;8;"propre; contrôlé"',
     '6;82,5 kg;Développé couché (barre);20/11/2026 18:34;2;Push;9;',
     '12;;Pompes;20/11/2026 18:45;1;Push;;',

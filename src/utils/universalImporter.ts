@@ -76,7 +76,7 @@ export const normalizeText = (s: string) =>
     .replace(/[^a-z0-9%#]+/g, ' ')
     .trim();
 
-const stripBom = (s: string) => s.replace(/^﻿/, '');
+const stripBom = (s: string) => s.replace(/^\uFEFF/, '');
 
 /**
  * Nombre « souple » : « 70,5 kg », « 62.5 », « 1 234,5 », « 1,234.5 », « 18 % » → nombre ;

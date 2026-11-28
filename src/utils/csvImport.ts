@@ -9,7 +9,7 @@ export type CsvKind = 'sets' | 'bodyweight';
 
 /** Découpe un texte CSV en lignes de cellules. Le séparateur est déduit de l'en-tête. */
 export function parseCsv(text: string): { rows: string[][]; separator: ';' | ',' } {
-  const clean = text.replace(/^﻿/, '');
+  const clean = text.replace(/^\uFEFF/, '');
   const firstLine = clean.split(/\r?\n/, 1)[0] ?? '';
   const count = (ch: string) => {
     let n = 0;
