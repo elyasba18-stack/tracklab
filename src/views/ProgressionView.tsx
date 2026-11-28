@@ -35,6 +35,7 @@ import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { Disclosure } from '../components/Disclosure';
 import { BMI_CATEGORY_LABELS, BMI_GAUGE, BMI_THRESHOLDS, bmiCategory, bmiGaugePosition, computeBmi, formatBmi } from '../utils/bmi';
+import { BODY_FAT_BAND_LABELS, BODY_FAT_BANDS, BODY_FAT_METHOD_LABELS, estimateComposition, formatPct } from '../utils/bodyComposition';
 
 /** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
 const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
@@ -594,7 +595,7 @@ function SprintRecordsSection() {
 }
 
 
-// ───────────────────────────── Biométrie · Poids & IMC (V11) ─────────────────────────────
+// ───────────────────────────── Biométrie · Poids & Composition corporelle (V11, V11.1) ─────────────────────────────
 
 const signedKg = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatKg(Math.abs(Math.round(v * 10) / 10))} kg`;
 
@@ -632,29 +633,56 @@ function BiometricsSection({ settings }: { settings: AppSettings }) {
   const metrics = useLiveQuery(getBodyMetrics, []);
   const [entryOpen, setEntryOpen] = useState(false);
   const [draft, setDraft] = useState<number | null>(null);
-  const [mode, setMode] = useState<'weight' | 'bmi'>('weight');
+  const [withWaist, setWithWaist] = useState(false);
+  const [waistDraft, setWaistDraft] = useState<number | null>(null);
+  const [mode, setMode] = useState<'weight' | 'fat' | 'bmi'>('weight');
 
   const today = toDayKey(Date.now());
   const latest = metrics?.[metrics.length - 1];
+  const todayMetric = metrics?.find((m) => m.date === today);
   const currentKg = latest?.weightKg ?? settings.defaultBodyweightKg;
   const targetKg = settings.targetWeightKg;
   const heightCm = settings.heightCm;
   const gap = targetKg !== null ? Math.round((currentKg - targetKg) * 10) / 10 : null;
   const bmi = computeBmi(currentKg, heightCm);
   const targetBmi = computeBmi(targetKg, heightCm);
-  const chartMode = bmi === null ? 'weight' : mode;
+
+  // Tour de taille le plus récent : celui de la dernière pesée qui en porte un, sinon les réglages.
+  const latestWaist = [...(metrics ?? [])].reverse().find((m) => m.waistCm)?.waistCm ?? settings.waistCm;
+  const profile = { sex: settings.sex, ageYears: settings.ageYears, heightCm, waistCm: latestWaist, neckCm: settings.neckCm, hipCm: settings.hipCm };
+  const composition = estimateComposition(currentKg, profile);
+  const waistByDay = useMemo(() => new Map((metrics ?? []).filter((m) => m.waistCm).map((m) => [m.date, m.waistCm ?? null])), [metrics]);
   const points = useMemo(() => rollingAverage(metrics ?? []), [metrics]);
-  const toY = (kg: number) => (chartMode === 'bmi' ? (computeBmi(kg, heightCm) ?? 0) : kg);
-  const value = draft ?? metrics?.find((m) => m.date === today)?.weightKg ?? currentKg;
+
+  const available = { weight: true, fat: composition !== null, bmi: bmi !== null };
+  const chartMode = available[mode] ? mode : 'weight';
+  const yFor = (kg: number, date: string) => {
+    if (chartMode === 'bmi') return computeBmi(kg, heightCm) ?? 0;
+    if (chartMode === 'fat') return estimateComposition(kg, { ...profile, waistCm: waistByDay.get(date) ?? settings.waistCm })?.bodyFatPct ?? 0;
+    return kg;
+  };
+  const value = draft ?? todayMetric?.weightKg ?? currentKg;
+  const waistValue = waistDraft ?? todayMetric?.waistCm ?? latestWaist ?? 85;
+  const missing = [!settings.sex && 'sexe', !heightCm && 'taille', !settings.ageYears && !(latestWaist && settings.neckCm) && 'âge'].filter(Boolean).join(', ');
 
   async function saveWeight() {
-    await saveBodyMetric(today, value);
+    const waist = withWaist ? waistValue : undefined;
+    await saveBodyMetric(today, value, todayMetric?.note ?? '', waist);
+    // Le tour de taille du jour devient la mensuration de référence (méthode US Navy).
+    if (waist !== undefined) await saveSettings({ ...settings, waistCm: waist });
     setDraft(null);
+    setWaistDraft(null);
     setEntryOpen(false);
   }
 
+  const bands = settings.sex ? BODY_FAT_BANDS[settings.sex] : null;
+
   return (
-    <Disclosure title="Biométrie · Poids & IMC" meta={bmi !== null ? `IMC ${formatBmi(bmi)}` : `${formatKg(currentKg)} kg`}>
+    <Disclosure
+      title="Biométrie · Poids & Composition corporelle"
+      className="disclosure--wrap"
+      meta={composition ? `${formatPct(composition.bodyFatPct)} % MG` : bmi !== null ? `IMC ${formatBmi(bmi)}` : `${formatKg(currentKg)} kg`}
+    >
       <div className="panel">
         <div className="kpis">
           <div className="kpi">
@@ -674,6 +702,14 @@ function BiometricsSection({ settings }: { settings: AppSettings }) {
           {entryOpen ? (
             <>
               <Stepper label="Pesée du jour" unit="kg · aujourd'hui" value={value} step={0.1} decimals={1} max={400} onChange={setDraft} />
+              <button type="button" role="switch" aria-checked={withWaist} className="list-row bmi-waist-toggle" onClick={() => setWithWaist(!withWaist)}>
+                <span className="list-row-main">
+                  <span className="list-row-title">Ajouter le tour de taille</span>
+                  <span className="list-row-sub">Facultatif · affine l'estimation US Navy</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+              {withWaist && <Stepper label="Tour de taille" unit="cm · tour de taille" value={waistValue} step={0.5} decimals={1} max={200} onChange={setWaistDraft} />}
               <div className="button-row">
                 <button type="button" className="btn btn-ghost" onClick={() => setEntryOpen(false)}>
                   Annuler
@@ -707,28 +743,72 @@ function BiometricsSection({ settings }: { settings: AppSettings }) {
               </div>
             </div>
             <BmiGauge bmi={bmi} target={targetBmi} />
-            <p className="section-note">Taille {heightCm} cm · catégories OMS (adulte). L'IMC ne distingue pas muscle et masse grasse.</p>
           </>
         )}
       </div>
 
+      <div className="panel panel-pad bmi-card">
+        {composition && settings.sex && bands ? (
+          <>
+            <div className="bmi-values bmi-values--three">
+              <div>
+                <span className="bmi-value num">{formatPct(composition.bodyFatPct)} %</span>
+                <span className="kpi-label">Masse grasse · {BODY_FAT_BAND_LABELS[composition.band]}</span>
+              </div>
+              <div>
+                <span className="bmi-value bmi-value--small num">{formatKg(composition.fatMassKg)} kg</span>
+                <span className="kpi-label">Masse grasse</span>
+              </div>
+              <div>
+                <span className="bmi-value bmi-value--small num">{formatKg(composition.leanMassKg)} kg</span>
+                <span className="kpi-label">Masse maigre</span>
+              </div>
+            </div>
+            <ul className="fat-bands num" aria-label={`Plages de référence ${settings.sex === 'male' ? 'homme' : 'femme'}`}>
+              {(['athlete', 'fitness', 'average', 'obese'] as const).map((band, i, list) => {
+                const next = list[i + 1];
+                const range = next ? `${bands[band]}–${bands[next] - 1} %` : `≥ ${bands[band]} %`;
+                return (
+                  <li key={band} aria-current={composition.band === band ? 'true' : undefined}>
+                    <span>{BODY_FAT_BAND_LABELS[band]}</span>
+                    <span>{range}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="section-note">
+              Estimation par la {BODY_FAT_METHOD_LABELS[composition.method]}, plages {settings.sex === 'male' ? 'homme' : 'femme'} de l'ACE. Ce n'est pas une mesure : une pesée par impédancemétrie ou DEXA reste plus précise.
+            </p>
+          </>
+        ) : (
+          <p className="muted">Composition corporelle : indiquez {missing || 'votre profil'} dans Réglages → Entraînement & Données (mensurations facultatives pour la méthode US Navy).</p>
+        )}
+      </div>
+
       <div className="panel panel-pad bio-chart">
-        {bmi !== null && (
+        {(available.fat || available.bmi) && (
           <div className="segmented" role="group" aria-label="Courbe affichée">
-            <button type="button" className="segment" aria-pressed={chartMode === 'weight'} onClick={() => setMode('weight')}>
-              Poids
-            </button>
-            <button type="button" className="segment" aria-pressed={chartMode === 'bmi'} onClick={() => setMode('bmi')}>
-              IMC
-            </button>
+            {(
+              [
+                ['weight', 'Poids'],
+                ['fat', 'Masse grasse'],
+                ['bmi', 'IMC'],
+              ] as const
+            )
+              .filter(([key]) => available[key])
+              .map(([key, label]) => (
+                <button key={key} type="button" className="segment" aria-pressed={chartMode === key} onClick={() => setMode(key)}>
+                  {label}
+                </button>
+              ))}
           </div>
         )}
         <ProgressChart
-          ariaLabel={chartMode === 'bmi' ? "Courbe de l'IMC" : 'Courbe du poids de corps'}
+          ariaLabel={chartMode === 'bmi' ? "Courbe de l'IMC" : chartMode === 'fat' ? 'Courbe de la masse grasse estimée' : 'Courbe du poids de corps'}
           emptyMessage="Ajoutez une pesée avec « + Pesée » : la courbe démarre dès la première mesure."
           series={[
-            { id: 'daily', points: points.map((p) => ({ x: p.day, y: toY(p.weightKg) })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
-            { id: 'average', points: points.map((p) => ({ x: p.day, y: toY(p.average) })), color: COLORS.steel, strokeWidth: 2.5 },
+            { id: 'daily', points: points.map((p) => ({ x: p.day, y: yFor(p.weightKg, p.date) })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
+            { id: 'average', points: points.map((p) => ({ x: p.day, y: yFor(p.average, p.date) })), color: COLORS.steel, strokeWidth: 2.5 },
           ]}
           interactiveSeriesId="average"
           target={
@@ -736,11 +816,11 @@ function BiometricsSection({ settings }: { settings: AppSettings }) {
               ? targetBmi !== null
                 ? { y: targetBmi, color: COLORS.green, label: 'IMC cible' }
                 : null
-              : targetKg !== null
+              : chartMode === 'weight' && targetKg !== null
                 ? { y: targetKg, color: COLORS.green, label: 'Objectif' }
                 : null
           }
-          formatY={(y) => (chartMode === 'bmi' ? formatBmi(y) : formatKg(Math.round(y * 10) / 10))}
+          formatY={(y) => (chartMode === 'bmi' ? formatBmi(y) : chartMode === 'fat' ? `${formatPct(y)} %` : formatKg(Math.round(y * 10) / 10))}
           formatX={formatDay}
         />
       </div>

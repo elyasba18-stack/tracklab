@@ -280,6 +280,11 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   cycle: null,
   autoRest: true,
   heightCm: null,
+  sex: null,
+  ageYears: null,
+  waistCm: null,
+  neckCm: null,
+  hipCm: null,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -307,7 +312,25 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
     cycle: sanitizeCycle(value?.cycle),
     autoRest: typeof value?.autoRest === 'boolean' ? value.autoRest : DEFAULT_SETTINGS.autoRest,
     heightCm: sanitizeHeight(value?.heightCm),
+    sex: value?.sex === 'male' || value?.sex === 'female' ? value.sex : null,
+    ageYears: inRange(value?.ageYears, PROFILE_RANGES.age),
+    waistCm: inRange(value?.waistCm, PROFILE_RANGES.waist),
+    neckCm: inRange(value?.neckCm, PROFILE_RANGES.neck),
+    hipCm: inRange(value?.hipCm, PROFILE_RANGES.hip),
   };
+}
+
+/** Bornes plausibles du profil (V11.1) ; hors bornes : non renseigné. */
+export const PROFILE_RANGES = {
+  age: { min: 12, max: 100 },
+  waist: { min: 40, max: 200 },
+  neck: { min: 20, max: 70 },
+  hip: { min: 50, max: 200 },
+} as const;
+function inRange(value: unknown, range: { min: number; max: number }): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const n = Math.round(value * 10) / 10;
+  return n >= range.min && n <= range.max ? n : null;
 }
 
 /** Taille plausible (V11) : 100 à 250 cm, arrondie au centimètre ; sinon non renseignée. */
@@ -1009,12 +1032,14 @@ export async function markBackupDone(at: number = Date.now()): Promise<void> {
  * Enregistre le poids du jour `date` : met à jour la mesure existante de ce jour
  * ou en crée une (une mesure par jour au plus).
  */
-export async function saveBodyMetric(date: string, weightKg: number, note = ''): Promise<BodyMetric> {
+export async function saveBodyMetric(date: string, weightKg: number, note = '', waistCm?: number | null): Promise<BodyMetric> {
   if (!isDayKey(date)) throw new Error(`Date invalide : ${date}`);
   if (!Number.isFinite(weightKg)) throw new Error('Poids invalide');
   return db.transaction('rw', db.bodyMetrics, async () => {
     const existing = await db.bodyMetrics.where('date').equals(date).first();
     const metric: BodyMetric = { id: existing?.id ?? newId(), date, weightKg: clampWeight(weightKg), note: note.trim() };
+    const waist = waistCm === undefined ? (existing?.waistCm ?? null) : inRange(waistCm, PROFILE_RANGES.waist);
+    if (waist !== null) metric.waistCm = waist;
     await db.bodyMetrics.put(metric);
     return metric;
   });
@@ -1627,9 +1652,12 @@ function parseSet(v: unknown, i: number, modeOf: (exerciseId: string) => Trackin
 
 function parseBodyMetric(v: unknown, i: number): BodyMetric {
   if (!isRecord(v)) fail(`mesure n° ${i + 1}`);
-  const { id, date, weightKg, note } = v;
+  const { id, date, weightKg, note, waistCm } = v;
   if (!isNonEmptyString(id) || !isDayKey(date) || !isNumber(weightKg)) fail(`mesure n° ${i + 1}`);
-  return { id, date, weightKg: clampWeight(weightKg), note: typeof note === 'string' ? note : '' };
+  const metric: BodyMetric = { id, date, weightKg: clampWeight(weightKg), note: typeof note === 'string' ? note : '' };
+  const waist = inRange(waistCm, PROFILE_RANGES.waist);
+  if (waist !== null) metric.waistCm = waist;
+  return metric;
 }
 
 function parseTemplate(v: unknown, i: number, exerciseIds: ReadonlySet<string>): WorkoutTemplate {

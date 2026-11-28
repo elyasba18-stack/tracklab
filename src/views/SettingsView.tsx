@@ -6,6 +6,7 @@ import {
   getExercises,
   getSettings,
   HEIGHT_RANGE_CM,
+  PROFILE_RANGES,
   getLatestBodyMetric,
   importAll,
   importCsvBodyMetrics,
@@ -47,7 +48,9 @@ import {
   describeFile,
   formatImportTotals,
   formatOf,
+  profilePatch,
   type FileAnalysis,
+  type ImportedProfile,
   type ImportTotals,
 } from '../utils/universalImporter';
 import { forgetLastPosition, readLastPosition } from '../lastPosition';
@@ -479,7 +482,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           }
           analyses.push(analyzePdfItems(items, file.name, { knownExercises }));
         } else if (format === 'csv') analyses.push(analyzeCsvText(await file.text(), file.name, { knownExercises }));
-        else analyses.push({ fileName: file.name, format: 'csv', kind: 'unknown', plan: { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null }, kinds: [] });
+        else analyses.push({ fileName: file.name, format: 'csv', kind: 'unknown', plan: { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null, profile: {} }, kinds: [] });
       }
 
       if (backups.length > 0) {
@@ -511,15 +514,16 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           totals.duplicates += r.duplicates;
         }
       }
-      const height = analyses.map((a) => a.plan.heightCm).filter((h): h is number => h !== null).at(-1);
-      if (height !== undefined) {
+      const found = Object.assign({}, ...analyses.map((a) => a.plan.profile)) as ImportedProfile;
+      if (Object.keys(found).length > 0) {
         const current = await getSettings();
-        if (current.heightCm === null) {
-          await saveSettings({ ...current, heightCm: height });
-          totals.heightCm = height;
+        const patch = profilePatch(current, found);
+        if (patch.changes.length) {
+          await saveSettings({ ...current, ...patch.values });
+          totals.profile = patch.changes;
         }
       }
-      const nothing = totals.workouts + totals.metrics + totals.exercisesCreated === 0 && totals.duplicates === 0 && !totals.heightCm;
+      const nothing = totals.workouts + totals.metrics + totals.exercisesCreated === 0 && totals.duplicates === 0 && !totals.profile?.length;
       setReport({ ok: !nothing, files: analyses.map(describeFile), totals: nothing ? 'Aucune donnée importée : colonnes non reconnues.' : formatImportTotals(totals) });
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof Error ? `Import interrompu : ${err.message}` : 'Import interrompu.' });
@@ -648,6 +652,113 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
                 max={HEIGHT_RANGE_CM.max}
                 onChange={(heightCm) => update({ heightCm: Math.max(HEIGHT_RANGE_CM.min, heightCm) })}
               />
+            </div>
+          )}
+          {/* V11.1 : sexe, âge et mensurations, pour la composition corporelle (Progression). */}
+          <div className="panel-pad list--bordered profile-sex">
+            <span className="list-row-title">Sexe</span>
+            <div className="segmented segmented--compact" role="group" aria-label="Sexe">
+              {(
+                [
+                  ['male', 'Homme'],
+                  ['female', 'Femme'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="segment"
+                  aria-pressed={settings.sex === value}
+                  onClick={() => update({ sex: settings.sex === value ? null : value })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <ul className="list list--bordered">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.ageYears !== null}
+                className="list-row"
+                onClick={() => update({ ageYears: settings.ageYears === null ? 30 : null })}
+              >
+                <span className="list-row-main">
+                  <span className="list-row-title">Indiquer mon âge</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          {settings.ageYears !== null && (
+            <div className="panel-pad list--bordered">
+              <Stepper
+                label="Âge"
+                unit="ans"
+                value={settings.ageYears}
+                step={1}
+                decimals={0}
+                max={PROFILE_RANGES.age.max}
+                onChange={(ageYears) => update({ ageYears: Math.max(PROFILE_RANGES.age.min, ageYears) })}
+              />
+            </div>
+          )}
+          <ul className="list list--bordered">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.waistCm !== null}
+                className="list-row"
+                onClick={() =>
+                  update(
+                    settings.waistCm === null
+                      ? { waistCm: 85, neckCm: settings.neckCm ?? 38, hipCm: settings.sex === 'female' ? (settings.hipCm ?? 95) : settings.hipCm }
+                      : { waistCm: null, neckCm: null, hipCm: null },
+                  )
+                }
+              >
+                <span className="list-row-main">
+                  <span className="list-row-title">Mensurations (facultatif)</span>
+                  <span className="list-row-sub">Tours de taille et de cou{settings.sex === 'female' ? ', de hanches' : ''} : estimation US Navy</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          {settings.waistCm !== null && (
+            <div className="panel-pad list--bordered profile-measures">
+              <Stepper
+                label="Tour de taille"
+                unit="cm · tour de taille"
+                value={settings.waistCm}
+                step={0.5}
+                decimals={1}
+                max={PROFILE_RANGES.waist.max}
+                onChange={(waistCm) => update({ waistCm: Math.max(PROFILE_RANGES.waist.min, waistCm) })}
+              />
+              <Stepper
+                label="Tour de cou"
+                unit="cm · tour de cou"
+                value={settings.neckCm ?? 38}
+                step={0.5}
+                decimals={1}
+                max={PROFILE_RANGES.neck.max}
+                onChange={(neckCm) => update({ neckCm: Math.max(PROFILE_RANGES.neck.min, neckCm) })}
+              />
+              {settings.sex === 'female' && (
+                <Stepper
+                  label="Tour de hanches"
+                  unit="cm · tour de hanches"
+                  value={settings.hipCm ?? 95}
+                  step={0.5}
+                  decimals={1}
+                  max={PROFILE_RANGES.hip.max}
+                  onChange={(hipCm) => update({ hipCm: Math.max(PROFILE_RANGES.hip.min, hipCm) })}
+                />
+              )}
             </div>
           )}
         </div>

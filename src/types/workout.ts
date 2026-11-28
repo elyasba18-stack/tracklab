@@ -7,7 +7,7 @@ import type { TrainingCycle } from '../utils/cycle';
  * Les listes `as const` servent à la fois de types et de référentiel de validation (import JSON).
  */
 
-export const EXERCISE_CATEGORIES = ['machine', 'free-weight', 'bodyweight', 'cardio'] as const;
+export const EXERCISE_CATEGORIES = ['machine', 'free-weight', 'bodyweight', 'cardio', 'plyometrics'] as const;
 export type ExerciseCategory = (typeof EXERCISE_CATEGORIES)[number];
 
 /** Identifiants standardisés des groupes musculaires (V2). */
@@ -183,6 +183,8 @@ export interface BodyMetric {
   date: string;
   weightKg: number;
   note: string;
+  /** Tour de taille mesuré ce jour-là (V11.1, cm), facultatif. */
+  waistCm?: number | null;
 }
 
 export const TEMPLATE_ENVIRONMENTS = ['gym', 'home', 'outdoor'] as const;
@@ -238,16 +240,26 @@ export interface AppSettings {
   autoRest: boolean;
   /** Taille en centimètres (V11), `null` si non renseignée : sert au calcul de l'IMC. */
   heightCm: number | null;
+  /** Sexe (V11.1), pour la composition corporelle ; `null` si non renseigné. */
+  sex: BiologicalSex | null;
+  /** Âge en années (V11.1), `null` si non renseigné. */
+  ageYears: number | null;
+  /** Mensurations facultatives (V11.1, cm) : méthode US Navy. Hanches : femmes uniquement. */
+  waistCm: number | null;
+  neckCm: number | null;
+  hipCm: number | null;
 }
+
+export type BiologicalSex = 'male' | 'female';
 
 export interface SettingsEntry {
   key: 'app';
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 13 as const;
+export const EXPORT_SCHEMA_VERSION = 14 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
 export interface ExportPayload {
   app: 'TrackLab';
@@ -273,6 +285,7 @@ export const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
   'free-weight': 'Poids libres',
   bodyweight: 'Poids du corps',
   cardio: 'Cardio',
+  plyometrics: 'Pliométrie',
 };
 
 export const ENVIRONMENT_LABELS: Record<TemplateEnvironment, string> = {

@@ -69,7 +69,7 @@ describe('taille (heightCm) dans les réglages, la sauvegarde JSON et le bilan P
   it('sauvegarde JSON (format 13) : exportée, restaurée ; un format 12 sans taille reste importable', async () => {
     await saveSettings({ ...(await getSettings()), heightCm: 178 });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(13);
+    expect(exported.schemaVersion).toBe(14);
     expect(exported.settings.heightCm).toBe(178);
     const json = JSON.parse(JSON.stringify(exported)) as Record<string, unknown>;
     await db.settings.clear();
@@ -95,8 +95,8 @@ describe('taille (heightCm) dans les réglages, la sauvegarde JSON et le bilan P
     expect(plan.heightCm).toBe(178);
     expect(plan.sessions).toHaveLength(1);
     expect(plan.metrics).toEqual([{ date: '2026-11-25', weightKg: 80.4, note: '' }]);
-    expect(formatImportTotals({ workouts: 0, sets: 0, metrics: 0, exercisesCreated: 0, duplicates: 2, heightCm: 178 })).toBe(
-      '0 séance, 0 pesée biométrique, 0 exercice importés. 2 éléments déjà présents, ignorés. Taille renseignée : 178 cm.',
+    expect(formatImportTotals({ workouts: 0, sets: 0, metrics: 0, exercisesCreated: 0, duplicates: 2, profile: ['taille 178 cm'] })).toBe(
+      '0 séance, 0 pesée biométrique, 0 exercice importés. 2 éléments déjà présents, ignorés. Profil complété : taille 178 cm.',
     );
   });
 
@@ -142,10 +142,10 @@ describe('pesée rapide et exports CSV', () => {
 });
 
 describe('interface v11', () => {
-  it('Progression : carte « Biométrie · Poids & IMC » tout en bas, repliée, avec « + Pesée », IMC et courbe', async () => {
+  it('Progression : carte « Biométrie · Poids & Composition corporelle » tout en bas, repliée, avec « + Pesée », IMC et courbe', async () => {
     const view = (await import('../views/ProgressionView.tsx?raw')).default as string;
     expect(view).toMatch(/<SprintRecordsSection \/>\s*<BiometricsSection settings=\{settings\} \/>\s*<\/div>/);
-    expect(view).toContain('<Disclosure title="Biométrie · Poids & IMC"');
+    expect(view).toMatch(/<Disclosure\s+title="Biométrie · Poids & Composition corporelle"/);
     expect(view.match(/defaultOpen/g)).toHaveLength(1); // seul le cycle est ouvert par défaut
     for (const t of ['+ Pesée', 'IMC actuel', 'IMC cible', 'BmiGauge', "label: 'IMC cible'", "label: 'Objectif'"]) expect(view).toContain(t);
   });

@@ -15,6 +15,7 @@ import { computePersonalRecords, recordLabel, rollingAverage, type RecordKind } 
 import { formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
 import type { Exercise, WorkoutSet } from '../types/workout';
 import { BMI_CATEGORY_LABELS, bmiCategory, computeBmi, formatBmi } from '../utils/bmi';
+import { BODY_FAT_BAND_LABELS, BODY_FAT_METHOD_LABELS, estimateComposition } from '../utils/bodyComposition';
 import { version as APP_VERSION } from '../../package.json';
 
 export interface ExportCounts {
@@ -181,6 +182,20 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
     settings.heightCm
       ? `Taille : ${settings.heightCm} cm · IMC actuel : ${bmiText(currentKg)} · IMC cible : ${target ? bmiText(target) : 'non défini'}`
       : 'Taille non renseignée : IMC non calculé.',
+    `Sexe : ${settings.sex === 'male' ? 'Homme' : settings.sex === 'female' ? 'Femme' : 'non renseigné'} · ${settings.ageYears ? `âge : ${settings.ageYears} ans` : 'âge non renseigné'}`,
+    ...(settings.waistCm
+      ? [`Mensurations (cm) : taille ${comma(settings.waistCm)} · cou ${settings.neckCm ? comma(settings.neckCm) : '—'}${settings.sex === 'female' && settings.hipCm ? ` · hanches ${comma(settings.hipCm)}` : ''}`]
+      : []),
+    ...(() => {
+      const latestWaist = [...payload.bodyMetrics].reverse().find((m) => m.waistCm)?.waistCm ?? settings.waistCm;
+      const c = estimateComposition(currentKg, { sex: settings.sex, ageYears: settings.ageYears, heightCm: settings.heightCm, waistCm: latestWaist, neckCm: settings.neckCm, hipCm: settings.hipCm });
+      return c
+        ? [
+            `Masse grasse estimée : ${comma(c.bodyFatPct)} % (${BODY_FAT_BAND_LABELS[c.band]}) · masse grasse ${comma(c.fatMassKg)} kg · masse maigre ${comma(c.leanMassKg)} kg`,
+            `Estimation par ${BODY_FAT_METHOD_LABELS[c.method]}, à titre indicatif.`,
+          ]
+        : ['Composition corporelle non estimée : sexe, taille et âge (ou mensurations) nécessaires.'];
+    })(),
     ...(last
       ? [
           `Moyenne sur 7 jours : ${comma(last.average)} kg · ${plural(points.length, 'pesée enregistrée', 'pesées enregistrées')} · évolution depuis la première : ${signed(last.weightKg - (first?.weightKg ?? last.weightKg))} kg`,

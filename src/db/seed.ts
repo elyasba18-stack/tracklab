@@ -21,6 +21,7 @@ export const DEFAULT_MODE_BY_CATEGORY: Readonly<Record<ExerciseCategory, Trackin
   'free-weight': 'weighted',
   bodyweight: 'bodyweight',
   cardio: 'timed',
+  plyometrics: 'bodyweight',
 };
 
 /** Lieu par défaut d'une catégorie (V8). */
@@ -29,10 +30,11 @@ export const DEFAULT_ENVIRONMENT_BY_CATEGORY: Readonly<Record<ExerciseCategory, 
   'free-weight': 'gym',
   bodyweight: 'home',
   cardio: 'gym',
+  plyometrics: 'home',
 };
 
 /** Exercices de la bibliothèque pratiqués dehors. */
-const OUTDOOR = new Set(['sprint', 'jump-rope', 'run']);
+const OUTDOOR = new Set(['sprint', 'jump-rope', 'run', 'interval-30-30']);
 
 /**
  * Rôles explicites (V9.1) : principaux, secondaires, stabilisateurs / préhension (22 %).
@@ -78,6 +80,34 @@ function ex(
     trackingMode,
     tracksDistance,
     environment: OUTDOOR.has(slug) ? 'outdoor' : DEFAULT_ENVIRONMENT_BY_CATEGORY[category],
+    isCustom: false,
+    createdAt: 0,
+  };
+}
+
+
+/**
+ * Exercice aux rôles explicites (V11.1) : principal, secondaires, stabilisateurs / préhension.
+ * La liste `muscles` en découle (principaux d'abord).
+ */
+function exr(
+  slug: string,
+  name: string,
+  category: ExerciseCategory,
+  muscleRoles: MuscleRoles,
+  trackingMode: TrackingMode = DEFAULT_MODE_BY_CATEGORY[category],
+  tracksDistance = false,
+  environment?: TemplateEnvironment,
+): Exercise {
+  return {
+    id: `seed-${slug}`,
+    name,
+    category,
+    muscles: orderedMuscles(muscleRoles),
+    muscleRoles,
+    trackingMode,
+    tracksDistance,
+    environment: environment ?? (OUTDOOR.has(slug) ? 'outdoor' : DEFAULT_ENVIRONMENT_BY_CATEGORY[category]),
     isCustom: false,
     createdAt: 0,
   };
@@ -152,7 +182,83 @@ export const SEED_EXERCISES: readonly Exercise[] = [
   ex('rower', 'Rameur', 'cardio', ['back_upper', 'lats', 'quads', 'hamstrings', 'biceps', 'forearms'], 'timed', true),
   ex('elliptical', 'Vélo elliptique', 'cardio', ['quads', 'glutes']),
   ex('stair-climber', 'Escalier (stepper)', 'cardio', ['glutes', 'quads', 'calves']),
+
+  // ───── V11.1 : bibliothèque enrichie (rôles explicites ; avant-bras en stabilisateur sur les tirages et curls) ─────
+
+  // Pectoraux / poussée
+  exr('incline-bench-press', 'Développé incliné (barre)', 'free-weight', { chest: P, shoulders: S, triceps: S }),
+  exr('decline-bench-press', 'Développé décliné (barre)', 'free-weight', { chest: P, triceps: S, shoulders: S }),
+  exr('decline-db-press', 'Développé décliné (haltères)', 'free-weight', { chest: P, triceps: S, shoulders: S }),
+  exr('db-fly', 'Écartés couchés (haltères)', 'free-weight', { chest: P, shoulders: S }),
+  exr('incline-db-fly', 'Écartés inclinés (haltères)', 'free-weight', { chest: P, shoulders: S }),
+  exr('db-pullover', 'Pull-over (haltère)', 'free-weight', { chest: P, lats: S, triceps: T }),
+  exr('converging-chest-press', 'Développé convergent (machine)', 'machine', { chest: P, triceps: S, shoulders: S }),
+  exr('decline-push-up', 'Pompes déclinées (pieds surélevés)', 'bodyweight', { chest: P, shoulders: S, triceps: S, abs: T }),
+  exr('incline-push-up', 'Pompes inclinées (mains surélevées)', 'bodyweight', { chest: P, triceps: S, shoulders: S }),
+
+  // Dos / tirage
+  exr('close-grip-pulldown', 'Tirage vertical prise serrée neutre', 'machine', { lats: P, back_upper: S, biceps: S, forearms: T }),
+  exr('underhand-pulldown', 'Tirage vertical prise supination', 'machine', { lats: P, biceps: S, back_upper: S, forearms: T }),
+  exr('wide-cable-row', 'Tirage horizontal prise large', 'machine', { back_upper: P, lats: S, shoulders: S, biceps: S, forearms: T }),
+  exr('t-bar-row', 'Rowing T-bar', 'free-weight', { back_upper: P, lats: S, biceps: S, shoulders: S, forearms: T }),
+  exr('one-arm-db-row', 'Rowing haltère unilatéral', 'free-weight', { lats: P, back_upper: S, biceps: S, forearms: T }),
+  exr('straight-arm-pulldown', 'Pull-over à la poulie haute', 'machine', { lats: P, triceps: T, abs: T, forearms: T }),
+  exr('neutral-pull-up', 'Tractions prise neutre', 'bodyweight', { lats: P, biceps: S, back_upper: S, forearms: T }),
+  exr('chin-up', 'Tractions supination', 'bodyweight', { lats: P, biceps: S, back_upper: S, forearms: T }),
+  exr('face-pull', 'Face pull à la poulie', 'machine', { shoulders: P, back_upper: S, forearms: T }),
+  exr('db-reverse-fly', 'Oiseau penché (haltères)', 'free-weight', { shoulders: P, back_upper: S }),
+
+  // Épaules
+  exr('seated-db-press', 'Développé militaire assis (haltères)', 'free-weight', { shoulders: P, triceps: S }),
+  exr('cable-lateral-raise', 'Élévations latérales à la poulie', 'machine', { shoulders: P }),
+  exr('db-front-raise', 'Élévations frontales (haltères)', 'free-weight', { shoulders: P, chest: T }),
+  exr('cable-front-raise', 'Élévations frontales à la poulie', 'machine', { shoulders: P, chest: T }),
+  exr('barbell-upright-row', 'Rowing menton (barre)', 'free-weight', { shoulders: P, back_upper: S, biceps: T, forearms: T }),
+  exr('cable-upright-row', 'Rowing menton à la poulie', 'machine', { shoulders: P, back_upper: S, biceps: T, forearms: T }),
+  exr('arnold-press', 'Arnold press (haltères)', 'free-weight', { shoulders: P, triceps: S }),
+
+  // Bras
+  exr('incline-db-curl', 'Curl incliné (haltères)', 'free-weight', { biceps: P, forearms: T }),
+  exr('preacher-curl', 'Curl pupitre (Larry Scott)', 'free-weight', { biceps: P, forearms: T }),
+  exr('concentration-curl', 'Curl concentré (haltère)', 'free-weight', { biceps: P, forearms: T }),
+  exr('reverse-curl', 'Curl inversé (barre)', 'free-weight', { forearms: P, biceps: S }),
+  exr('skullcrusher', 'Barre au front (skullcrusher)', 'free-weight', { triceps: P }),
+  exr('overhead-cable-extension', 'Extension triceps derrière la tête (poulie)', 'machine', { triceps: P }),
+  exr('triceps-kickback', 'Kickback triceps (haltère)', 'free-weight', { triceps: P }),
+  exr('bench-dip', 'Dips entre deux bancs', 'bodyweight', { triceps: P, chest: S, shoulders: S }),
+  exr('dead-hang', 'Dead hang (suspension barre fixe)', 'bodyweight', { forearms: P, lats: T, back_upper: T }, 'timed'),
+
+  // Jambes & fessiers
+  exr('front-squat', 'Front squat (barre)', 'free-weight', { quads: P, glutes: S, abs: T }),
+  exr('bulgarian-split-squat', 'Squat bulgare (haltères)', 'free-weight', { quads: P, glutes: S, hamstrings: T }),
+  exr('hack-squat', 'Hack squat (machine)', 'machine', { quads: P, glutes: S }),
+  exr('walking-lunge', 'Fentes marchées (haltères)', 'free-weight', { quads: P, glutes: S, hamstrings: S }),
+  exr('sumo-deadlift', 'Soulevé de terre sumo', 'free-weight', { glutes: P, quads: S, hamstrings: S, back_upper: S, forearms: T }),
+  exr('good-morning', 'Good morning (barre)', 'free-weight', { hamstrings: P, glutes: S, back_upper: S }),
+  exr('seated-calf-raise', 'Mollets assis (machine)', 'machine', { calves: P }),
+  exr('leg-press-calf-raise', 'Mollets à la presse', 'machine', { calves: P }),
+
+  // Street workout & poids du corps
+  exr('muscle-up', 'Muscle-up (barre)', 'bodyweight', { lats: P, triceps: S, chest: S, biceps: S, forearms: T }),
+  exr('australian-pull-up', 'Tractions australiennes', 'bodyweight', { back_upper: P, lats: S, biceps: S, forearms: T }),
+  exr('l-sit', 'L-sit (équerre)', 'bodyweight', { abs: P, triceps: S, quads: T }, 'timed'),
+  exr('tuck-planche', 'Planche tuck', 'bodyweight', { shoulders: P, chest: S, abs: S, triceps: T }, 'timed'),
+  exr('straddle-planche', 'Planche straddle', 'bodyweight', { shoulders: P, chest: S, abs: S, triceps: T }, 'timed'),
+  exr('handstand-push-up', 'Pompes en poirier (handstand push-up)', 'bodyweight', { shoulders: P, triceps: S, back_upper: T }),
+  exr('dragon-flag', 'Dragon flag', 'bodyweight', { abs: P, back_upper: T, glutes: T }),
+  exr('ab-wheel', 'Roue abdominale (ab wheel)', 'bodyweight', { abs: P, lats: T, shoulders: T }),
+  exr('cable-crunch', 'Crunch à la poulie haute', 'machine', { abs: P }),
+  exr('dynamic-plank', 'Gainage dynamique', 'bodyweight', { abs: P, shoulders: S }, 'timed'),
+
+  // Cardio, explosivité & boxe
+  exr('box-jump', 'Sauts sur boîte (box jumps)', 'plyometrics', { quads: P, glutes: S, calves: S }),
+  exr('shadow-boxing', 'Shadow boxing (rounds)', 'cardio', { shoulders: P, abs: S, calves: T }, 'timed', false, 'home'),
+  exr('heavy-bag', 'Sac de frappe (rounds)', 'cardio', { shoulders: P, abs: S, back_upper: T, triceps: T }, 'timed'),
+  exr('interval-30-30', 'Fractionné 30/30', 'cardio', { quads: P, hamstrings: S, calves: S, glutes: S }, 'timed', true),
+  exr('recumbent-bike', 'Vélo assis (semi-allongé)', 'cardio', { quads: P, glutes: S }, 'timed', true),
+  exr('skierg', 'SkiErg', 'cardio', { lats: P, triceps: S, abs: S, back_upper: S }, 'timed', true),
 ];
+
 
 // ───────────────────────────── Modèles de séances (V4) ─────────────────────────────
 

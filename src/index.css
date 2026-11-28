@@ -3917,3 +3917,81 @@ button.list-row:active {
   top: 6px;
   transform: translateX(-50%);
 }
+
+/* ───────────── V11.1 : profil (sexe, mensurations) ───────────── */
+.profile-sex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.profile-sex .segmented {
+  flex: 0 1 200px;
+}
+
+.profile-measures {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ───────────── V11.1 : composition corporelle ───────────── */
+.disclosure--wrap .disclosure-title {
+  white-space: normal;
+  line-height: 1.25;
+  padding: 8px 0;
+}
+
+.bmi-values--three {
+  grid-template-columns: 1.3fr 1fr 1fr;
+}
+
+.bmi-value--small {
+  font-size: 20px;
+  padding-top: 8px;
+}
+
+.bmi-waist-toggle {
+  padding: 0;
+  min-height: var(--touch);
+}
+
+.fat-bands {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.fat-bands li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  font-size: 11px;
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.fat-bands li span:first-child {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fat-bands li[aria-current='true'] {
+  background: var(--steel-tint);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--steel);
+}
+
+.bio-chart .segmented .segment {
+  white-space: nowrap;
+  font-size: 14px;
+}

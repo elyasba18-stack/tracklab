@@ -81,9 +81,14 @@ export async function planWorkout(request: WorkoutRequest, adapter: CopilotReado
     if (eligible.length > 0) notes.push(`Aucun exercice ${ENV_LABELS[request.environment]} ne convient avec ces contraintes : exercices d'autres lieux proposés.`);
   }
 
+  // V11.1 : à pertinence égale, les exercices déjà pratiqués passent devant (charges connues du Carnet).
+  const practiced = new Set(
+    (await Promise.all(eligible.map(async (e) => ((await adapter.getExerciseHistory(e.id)).length > 0 ? e.id : null)))).filter((id): id is string => id !== null),
+  );
   const score = (e: ExerciseInfo) => {
     const roles = rolesOf(e);
     let value = targets.reduce((sum, t) => sum + (roles[t] ? MUSCLE_ROLE_WEIGHTS[roles[t]!] : 0), 0);
+    if (practiced.has(e.id)) value += 0.4;
     const idx = suggested.indexOf(e.id);
     if (idx >= 0) value += 2 - idx * 0.1; // choix de Gemini, dans son ordre
     value -= avoid.filter((m) => roles[m] === 'tertiary').length * 0.3;

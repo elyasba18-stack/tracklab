@@ -60,6 +60,17 @@ export interface ImportPlan {
   skippedRows: number;
   /** Taille trouvée (V11 : colonne « Taille », ligne « Taille : 178 cm » d'un bilan PDF), `null` sinon. */
   heightCm: number | null;
+  /** Profil trouvé (V11.1) : taille, sexe, âge, mensurations ; seuls les champs lus sont présents. */
+  profile: ImportedProfile;
+}
+
+export interface ImportedProfile {
+  heightCm?: number;
+  sex?: 'male' | 'female';
+  ageYears?: number;
+  waistCm?: number;
+  neckCm?: number;
+  hipCm?: number;
 }
 
 export interface AnalyzeOptions {
@@ -409,7 +420,7 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   const metrics: string[][] = [];
   let contextDate = '';
   let contextName = '';
-  let profile = '';
+  const profile = { height: '', sex: '', age: '', waist: '', neck: '', hip: '' };
   let i = 0;
   let tableNo = 0;
 
@@ -425,8 +436,15 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   };
 
   const readFree = (text: string) => {
-    const height = /\b(?:taille|height|stature)\s*[:=]?\s*(\d{3})\s*cm\b/i.exec(text);
-    if (height) profile = height[1]!;
+    const height = /(?<!tour de )\b(?:taille|height|stature)\s*[:=]?\s*(\d{3})\s*cm\b/i.exec(text);
+    if (height) profile.height = height[1]!;
+    const sex = /\bsexe\s*:\s*(homme|femme)\b/i.exec(text);
+    if (sex) profile.sex = sex[1]!;
+    // « \b » ne voit pas de limite de mot avant « â » (hors ASCII) : séparateur explicite.
+    const age = /(?:^|[\s·,;])[âa]ge\s*:\s*(\d{2,3})\s*ans\b/i.exec(text);
+    if (age) profile.age = age[1]!;
+    const measures = /mensurations[^:]*:\s*taille\s*(\d+(?:[.,]\d)?)\s*·\s*cou\s*(\d+(?:[.,]\d)?)(?:\s*·\s*hanches\s*(\d+(?:[.,]\d)?))?/i.exec(text);
+    if (measures) [profile.waist, profile.neck, profile.hip] = [measures[1]!, measures[2]!, measures[3] ?? ''];
     const set = FREE_SET.exec(text);
     if (set) {
       free.push([contextDate, contextName, set[1]!.trim(), set[2]!, set[3]!, set[4] ? `${set[4]} ${set[5] ?? 'kg'}` : '', set[6] ?? '']);
@@ -485,7 +503,13 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   }
   if (free.length) tables.push({ name: `${name} › texte libre`, header: ['Date', 'Séance', 'Exercice', 'Séries', 'Reps', 'Poids', 'RPE'], rows: free });
   if (metrics.length) tables.push({ name: `${name} › mesures`, header: ['Date', 'Poids de corps', 'Masse grasse'], rows: metrics });
-  if (profile) tables.push({ name: `${name} › profil`, header: ['Taille (cm)'], rows: [[profile]] });
+  if (Object.values(profile).some(Boolean)) {
+    tables.push({
+      name: `${name} › profil`,
+      header: ['Taille (cm)', 'Sexe', 'Âge', 'Tour de taille (cm)', 'Tour de cou (cm)', 'Tour de hanches (cm)'],
+      rows: [[profile.height, profile.sex, profile.age, profile.waist, profile.neck, profile.hip]],
+    });
+  }
   return tables;
 }
 
@@ -778,7 +802,7 @@ const SESSION_GAP_MS = 4 * 3_600_000;
 
 /** Analyse des tableaux → séances, pesées et exercices prêts à importer. */
 export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOptions = {}): ImportPlan {
-  const plan: ImportPlan = { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null };
+  const plan: ImportPlan = { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null, profile: {} };
   const setRows: (CsvSetRow & { title: string; order: number })[] = [];
   const metricsByDay = new Map<string, CsvBodyMetric>();
   const exercises = new Map<string, ExerciseDraft>();
@@ -787,18 +811,13 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
   for (const table of tables) {
     const rows = table.rows.filter((r) => r.some((c) => c.trim()));
     const mapping = mapColumns({ ...table, rows }, options);
-    // Taille (V11) : colonne « Taille (cm) » / « height », hors notation des autres champs.
-    const heightCol = (table.header ?? []).findIndex((h) => /^(taille|height|stature)( cm)?$/.test(normalizeText(h)));
-    if (heightCol >= 0) {
-      for (const [field, col] of Object.entries(mapping)) if (col === heightCol) delete mapping[field as FieldId];
-      for (const r of rows) {
-        const cm = parseLooseNumber(r[heightCol]);
-        if (cm !== null && cm >= 100 && cm <= 250) plan.heightCm = Math.round(cm);
-      }
-    }
+    // Profil (V11, V11.1) : taille, sexe, âge, mensurations, hors notation des autres champs.
+    const profileCols = readProfileColumns(table.header ?? [], rows, plan.profile);
+    for (const [field, col] of Object.entries(mapping)) if (profileCols.has(col)) delete mapping[field as FieldId];
+    plan.heightCm = plan.profile.heightCm ?? null;
     const exerciseHeader = mapping.exerciseName !== undefined ? (table.header?.[mapping.exerciseName] ?? '') : '';
     const kinds = classifyTable(mapping, rows.length > 0, headerScore('exerciseName', exerciseHeader) >= 0.6);
-    if (heightCol >= 0 && plan.heightCm !== null) kinds.push('profile');
+    if (profileCols.size > 0 && Object.keys(plan.profile).length > 0) kinds.push('profile');
     const label = (col: number | undefined) => (col === undefined ? undefined : (table.header?.[col]?.trim() || `colonne ${col + 1}`));
     plan.sections.push({
       name: table.name,
@@ -921,6 +940,42 @@ function setCount(rows: readonly string[][], mapping: ColumnMapping, row: readon
   return rows.filter((r) => key(r) === k).length === 1;
 }
 
+
+// ───────────────────────────── Profil (V11.1) ─────────────────────────────
+
+const PROFILE_COLUMNS: { key: keyof ImportedProfile; header: RegExp; min: number; max: number }[] = [
+  { key: 'heightCm', header: /^(taille|height|stature)( cm)?$/, min: 100, max: 250 },
+  { key: 'ageYears', header: /^(age|age ans|age years)$/, min: 12, max: 100 },
+  { key: 'waistCm', header: /^(tour de taille|waist|waist circumference)( cm)?$/, min: 40, max: 200 },
+  { key: 'neckCm', header: /^(tour de cou|neck|neck circumference)( cm)?$/, min: 20, max: 70 },
+  { key: 'hipCm', header: /^(tour de hanches?|hips?|hip circumference)( cm)?$/, min: 50, max: 200 },
+];
+
+/** Lit les colonnes de profil d'un tableau (dernière valeur valide) ; renvoie leurs index. */
+function readProfileColumns(header: readonly string[], rows: readonly string[][], out: ImportedProfile): Set<number> {
+  const used = new Set<number>();
+  header.forEach((raw, col) => {
+    const h = normalizeText(raw);
+    if (/^(sexe|sex|genre|gender)$/.test(h)) {
+      used.add(col);
+      for (const r of rows) {
+        const v = normalizeText(r[col] ?? '');
+        if (/^(homme|h|male|m|man)$/.test(v)) out.sex = 'male';
+        else if (/^(femme|f|female|woman|w)$/.test(v)) out.sex = 'female';
+      }
+      return;
+    }
+    const spec = PROFILE_COLUMNS.find((c) => c.header.test(h));
+    if (!spec) return;
+    used.add(col);
+    for (const r of rows) {
+      const n = parseLooseNumber(r[col]);
+      if (n !== null && n >= spec.min && n <= spec.max) (out as Record<string, number>)[spec.key] = spec.key === 'heightCm' || spec.key === 'ageYears' ? Math.round(n) : Math.round(n * 10) / 10;
+    }
+  });
+  return used;
+}
+
 // ───────────────────────────── Fichiers ─────────────────────────────
 
 export interface FileAnalysis {
@@ -933,11 +988,11 @@ export interface FileAnalysis {
   kinds: DataKind[];
 }
 
-const emptyPlan = (): ImportPlan => ({ sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null });
+const emptyPlan = (): ImportPlan => ({ sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null, profile: {} });
 
 function finish(fileName: string, format: SourceFormat, plan: ImportPlan): FileAnalysis {
   const kinds = [...new Set(plan.sections.flatMap((s) => s.kinds))];
-  const found = plan.sessions.length + plan.metrics.length + plan.exercises.length > 0 || plan.heightCm !== null;
+  const found = plan.sessions.length + plan.metrics.length + plan.exercises.length > 0 || Object.keys(plan.profile).length > 0;
   return { fileName, format, kind: found ? 'data' : 'unknown', plan, kinds };
 }
 
@@ -971,8 +1026,8 @@ export interface ImportTotals {
   metrics: number;
   exercisesCreated: number;
   duplicates: number;
-  /** Taille reprise du fichier (V11), seulement si elle n'était pas renseignée. */
-  heightCm?: number | null;
+  /** Champs du profil repris du fichier (V11.1), seulement ceux qui n'étaient pas renseignés : « taille 178 cm »… */
+  profile?: string[];
 }
 
 const KIND_LABELS: Record<DataKind, string> = { workouts: 'séances', bodyMetrics: 'biométrie', exercises: 'exercices', profile: 'profil' };
@@ -990,6 +1045,43 @@ export function formatImportTotals(t: ImportTotals): string {
   const parts = [`${plural(t.workouts, 'séance')}${t.sets ? ` (${plural(t.sets, 'série')})` : ''}`, plural(t.metrics, 'pesée biométrique', 'pesées biométriques'), plural(t.exercisesCreated, 'exercice')];
   let text = `${parts.join(', ')} importés.`;
   if (t.duplicates) text += ` ${plural(t.duplicates, 'élément déjà présent', 'éléments déjà présents')}, ignoré${t.duplicates > 1 ? 's' : ''}.`;
-  if (t.heightCm) text += ` Taille renseignée : ${t.heightCm} cm.`;
+  if (t.profile?.length) text += ` Profil complété : ${t.profile.join(', ')}.`;
   return text;
+}
+
+/**
+ * Champs du profil à reprendre d'un fichier importé (V11.1) : uniquement ceux qui ne sont pas
+ * déjà renseignés sur l'appareil (l'import complète, il ne remplace jamais).
+ */
+export function profilePatch(
+  current: { heightCm: number | null; sex: 'male' | 'female' | null; ageYears: number | null; waistCm: number | null; neckCm: number | null; hipCm: number | null },
+  found: ImportedProfile,
+): { values: ImportedProfile; changes: string[] } {
+  const values: ImportedProfile = {};
+  const changes: string[] = [];
+  const num = (n: number) => String(n).replace('.', ',');
+  if (found.heightCm && current.heightCm === null) {
+    values.heightCm = found.heightCm;
+    changes.push(`taille ${found.heightCm} cm`);
+  }
+  if (found.sex && current.sex === null) {
+    values.sex = found.sex;
+    changes.push(`sexe ${found.sex === 'male' ? 'homme' : 'femme'}`);
+  }
+  if (found.ageYears && current.ageYears === null) {
+    values.ageYears = found.ageYears;
+    changes.push(`âge ${found.ageYears} ans`);
+  }
+  for (const [key, label] of [
+    ['waistCm', 'tour de taille'],
+    ['neckCm', 'tour de cou'],
+    ['hipCm', 'tour de hanches'],
+  ] as const) {
+    const v = found[key];
+    if (v && current[key] === null) {
+      values[key] = v;
+      changes.push(`${label} ${num(v)} cm`);
+    }
+  }
+  return { values, changes };
 }

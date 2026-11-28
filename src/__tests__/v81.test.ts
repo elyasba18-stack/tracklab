@@ -167,7 +167,7 @@ describe('course enregistrée avec télémétrie', () => {
     await syncSeedExercises();
     await saveRun(run(6));
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(13);
+    expect(exported.schemaVersion).toBe(14);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
