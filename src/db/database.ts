@@ -36,7 +36,7 @@ import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
-import type { CsvBodyMetric, CsvSession } from '../utils/csvImport';
+import type { CsvBodyMetric, CsvSession, CsvSetRow } from '../utils/csvImport';
 import { computePersonalRecords, type PersonalRecord, type RecordKind } from '../utils/progression';
 
 /**
@@ -549,6 +549,52 @@ const normalizeName = (s: string) =>
     .trim();
 const minuteKey = (t: number) => Math.floor(t / 60_000);
 
+/** Données d'une ligne utiles à la création d'un exercice inconnu. */
+type ExerciseSeed = Pick<CsvSetRow, 'exercise' | 'category' | 'muscle'> & Partial<Pick<CsvSetRow, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'>>;
+
+/**
+ * Exercices reconnus par leur nom (casse et accents ignorés) ; les inconnus sont créés, en
+ * exercices personnels, avec une modalité déduite des valeurs (durée seule : chronométré ;
+ * lest, ou reps sans charge : poids du corps ; sinon : à charge).
+ */
+async function ensureExercises(rows: readonly ExerciseSeed[]): Promise<{ byName: Map<string, Exercise>; created: number }> {
+  const byName = new Map((await db.exercises.toArray()).map((e) => [normalizeName(e.name), e]));
+  const categoryOf = new Map(Object.entries(CATEGORY_LABELS).map(([k, v]) => [normalizeName(v), k as ExerciseCategory]));
+  const muscleOf = new Map(Object.entries(MUSCLE_LABELS).map(([k, v]) => [normalizeName(v), k as MuscleGroup]));
+  let created = 0;
+  for (const row of rows) {
+    const name = normalizeName(row.exercise);
+    if (!name || byName.has(name)) continue;
+    const reps = row.reps ?? null;
+    const duration = row.durationSec ?? null;
+    const weight = row.weightKg ?? null;
+    const added = row.addedWeightKg ?? null;
+    const trackingMode: TrackingMode =
+      reps === null && duration !== null ? 'timed' : added !== null || (reps !== null && (weight === null || weight === 0) && row.weightKg !== undefined) ? 'bodyweight' : 'weighted';
+    const category = categoryOf.get(normalizeName(row.category)) ?? (trackingMode === 'timed' ? 'cardio' : trackingMode === 'bodyweight' ? 'bodyweight' : 'free-weight');
+    const muscles = row.muscle
+      .split(/[,;/+]/)
+      .map((m) => muscleOf.get(normalizeName(m)))
+      .filter((m): m is MuscleGroup => m !== undefined);
+    const exercise = await addExercise({
+      name: row.exercise.trim().slice(0, 60),
+      category,
+      muscles: [...new Set(muscles)],
+      trackingMode,
+      tracksDistance: (row.distanceMeters ?? null) !== null,
+    });
+    byName.set(name, exercise);
+    created++;
+  }
+  return { byName, created };
+}
+
+/** Importe une liste d'exercices (V10.3) : seuls les noms inconnus sont créés. */
+export async function importCsvExercises(drafts: readonly Pick<CsvSetRow, 'exercise' | 'category' | 'muscle'>[]): Promise<{ exercisesCreated: number; duplicates: number }> {
+  const { created } = await ensureExercises(drafts);
+  return { exercisesCreated: created, duplicates: drafts.length - created };
+}
+
 /**
  * Importe les séances d'un CSV (export TrackLab ou compatible), en complément des données
  * existantes : exercices reconnus par leur nom (créés sinon), heure exacte de chaque série
@@ -559,25 +605,8 @@ export async function importCsvSessions(sessions: readonly CsvSession[]): Promis
   if (sessions.length === 0) return result;
 
   // 1. Exercices : par nom ; inconnus créés (modalité déduite des colonnes remplies).
-  const byName = new Map((await db.exercises.toArray()).map((e) => [normalizeName(e.name), e]));
-  const categoryOf = new Map(Object.entries(CATEGORY_LABELS).map(([k, v]) => [normalizeName(v), k as ExerciseCategory]));
-  const muscleOf = new Map(Object.entries(MUSCLE_LABELS).map(([k, v]) => [normalizeName(v), k as MuscleGroup]));
-  for (const row of sessions.flatMap((x) => x.rows)) {
-    const name = normalizeName(row.exercise);
-    if (byName.has(name)) continue;
-    const trackingMode: TrackingMode = row.reps === null && row.durationSec !== null ? 'timed' : row.addedWeightKg !== null ? 'bodyweight' : 'weighted';
-    const category = categoryOf.get(normalizeName(row.category)) ?? (trackingMode === 'timed' ? 'cardio' : trackingMode === 'bodyweight' ? 'bodyweight' : 'free-weight');
-    const muscle = muscleOf.get(normalizeName(row.muscle));
-    const created = await addExercise({
-      name: row.exercise.trim().slice(0, 60),
-      category,
-      muscles: muscle ? [muscle] : [],
-      trackingMode,
-      tracksDistance: row.distanceMeters !== null,
-    });
-    byName.set(name, created);
-    result.exercisesCreated++;
-  }
+  const { byName, created } = await ensureExercises(sessions.flatMap((x) => x.rows));
+  result.exercisesCreated = created;
 
   // 2. Séances, sans doublon.
   await db.transaction('rw', [db.workouts, db.sets, db.bodyMetrics, db.settings, db.templates], async () => {

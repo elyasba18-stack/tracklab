@@ -3726,3 +3726,45 @@ button.list-row:active {
     border-color: rgba(255, 255, 255, 0.3);
   }
 }
+
+/* ───────────── V10.3 : rapport d'import universel ───────────── */
+.import-report {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.import-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.import-report-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--green);
+}
+
+.import-report--empty .import-report-title {
+  color: var(--orange);
+}
+
+.import-report-totals {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.import-report-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}

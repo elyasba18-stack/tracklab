@@ -2937,12 +2937,12 @@ describe('import CSV (v10.1.2)', () => {
     expect(parseCsv("Date;Note\n2026-11-01;'=SOMME(A1)\n").rows[1]).toEqual(['2026-11-01', '=SOMME(A1)']);
   });
 
-  it('résume l’import et accepte .json et .csv, plusieurs fichiers à la fois', async () => {
+  it('résume l’import et accepte .json, .csv et .pdf, plusieurs fichiers à la fois', async () => {
     expect(formatImportSummary({ workouts: 3, sets: 24, metrics: 12, exercisesCreated: 2, duplicates: 1, unknownFiles: [] })).toBe(
       'Import CSV : 3 séances (24 séries), 12 pesées, 2 exercices importés. 1 élément déjà présent, ignoré.',
     );
     const view = (await import('../views/SettingsView.tsx?raw')).default as string;
-    expect(view).toContain('accept=".json,.csv,application/json,text/csv"');
+    expect(view).toContain('accept=".json,.csv,.pdf,application/json,text/csv,application/pdf"');
     expect(view).toMatch(/\n\s+multiple\n/);
   });
 

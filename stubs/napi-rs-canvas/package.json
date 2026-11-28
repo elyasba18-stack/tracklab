@@ -1,0 +1,7 @@
+{
+  "name": "@napi-rs/canvas",
+  "version": "1.0.13-tracklab-stub",
+  "description": "Module vide : pdfjs-dist ne s'en sert que sous Node (rendu canvas). TrackLab n'extrait que du texte, dans le navigateur ; aucun binaire natif (CLAUDE.md).",
+  "main": "index.js",
+  "license": "MIT"
+}

@@ -39,7 +39,9 @@ export default defineConfig({
       },
       workbox: {
         // Tout l'app shell est précaché : l'app démarre sans réseau.
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,ico,webmanifest}'],
+        // V10.3 : le worker PDF (~1,3 Mo) est précaché pour lire un PDF hors ligne.
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         // V8 : tuiles de carte déjà consultées (OpenStreetMap ou CARTO), disponibles hors ligne.

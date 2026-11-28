@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Eye, EyeOff, FileSpreadsheet, LocateOff, RefreshCw, RotateCcw, Upload, Wifi } from 'lucide-react';
+import { Download, Eye, EyeOff, FileSpreadsheet, LocateOff, RefreshCw, RotateCcw, Upload, Wifi, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   exportAll,
   getBodyMetrics,
   getDataStats,
   getEffectiveBodyweight,
+  getExercises,
   getLatestBodyMetric,
   importAll,
   importCsvBodyMetrics,
+  importCsvExercises,
   importCsvSessions,
   markBackupDone,
   parseExportPayload,
@@ -37,7 +39,16 @@ import {
   useOnline,
 } from '../geminiConfig';
 import { clearConversation, exchangeCount, useConversation } from '../copilot/conversation';
-import { detectCsvKind, formatImportSummary, parseBodyweightCsv, parseCsv, parseSetsCsv } from '../utils/csvImport';
+import {
+  analyzeCsvText,
+  analyzeJsonValue,
+  analyzePdfItems,
+  describeFile,
+  formatImportTotals,
+  formatOf,
+  type FileAnalysis,
+  type ImportTotals,
+} from '../utils/universalImporter';
 import { forgetLastPosition, readLastPosition } from '../lastPosition';
 import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
@@ -52,6 +63,13 @@ import {
 import { applyPwaUpdate, checkForUpdate, usePwaState, type ManualCheckResult, type PwaState } from '../pwa';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
+
+interface ImportReport {
+  ok: boolean;
+  /** « bilan.pdf — PDF · séances + biométrie », un par fichier. */
+  files: string[];
+  totals: string;
+}
 
 type Message = { kind: 'ok' | 'error'; text: string };
 
@@ -382,6 +400,8 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   };
   const [pending, setPending] = useState<ExportPayload | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
+  const [report, setReport] = useState<ImportReport | null>(null);
+  const [importing, setImporting] = useState(false);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const importConfirm = useTwoStepConfirm(5000);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -430,65 +450,84 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   }
 
   /**
-   * Import (V10.1.2) : un JSON (sauvegarde complète, remplace tout après confirmation) ou un
-   * ou plusieurs CSV (séances, biométrie), importés en complément, sans doublon.
+   * Import universel (V10.3) : JSON, CSV et PDF, plusieurs fichiers. Une sauvegarde TrackLab
+   * (JSON) remplace tout après confirmation et s'importe seule ; tout autre fichier est
+   * analysé (`src/utils/universalImporter.ts` : colonnes notées par en-tête et contenu,
+   * type de données détecté) puis ajouté en complément, sans doublon.
    */
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
     const files = [...(e.target.files ?? [])];
     e.target.value = '';
     if (files.length === 0) return;
     importConfirm.reset();
-    const isJson = (f: File) => /\.json$/i.test(f.name) || f.type.includes('json');
-    const jsonFiles = files.filter(isJson);
-    if (jsonFiles.length === 0) {
-      await importCsvFiles(files);
-      return;
-    }
-    if (files.length > 1) {
-      setPending(null);
-      setMessage({ kind: 'error', text: 'Importez la sauvegarde JSON seule (elle remplace toutes les données), puis les CSV si besoin.' });
-      return;
-    }
-    const file = jsonFiles[0]!;
-    try {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(await file.text());
-      } catch {
-        throw new Error("Import invalide : le fichier n'est pas un JSON lisible.");
-      }
-      setPending(parseExportPayload(raw));
-      setMessage(null);
-    } catch (err) {
-      setPending(null);
-      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Fichier illisible.' });
-    }
-  }
-
-  async function importCsvFiles(files: File[]) {
     setPending(null);
-    const total = { workouts: 0, sets: 0, metrics: 0, exercisesCreated: 0, duplicates: 0, unknownFiles: [] as string[] };
+    setMessage(null);
+    setReport(null);
+    setImporting(true);
     try {
+      const knownExercises = (await getExercises()).map((x) => x.name);
+      const analyses: FileAnalysis[] = [];
+      const backups: unknown[] = [];
       for (const file of files) {
-        const text = await file.text();
-        const header = parseCsv(text).rows[0];
-        const kind = header ? detectCsvKind(header) : null;
-        if (kind === 'sets') {
-          const r = await importCsvSessions(parseSetsCsv(text).sessions);
-          total.workouts += r.workouts;
-          total.sets += r.sets;
-          total.exercisesCreated += r.exercisesCreated;
-          total.duplicates += r.duplicates;
-        } else if (kind === 'bodyweight') {
-          const r = await importCsvBodyMetrics(parseBodyweightCsv(text).metrics);
-          total.metrics += r.metrics;
-          total.duplicates += r.duplicates;
-        } else total.unknownFiles.push(file.name);
+        const format = formatOf(file);
+        if (format === 'json') {
+          let raw: unknown;
+          try {
+            raw = JSON.parse((await file.text()).replace(/^﻿/, ''));
+          } catch {
+            throw new Error(`${file.name} : JSON illisible.`);
+          }
+          const analysis = analyzeJsonValue(raw, file.name, { knownExercises });
+          if (analysis.kind === 'backup') backups.push(raw);
+          analyses.push(analysis);
+        } else if (format === 'pdf') {
+          const { extractPdfTextItems } = await import('../utils/pdfText');
+          let items;
+          try {
+            items = await extractPdfTextItems(await file.arrayBuffer());
+          } catch {
+            throw new Error(`${file.name} : PDF illisible (protégé par mot de passe ou endommagé).`);
+          }
+          analyses.push(analyzePdfItems(items, file.name, { knownExercises }));
+        } else if (format === 'csv') analyses.push(analyzeCsvText(await file.text(), file.name, { knownExercises }));
+        else analyses.push({ fileName: file.name, format: 'csv', kind: 'unknown', plan: { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0 }, kinds: [] });
       }
-      const nothing = total.workouts + total.metrics === 0 && total.duplicates === 0;
-      setMessage({ kind: nothing ? 'error' : 'ok', text: formatImportSummary(total) });
+
+      if (backups.length > 0) {
+        if (files.length > 1) {
+          setMessage({ kind: 'error', text: 'Importez la sauvegarde TrackLab seule (elle remplace toutes les données), puis les autres fichiers.' });
+          return;
+        }
+        setPending(parseExportPayload(backups[0]));
+        return;
+      }
+
+      const totals: ImportTotals = { workouts: 0, sets: 0, metrics: 0, exercisesCreated: 0, duplicates: 0 };
+      for (const { plan } of analyses) {
+        if (plan.metrics.length) {
+          // Pesées d'abord : le poids de corps du jour sert aux séries au poids du corps.
+          const r = await importCsvBodyMetrics(plan.metrics);
+          totals.metrics += r.metrics;
+          totals.duplicates += r.duplicates;
+        }
+        if (plan.exercises.length) {
+          const r = await importCsvExercises(plan.exercises.map((x) => ({ exercise: x.name, category: x.category, muscle: x.muscle })));
+          totals.exercisesCreated += r.exercisesCreated;
+        }
+        if (plan.sessions.length) {
+          const r = await importCsvSessions(plan.sessions);
+          totals.workouts += r.workouts;
+          totals.sets += r.sets;
+          totals.exercisesCreated += r.exercisesCreated;
+          totals.duplicates += r.duplicates;
+        }
+      }
+      const nothing = totals.workouts + totals.metrics + totals.exercisesCreated === 0 && totals.duplicates === 0;
+      setReport({ ok: !nothing, files: analyses.map(describeFile), totals: nothing ? 'Aucune donnée importée : colonnes non reconnues.' : formatImportTotals(totals) });
     } catch (err) {
-      setMessage({ kind: 'error', text: err instanceof Error ? `Import CSV interrompu : ${err.message}` : 'Import CSV interrompu.' });
+      setMessage({ kind: 'error', text: err instanceof Error ? `Import interrompu : ${err.message}` : 'Import interrompu.' });
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -675,14 +714,14 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
             <button type="button" className="list-row" onClick={() => fileInput.current?.click()}>
               <Upload size={20} className="accent" aria-hidden="true" />
               <span className="list-row-main">
-                <span className="list-row-title">Importer (JSON ou CSV)</span>
-                <span className="list-row-sub">JSON : remplace toutes les données · CSV séances / biométrie : ajoutés, sans doublon</span>
+                <span className="list-row-title">{importing ? 'Analyse en cours…' : 'Importer (JSON, CSV ou PDF)'}</span>
+                <span className="list-row-sub">Sauvegarde TrackLab : remplace tout · autres fichiers : séances, pesées et exercices ajoutés, sans doublon</span>
               </span>
             </button>
             <input
               ref={fileInput}
               type="file"
-              accept=".json,.csv,application/json,text/csv"
+              accept=".json,.csv,.pdf,application/json,text/csv,application/pdf"
               multiple
               hidden
               onChange={(e) => void handleFile(e)}
@@ -709,6 +748,23 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
                 {importConfirm.armed ? 'Confirmer' : 'Remplacer'}
               </button>
             </div>
+          </div>
+        )}
+
+        {report && (
+          <div className={`panel panel-pad import-report${report.ok ? '' : ' import-report--empty'}`} role="status">
+            <div className="import-report-head">
+              <p className="import-report-title">{report.ok ? 'Import terminé' : 'Rien à importer'}</p>
+              <button type="button" className="icon-btn icon-btn--plain" onClick={() => setReport(null)} aria-label="Fermer le rapport d'import">
+                <X size={20} />
+              </button>
+            </div>
+            <p className="import-report-totals num">{report.totals}</p>
+            <ul className="import-report-files">
+              {report.files.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
           </div>
         )}
 
