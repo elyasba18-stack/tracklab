@@ -186,12 +186,12 @@ describe('interface v11.1', () => {
   it('Réglages : sexe, âge, mensurations (hanches pour une femme seulement) dans Profil & poids', async () => {
     const view = (await import('../views/SettingsView.tsx?raw')).default as string;
     const profile = view.slice(view.indexOf('Profil & poids'), view.indexOf('Minuteurs de repos'));
-    for (const t of ['aria-label="Sexe"', 'Homme', 'Femme', 'Indiquer mon âge', 'Mensurations (facultatif)', 'label="Tour de taille"', 'label="Tour de cou"']) expect(profile).toContain(t);
+    for (const t of ['aria-label="Sexe"', 'Homme', 'Femme', 'Indiquer mon âge', 'Mensurations (calcul US Navy précis)', 'label="Tour de taille"', 'label="Tour de cou"']) expect(profile).toContain(t);
     expect(profile).toMatch(/\{settings\.sex === 'female' && \(\s*<Stepper\s+label="Tour de hanches"/);
   });
 
-  it('Progression : composition corporelle (masse grasse, masse maigre, estimation), courbe masse grasse', async () => {
-    const view = (await import('../views/ProgressionView.tsx?raw')).default as string;
+  it('carte biométrique : composition corporelle (masse grasse, masse maigre, estimation), courbe masse grasse', async () => {
+    const view = (await import('../components/BiometricsCard.tsx?raw')).default as string;
     for (const t of ['Masse grasse · ', 'Masse maigre', 'Estimation par la ', "['fat', 'Masse grasse']", 'Ajouter le tour de taille', 'BODY_FAT_BANDS[settings.sex]']) expect(view).toContain(t);
   });
 });

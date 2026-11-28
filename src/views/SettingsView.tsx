@@ -721,7 +721,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
                 }
               >
                 <span className="list-row-main">
-                  <span className="list-row-title">Mensurations (facultatif)</span>
+                  <span className="list-row-title">Mensurations (calcul US Navy précis)</span>
                   <span className="list-row-sub">Tours de taille et de cou{settings.sex === 'female' ? ', de hanches' : ''} : estimation US Navy</span>
                 </span>
                 <span className="switch" aria-hidden="true" />

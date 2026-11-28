@@ -142,11 +142,10 @@ describe('pesée rapide et exports CSV', () => {
 });
 
 describe('interface v11', () => {
-  it('Progression : carte « Biométrie · Poids & Composition corporelle » tout en bas, repliée, avec « + Pesée », IMC et courbe', async () => {
-    const view = (await import('../views/ProgressionView.tsx?raw')).default as string;
-    expect(view).toMatch(/<SprintRecordsSection \/>\s*<BiometricsSection settings=\{settings\} \/>\s*<\/div>/);
-    expect(view).toMatch(/<Disclosure\s+title="Biométrie · Poids & Composition corporelle"/);
-    expect(view.match(/defaultOpen/g)).toHaveLength(1); // seul le cycle est ouvert par défaut
+  it('carte « Biométrie · Poids & Composition » (onglet Corps depuis V11.2), repliée, avec « + Pesée », IMC et courbe', async () => {
+    const view = (await import('../components/BiometricsCard.tsx?raw')).default as string;
+    expect(view).toMatch(/<Disclosure\s+title="Biométrie · Poids & Composition"/);
+    expect(view).not.toContain('defaultOpen'); // repliée par défaut
     for (const t of ['+ Pesée', 'IMC actuel', 'IMC cible', 'BmiGauge', "label: 'IMC cible'", "label: 'Objectif'"]) expect(view).toContain(t);
   });
 

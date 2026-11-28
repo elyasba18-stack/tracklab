@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Search, X } from 'lucide-react';
 import { getExerciseReferences, getExercises, type ExerciseReference } from '../db/database';
-import { MUSCLE_GROUPS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
+import { MUSCLE_GROUPS, MUSCLE_LABELS, type AppSettings, type Exercise, type MuscleGroup } from '../types/workout';
 import { FATIGUE_STATUS_LABELS, fatigueColor } from '../utils/muscleFatigue';
 import { MUSCLE_ROLE_LABELS, MUSCLE_ROLES, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
 import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { Disclosure } from '../components/Disclosure';
+import { BiometricsCard } from '../components/BiometricsCard';
 import { FatigueLegend, MuscleList, MuscleMapSVG, useMuscleFatigue } from '../components/MuscleMapSVG';
 
 const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
@@ -74,7 +75,7 @@ function ExerciseRefRow({ exercise, reference, role }: { exercise: Exercise; ref
   );
 }
 
-export function AnatomyView() {
+export function AnatomyView({ settings }: { settings: AppSettings }) {
   const [selected, setSelected] = useState<MuscleGroup | null>(null);
   const [query, setQuery] = useState('');
   const fatigue = useMuscleFatigue();
@@ -128,13 +129,16 @@ export function AnatomyView() {
   return (
     <section className="view">
       <header className="view-header">
-        <h1 className="title">Anatomie</h1>
+        <h1 className="title">Corps</h1>
       </header>
 
       <div className="panel panel-pad anatomy-map">
         <MuscleMapSVG fatigue={fatigue} selected={selected} onSelect={toggle} />
         <FatigueLegend />
       </div>
+
+      {/* V11.2 : biométrie et composition corporelle, juste sous la silhouette et sa légende. */}
+      <BiometricsCard settings={settings} />
 
       {selected && (
         <article className="panel muscle-card" aria-live="polite">

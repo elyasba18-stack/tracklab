@@ -84,23 +84,33 @@ export function bodyFatBand(bodyFatPct: number, sex: BiologicalSex): BodyFatBand
  * si le sexe, la taille (ou l'âge, pour Deurenberg) manquent. Pourcentage borné à 3–60 %.
  */
 export function estimateComposition(weightKg: number | null | undefined, profile: BodyProfile): BodyComposition | null {
-  const { sex, heightCm, ageYears } = profile;
-  if (!weightKg || weightKg <= 0 || !sex || !heightCm) return null;
-  let pct: number | null = null;
-  let method: BodyFatMethod = 'navy';
-  if (profile.waistCm && profile.neckCm && (sex === 'male' || profile.hipCm)) {
-    pct = navyBodyFat(sex, heightCm, profile.waistCm, profile.neckCm, profile.hipCm);
-  }
-  if (pct === null) {
-    const bmi = computeBmi(weightKg, heightCm);
-    if (bmi === null || !ageYears) return null;
-    pct = deurenbergBodyFat(bmi, ageYears, sex);
-    method = 'deurenberg';
-  }
-  const bodyFatPct = Math.min(60, Math.max(3, pct));
-  const fatMassKg = round1((weightKg * bodyFatPct) / 100);
-  return { bodyFatPct, fatMassKg, leanMassKg: round1(weightKg - fatMassKg), method, band: bodyFatBand(bodyFatPct, sex) };
+  const both = estimateBothMethods(weightKg, profile);
+  return both.navy ?? both.deurenberg;
 }
+
+/**
+ * Les deux méthodes à la fois (V11.2), chacune `null` si ses données manquent :
+ * Deurenberg dès que poids, taille, âge et sexe sont connus ; US Navy dès que taille, tours
+ * de taille et de cou (+ hanches pour une femme) sont connus.
+ */
+export function estimateBothMethods(weightKg: number | null | undefined, profile: BodyProfile): { deurenberg: BodyComposition | null; navy: BodyComposition | null } {
+  const { sex, heightCm, ageYears } = profile;
+  if (!weightKg || weightKg <= 0 || !sex || !heightCm) return { deurenberg: null, navy: null };
+  const build = (pct: number, method: BodyFatMethod): BodyComposition => {
+    const bodyFatPct = Math.min(60, Math.max(3, pct));
+    const fatMassKg = round1((weightKg * bodyFatPct) / 100);
+    return { bodyFatPct, fatMassKg, leanMassKg: round1(weightKg - fatMassKg), method, band: bodyFatBand(bodyFatPct, sex) };
+  };
+  const navyPct = profile.waistCm && profile.neckCm && (sex === 'male' || profile.hipCm) ? navyBodyFat(sex, heightCm, profile.waistCm, profile.neckCm, profile.hipCm) : null;
+  const bmi = computeBmi(weightKg, heightCm);
+  const deurPct = bmi !== null && ageYears ? deurenbergBodyFat(bmi, ageYears, sex) : null;
+  return { deurenberg: deurPct === null ? null : build(deurPct, 'deurenberg'), navy: navyPct === null ? null : build(navyPct, 'navy') };
+}
+
+export const BODY_FAT_METHOD_TITLES: Readonly<Record<BodyFatMethod, string>> = {
+  deurenberg: 'Estimation rapide · Deurenberg',
+  navy: 'Mensurations · US Navy (précis)',
+};
 
 /** « 18,2 » : virgule décimale. */
 export const formatPct = (n: number) => n.toFixed(1).replace('.', ',');

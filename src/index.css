@@ -3995,3 +3995,56 @@ button.list-row:active {
   white-space: nowrap;
   font-size: 14px;
 }
+
+/* ───────────── V11.2 : deux méthodes de composition côte à côte ───────────── */
+.comp-methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.comp-method {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.comp-method--main {
+  box-shadow: inset 0 0 0 1px var(--steel);
+}
+
+.comp-masses {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.comp-masses {
+  margin: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.comp-masses > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.comp-masses dt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-masses dd {
+  margin: 0;
+  flex: none;
+  color: var(--text);
+  white-space: nowrap;
+}

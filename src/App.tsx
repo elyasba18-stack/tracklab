@@ -26,7 +26,8 @@ type Screen = Tab | 'settings';
 const TABS: ReadonlyArray<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: 'workout', label: 'Séance', Icon: Dumbbell },
   { id: 'route', label: 'Parcours', Icon: MapIcon },
-  { id: 'anatomy', label: 'Anatomie', Icon: Activity },
+  // V11.2 : l'onglet « Anatomie » devient « Corps » (identifiant interne `anatomy` conservé).
+  { id: 'anatomy', label: 'Corps', Icon: Activity },
   { id: 'progression', label: 'Progression', Icon: TrendingUp },
   { id: 'journal', label: 'Carnet', Icon: BookOpen },
 ];
@@ -111,8 +112,8 @@ export default function App() {
           </Suspense>
         )}
         {show('anatomy') && (
-          <Suspense fallback={loading('Anatomie')}>
-            <AnatomyView />
+          <Suspense fallback={loading('Corps')}>
+            <AnatomyView settings={settings} />
           </Suspense>
         )}
         {show('progression') && (
