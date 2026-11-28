@@ -33,6 +33,7 @@ import {
 } from '../utils/progression';
 import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
+import { Disclosure } from '../components/Disclosure';
 
 /** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
 const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
@@ -130,8 +131,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
   }
 
   return (
-    <div className="section">
-      <h2 className="section-title">Poids de corps</h2>
+    <Disclosure title="Poids de corps" meta={latest ? `${formatKg(latest.weightKg)} kg` : 'Aucune pesée'}>
       <div className="panel">
         <div className="panel-pad bio-head">
           <div>
@@ -210,7 +210,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
         )}
       </div>
       {targetKg === null && <p className="section-note">Définissez un objectif de poids dans Réglages.</p>}
-    </div>
+    </Disclosure>
   );
 }
 
@@ -270,8 +270,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
 
   if (options.length === 0) {
     return (
-      <div className="section">
-        <h2 className="section-title">Performances</h2>
+      <Disclosure title="Performances" meta="Aucune donnée">
         <div className="panel empty">
           <p className="empty-title">Aucune performance enregistrée</p>
           <p className="muted">1RM estimé, records et courbes apparaissent après votre première séance terminée.</p>
@@ -279,7 +278,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
             Démarrer une séance
           </button>
         </div>
-      </div>
+      </Disclosure>
     );
   }
 
@@ -305,8 +304,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
     .filter((p): p is { x: number; y: number } => typeof p.y === 'number' && p.y > 0);
 
   return (
-    <div className="section">
-      <h2 className="section-title">Performances</h2>
+    <Disclosure title="Performances" meta={options.length ? `${options.length} exercice${options.length > 1 ? 's' : ''}` : 'Aucune donnée'}>
       <select className="select" value={selectedId ?? ''} onChange={(e) => setExerciseId(e.target.value)} aria-label="Exercice">
         {options.map((e) => (
           <option key={e.id} value={e.id}>
@@ -361,7 +359,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
           ))}
         </ul>
       )}
-    </div>
+    </Disclosure>
   );
 }
 
@@ -391,8 +389,11 @@ function CycleSection({ settings }: { settings: AppSettings }) {
   };
 
   return (
-    <div className="section">
-      <h2 className="section-title">Cycle d'entraînement</h2>
+    <Disclosure
+      title="Cycle d'entraînement"
+      meta={status && !status.upcoming && !status.finished ? `Semaine ${status.week}/${status.weeks}` : undefined}
+      defaultOpen
+    >
       <div className="panel panel-pad cycle-banner">
         {status ? (
           <p className="cycle-title num">
@@ -484,7 +485,7 @@ function CycleSection({ settings }: { settings: AppSettings }) {
           </button>
         )}
       </div>
-    </div>
+    </Disclosure>
   );
 }
 
@@ -514,10 +515,13 @@ function SprintRecordsSection() {
   const { rows, runs } = data;
   const bestPace = runs.length ? Math.min(...runs.map((r) => r.paceSecPerKm)) : null;
   const longest = runs.length ? Math.max(...runs.map((r) => r.distanceMeters)) : null;
+  const recordCount = rows.reduce((n, r) => n + r.records.length, 0);
 
   return (
-    <div className="section">
-      <h2 className="section-title">Records Chronos & Sprints</h2>
+    <Disclosure
+      title="Records Chronos & Sprints"
+      meta={recordCount ? `${recordCount} record${recordCount > 1 ? 's' : ''}` : runs.length ? `${runs.length} course${runs.length > 1 ? 's' : ''}` : 'Aucun chrono'}
+    >
       {rows.length === 0 && runs.length === 0 ? (
         <div className="panel empty">
           <p className="empty-title">Aucun chrono enregistré</p>
@@ -584,7 +588,7 @@ function SprintRecordsSection() {
           )}
         </>
       )}
-    </div>
+    </Disclosure>
   );
 }
 
@@ -594,10 +598,13 @@ export function ProgressionView({ settings, onStartWorkout }: { settings: AppSet
       <header className="view-header">
         <h1 className="title">Progression</h1>
       </header>
-      <CycleSection settings={settings} />
-      <BodyweightSection targetKg={settings.targetWeightKg} />
-      <PerformanceSection onStartWorkout={onStartWorkout} />
-      <SprintRecordsSection />
+      {/* V10.2 : pilules repliables ; le cycle reste ouvert, le reste se déplie au besoin. */}
+      <div className="disclosure-stack">
+        <CycleSection settings={settings} />
+        <BodyweightSection targetKg={settings.targetWeightKg} />
+        <PerformanceSection onStartWorkout={onStartWorkout} />
+        <SprintRecordsSection />
+      </div>
     </section>
   );
 }

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import Dexie from 'dexie';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Disclosure } from '../components/Disclosure';
 import {
   addExercise,
   addSet,
@@ -2706,8 +2709,8 @@ describe('séance et Anatomie (v10.1)', () => {
     expect(lastLoadText(row, byId.get('seed-barbell-row')!)).toBe('70 kg × 10');
     expect(recordText(row, byId.get('seed-barbell-row')!)).toBe('75 kg');
     const pullUp = refs.get('seed-pull-up')!;
-    expect(lastLoadText(pullUp, byId.get('seed-pull-up')!)).toBe('PDC +10 kg × 6');
-    expect(recordText(pullUp, byId.get('seed-pull-up')!)).toBe('lest +10 kg');
+    expect(lastLoadText(pullUp, byId.get('seed-pull-up')!)).toBe('+10 kg × 6');
+    expect(recordText(pullUp, byId.get('seed-pull-up')!)).toBe('+10 kg');
     // Exercice jamais fait : aucune donnée.
     expect(refs.get('seed-lat-pulldown')).toBeUndefined();
     expect(lastLoadText(undefined, byId.get('seed-lat-pulldown')!)).toBeNull();
@@ -2962,5 +2965,56 @@ describe('import CSV (v10.1.2)', () => {
     await importAll(parseExportPayload(JSON.parse(json)));
     const again = await exportAll();
     expect({ exercises: again.exercises.length, workouts: again.workouts.length, sets: again.sets.length, bodyMetrics: again.bodyMetrics.length, templates: again.templates.length, routes: again.routes.length, prefs: again.exercisePrefs.length }).toEqual(counts);
+  });
+});
+
+// ───────────────────────────── V10.2 : pilules accordéon (Anatomie, Progression) ─────────────────────────────
+
+describe('pilules accordéon (v10.2)', () => {
+  it('fermée par défaut : en-tête tactile, chevron, contenu non monté ; ouverte sur demande', () => {
+    const closed = renderToStaticMarkup(createElement(Disclosure, { title: 'Pectoraux', meta: '3 exercices', children: 'Contenu' }));
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).toContain('Pectoraux');
+    expect(closed).toContain('3 exercices');
+    expect(closed).toContain('disclosure-chevron');
+    expect(closed).not.toContain('Contenu');
+    const open = renderToStaticMarkup(createElement(Disclosure, { title: 'Cycle', defaultOpen: true, children: 'Contenu' }));
+    expect(open).toContain('aria-expanded="true"');
+    expect(open).toContain('is-open');
+    expect(open).toContain('Contenu');
+    expect(renderToStaticMarkup(createElement(Disclosure, { title: 'Dos', forceOpen: true, children: 'Trouvé' }))).toContain('Trouvé');
+  });
+
+  it('chevron à 90°, zone tactile ≥ 48 px, animation ≤ 150 ms, sans débordement', async () => {
+    const fsModule = 'node:fs';
+    const { readFileSync } = (await import(/* @vite-ignore */ fsModule)) as { readFileSync: (path: URL, encoding: 'utf8') => string };
+    const css = readFileSync(new URL('../index.css', import.meta.url), 'utf8');
+    const block = css.slice(css.indexOf('V10.2 : pilules accordéon'));
+    expect(block).toMatch(/\.disclosure\.is-open \.disclosure-chevron \{\s*transform: rotate\(90deg\);/);
+    expect(block).toMatch(/\.disclosure-head \{[^}]*min-height: var\(--touch-lg\);/);
+    expect(block).toMatch(/\.disclosure-title \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis;/);
+    for (const ms of block.match(/(\d+)ms/g) ?? []) expect(Number.parseInt(ms, 10)).toBeLessThanOrEqual(150);
+    expect(block).toContain('prefers-reduced-motion: reduce');
+  });
+
+  it('Anatomie : charges regroupées par muscle ; Progression : cycle ouvert, le reste replié', async () => {
+    const anatomy = (await import('../views/AnatomyView.tsx?raw')).default as string;
+    expect(anatomy).toContain('<Disclosure');
+    expect(anatomy).toMatch(/title=\{MUSCLE_LABELS\[muscle\]\}/);
+    const progression = (await import('../views/ProgressionView.tsx?raw')).default as string;
+    expect(progression).toMatch(/title="Cycle d'entraînement"[\s\S]*?defaultOpen/);
+    expect(progression.match(/defaultOpen/g)).toHaveLength(1);
+    for (const t of ['Poids de corps', 'Performances', 'Records Chronos & Sprints']) expect(progression.replace(/\s+/g, ' ')).toContain(`<Disclosure title="${t}"`);
+    expect(progression).not.toContain('className="section-title"');
+  });
+
+  it('poids du corps : « Poids du corps » ou « +X kg », jamais « 0 kg »', () => {
+    const pullUp = { trackingMode: 'bodyweight' } as Parameters<typeof lastLoadText>[1];
+    const last = { weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, at: 0 };
+    const ref = (o: Partial<typeof last>) => ({ exerciseId: 'x', last: { ...last, ...o }, record: null, sessions: 1 });
+    expect(lastLoadText(ref({}), pullUp)).toBe('Poids du corps × 10');
+    expect(lastLoadText(ref({ addedWeightKg: 12.5, reps: 5 }), pullUp)).toBe('+12,5 kg × 5');
+    expect(lastLoadText(ref({}), { trackingMode: 'weighted' } as typeof pullUp)).toBe('Poids du corps × 10');
+    expect(recordText({ ...ref({}), record: { kind: 'maxReps', value: 15, distanceMeters: null } }, pullUp)).toBe('15 reps');
   });
 });
