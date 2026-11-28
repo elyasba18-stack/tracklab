@@ -52,6 +52,7 @@ Ce fichier fixe les règles d'architecture, de sécurité et de design du projet
   - Télémétrie (V8.1) : chaque point validé garde `lat`, `lng`, `t`, `speedKmh`, `accuracy` (`SavedRoute.track`) ; le premier point après une pause est marqué `gap` (trajet de la pause ni compté ni tracé). À l'arrêt, la course est enregistrée aussitôt (Carnet + parcours) puis la synthèse s'affiche : distance, durée, allure, vitesse moyenne et de pointe (lissée), tracé coloré par rapport à la moyenne (vert ≥ 105 %, ambre, rouge < 70 % ou < 2 km/h), graphique vitesse / temps SVG avec les ralentissements ≥ 5 s (`src/utils/telemetry.ts`). RPE noté après coup ; « Supprimer cette course » retire séance, série et tracé.
   - Une course terminée s'enregistre dans le Carnet (`saveRun` : exercice `seed-run`, durée + distance, RPE facultatif) et dans les records chronométrés.
 - **Sauvegarde (V6) :** export JSON `tracklab-backup-YYYY-MM-DD.json` (format 12 depuis V9.1 : + parcours, préférences d'exercice, télémétrie des courses, muscles ajustés en 3 niveaux et notes de bilan), signé par une somme de contrôle (FNV-1a sur le JSON canonique, `src/utils/export.ts`) obligatoire et vérifiée à l'import à partir du format 6 ; les sauvegardes V1 à V5 restent importables. La date de dernière sauvegarde appartient à l'appareil (jamais écrasée par un import) ; rappel dans Réglages au-delà de 14 jours.
+- **Import (V10.1.2) :** Réglages → Entraînement & Données → « Importer (JSON ou CSV) », sélection multiple (`accept=".json,.csv"`). JSON : sauvegarde complète (toutes les tables : exercices, séances, séries, pesées, modèles, parcours, préférences, réglages), remplace tout après confirmation, formats 1 à 12 acceptés ; à importer seul. CSV (`src/utils/csvImport.ts`, détection du type par l'en-tête, séparateur `;` ou `,`, guillemets, virgule ou point décimal, dates `AAAA-MM-JJ HH:mm` ou `JJ/MM/AAAA`, neutralisation de formule annulée) : séances (exercices reconnus par leur nom, créés sinon ; regroupement par titre, même jour, moins de 4 h d'écart ; heure exacte de chaque série conservée ; séance ignorée si la même heure de première série et le même titre existent déjà) et biométrie (une pesée par jour, pesée identique ignorée), importés en complément. Résumé : « X séances (Y séries), Z pesées, N exercices importés », doublons ignorés.
 - **Exports CSV (V6) :** UTF-8 avec BOM écrit `'﻿'` (jamais en caractère littéral), séparateur `;`, virgule décimale, fins de ligne CRLF ; toute cellule texte commençant par `= + - @` est neutralisée (injection de formule).
 - **Copilote en lecture seule (`src/copilot/`, V5) :**
   - Interdiction formelle d'importer dans `src/copilot/` les fonctions d'écriture ou de suppression de `src/db/database.ts`, ainsi que l'objet `db` ou `dexie` lui-même. Seules les fonctions de lecture préfixées `get*` sont autorisées.
@@ -103,6 +104,7 @@ src/
 ├── utils/muscleRoles.ts    Hiérarchie musculaire à 3 niveaux (principal, secondaire, stabilisateur)
 ├── utils/progression.ts    1RM Epley, records personnels, séries par séance, moyenne glissante du poids
 ├── utils/export.ts         Sauvegarde JSON signée, exports CSV séances / biométrie, rappel de sauvegarde
+├── utils/csvImport.ts      Lecture et import des CSV de séances et de biométrie
 ├── utils/geo.ts            Haversine, distance d'un tracé, filtre GPS, allure / vitesse
 ├── utils/telemetry.ts      Vitesse lissée, bandes de rythme, ralentissements, synthèse de course
 ├── utils/plates.ts         Calculateur de disques par côté
@@ -144,5 +146,6 @@ On ne commence une version qu'une fois la précédente stable et testée.
 - **V10 :** copilote mains libres (envoi à la fin de la parole), réflexion minimale, mémoire de discussion et affinage, contexte d'entraînement opt-in, Réglages en deux onglets.
 - **V10.1 :** séance sans tonnage (séries validées, durée), repos automatique à la coche et fins de tour en circuit, charges de référence et records dans Anatomie.
 - **V10.1.1 :** correctif de l'écran noir au démarrage d'une séance (hook après un retour anticipé depuis la v8.4), filets de sécurité et fiche de récupération, nettoyage des séances vides.
+- **V10.1.2 :** import des CSV de séances et de biométrie (plusieurs fichiers), résumé d'import, sauvegarde JSON complète vérifiée.
 
-**État :** V1 à V10.1.1 livrées (v10.1.1). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V10.1.2 livrées (v10.1.2). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.

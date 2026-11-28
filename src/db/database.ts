@@ -24,6 +24,9 @@ import {
   type Workout,
   type WorkoutSet,
   type WorkoutTemplate,
+  CATEGORY_LABELS,
+  MUSCLE_LABELS,
+  type ExerciseCategory,
 } from '../types/workout';
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
@@ -33,6 +36,7 @@ import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
+import type { CsvBodyMetric, CsvSession } from '../utils/csvImport';
 import { computePersonalRecords, type PersonalRecord, type RecordKind } from '../utils/progression';
 
 /**
@@ -524,6 +528,125 @@ export async function setWorkoutExerciseMuscles(
     else next[exerciseId] = clean;
     await db.workouts.update(workoutId, { muscleOverrides: Object.keys(next).length ? next : undefined });
   });
+}
+
+// ───────────────────────── Import CSV (V10.1.2) ─────────────────────────
+
+export interface CsvSessionsImport {
+  workouts: number;
+  sets: number;
+  exercisesCreated: number;
+  /** Séances déjà présentes (même heure de première série, même titre) : ignorées. */
+  duplicates: number;
+}
+
+const normalizeName = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+const minuteKey = (t: number) => Math.floor(t / 60_000);
+
+/**
+ * Importe les séances d'un CSV (export TrackLab ou compatible), en complément des données
+ * existantes : exercices reconnus par leur nom (créés sinon), heure exacte de chaque série
+ * conservée, séance déjà présente ignorée (même heure de première série, même titre).
+ */
+export async function importCsvSessions(sessions: readonly CsvSession[]): Promise<CsvSessionsImport> {
+  const result: CsvSessionsImport = { workouts: 0, sets: 0, exercisesCreated: 0, duplicates: 0 };
+  if (sessions.length === 0) return result;
+
+  // 1. Exercices : par nom ; inconnus créés (modalité déduite des colonnes remplies).
+  const byName = new Map((await db.exercises.toArray()).map((e) => [normalizeName(e.name), e]));
+  const categoryOf = new Map(Object.entries(CATEGORY_LABELS).map(([k, v]) => [normalizeName(v), k as ExerciseCategory]));
+  const muscleOf = new Map(Object.entries(MUSCLE_LABELS).map(([k, v]) => [normalizeName(v), k as MuscleGroup]));
+  for (const row of sessions.flatMap((x) => x.rows)) {
+    const name = normalizeName(row.exercise);
+    if (byName.has(name)) continue;
+    const trackingMode: TrackingMode = row.reps === null && row.durationSec !== null ? 'timed' : row.addedWeightKg !== null ? 'bodyweight' : 'weighted';
+    const category = categoryOf.get(normalizeName(row.category)) ?? (trackingMode === 'timed' ? 'cardio' : trackingMode === 'bodyweight' ? 'bodyweight' : 'free-weight');
+    const muscle = muscleOf.get(normalizeName(row.muscle));
+    const created = await addExercise({
+      name: row.exercise.trim().slice(0, 60),
+      category,
+      muscles: muscle ? [muscle] : [],
+      trackingMode,
+      tracksDistance: row.distanceMeters !== null,
+    });
+    byName.set(name, created);
+    result.exercisesCreated++;
+  }
+
+  // 2. Séances, sans doublon.
+  await db.transaction('rw', [db.workouts, db.sets, db.bodyMetrics, db.settings, db.templates], async () => {
+    const templates = new Map((await db.templates.toArray()).map((t) => [t.id, t.name]));
+    const finished = (await db.workouts.toArray()).filter((w) => w.endedAt !== null);
+    const sets = await db.sets.where('workoutId').anyOf(finished.map((w) => w.id)).toArray();
+    const firstAt = new Map<string, number>();
+    for (const set of sets) if (set.completed && set.completedAt !== null) firstAt.set(set.workoutId, Math.min(firstAt.get(set.workoutId) ?? Infinity, set.completedAt));
+    const titleOf = (w: Workout) => w.title ?? (w.templateId ? (templates.get(w.templateId) ?? 'Modèle supprimé') : 'Séance libre');
+    const known = new Set(finished.map((w) => `${minuteKey(firstAt.get(w.id) ?? w.startedAt)}|${titleOf(w)}`));
+    const fallbackBodyweight = (await getSettings()).defaultBodyweightKg;
+
+    for (const session of sessions) {
+      const key = `${minuteKey(session.startedAt)}|${session.title}`;
+      if (known.has(key)) {
+        result.duplicates++;
+        continue;
+      }
+      known.add(key);
+      const workout: Workout = {
+        id: newId(),
+        startedAt: session.startedAt,
+        endedAt: Math.max(session.endedAt, session.startedAt),
+        templateId: null,
+        title: session.title === 'Séance libre' ? null : session.title.slice(0, 80),
+        sessionRpe: null,
+      };
+      await db.workouts.add(workout);
+      const metric = await db.bodyMetrics.where('date').belowOrEqual(toDayKey(session.startedAt)).last();
+      const bodyweightKg = metric?.weightKg ?? fallbackBodyweight;
+      for (const [order, row] of session.rows.entries()) {
+        const exercise = byName.get(normalizeName(row.exercise))!;
+        const mode = exercise.trackingMode;
+        await db.sets.add({
+          ...buildSet(workout.id, exercise.id, order, {
+            weightKg: mode === 'weighted' ? Math.max(0, row.weightKg ?? 0) : 0,
+            addedWeightKg: mode === 'bodyweight' ? Math.max(0, row.addedWeightKg ?? 0) : 0,
+            reps: mode === 'timed' ? 0 : Math.max(0, Math.round(row.reps ?? 0)),
+            durationSec: mode === 'timed' ? Math.max(0, row.durationSec ?? 0) : 0,
+            distanceMeters: mode === 'timed' && row.distanceMeters ? row.distanceMeters : null,
+          }),
+          rpe: validRpe(row.rpe),
+          bodyweightKg: mode === 'bodyweight' ? bodyweightKg : null,
+          completed: true,
+          completedAt: row.at,
+        });
+        result.sets++;
+      }
+      result.workouts++;
+    }
+  });
+  return result;
+}
+
+/** Importe des pesées (une par jour) ; une pesée identique déjà présente est ignorée. */
+export async function importCsvBodyMetrics(metrics: readonly CsvBodyMetric[]): Promise<{ metrics: number; duplicates: number }> {
+  let imported = 0;
+  let duplicates = 0;
+  for (const m of metrics) {
+    if (!isDayKey(m.date)) continue;
+    const existing = await db.bodyMetrics.where('date').equals(m.date).first();
+    if (existing && Math.abs(existing.weightKg - clampWeight(m.weightKg)) < 0.01) {
+      duplicates++;
+      continue;
+    }
+    await saveBodyMetric(m.date, m.weightKg, m.note || existing?.note || '');
+    imported++;
+  }
+  return { metrics: imported, duplicates };
 }
 
 // ───────────────────────── Charges de référence (V10.1) ─────────────────────────

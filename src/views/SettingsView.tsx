@@ -8,6 +8,8 @@ import {
   getEffectiveBodyweight,
   getLatestBodyMetric,
   importAll,
+  importCsvBodyMetrics,
+  importCsvSessions,
   markBackupDone,
   parseExportPayload,
   saveSettings,
@@ -35,6 +37,7 @@ import {
   useOnline,
 } from '../geminiConfig';
 import { clearConversation, exchangeCount, useConversation } from '../copilot/conversation';
+import { detectCsvKind, formatImportSummary, parseBodyweightCsv, parseCsv, parseSetsCsv } from '../utils/csvImport';
 import { forgetLastPosition, readLastPosition } from '../lastPosition';
 import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
@@ -426,11 +429,27 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
     setMessage({ kind: 'ok', text: `CSV de biométrie prêt : ${metrics.length} mesures.` });
   }
 
+  /**
+   * Import (V10.1.2) : un JSON (sauvegarde complète, remplace tout après confirmation) ou un
+   * ou plusieurs CSV (séances, biométrie), importés en complément, sans doublon.
+   */
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const files = [...(e.target.files ?? [])];
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
     importConfirm.reset();
+    const isJson = (f: File) => /\.json$/i.test(f.name) || f.type.includes('json');
+    const jsonFiles = files.filter(isJson);
+    if (jsonFiles.length === 0) {
+      await importCsvFiles(files);
+      return;
+    }
+    if (files.length > 1) {
+      setPending(null);
+      setMessage({ kind: 'error', text: 'Importez la sauvegarde JSON seule (elle remplace toutes les données), puis les CSV si besoin.' });
+      return;
+    }
+    const file = jsonFiles[0]!;
     try {
       let raw: unknown;
       try {
@@ -446,11 +465,41 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
     }
   }
 
+  async function importCsvFiles(files: File[]) {
+    setPending(null);
+    const total = { workouts: 0, sets: 0, metrics: 0, exercisesCreated: 0, duplicates: 0, unknownFiles: [] as string[] };
+    try {
+      for (const file of files) {
+        const text = await file.text();
+        const header = parseCsv(text).rows[0];
+        const kind = header ? detectCsvKind(header) : null;
+        if (kind === 'sets') {
+          const r = await importCsvSessions(parseSetsCsv(text).sessions);
+          total.workouts += r.workouts;
+          total.sets += r.sets;
+          total.exercisesCreated += r.exercisesCreated;
+          total.duplicates += r.duplicates;
+        } else if (kind === 'bodyweight') {
+          const r = await importCsvBodyMetrics(parseBodyweightCsv(text).metrics);
+          total.metrics += r.metrics;
+          total.duplicates += r.duplicates;
+        } else total.unknownFiles.push(file.name);
+      }
+      const nothing = total.workouts + total.metrics === 0 && total.duplicates === 0;
+      setMessage({ kind: nothing ? 'error' : 'ok', text: formatImportSummary(total) });
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof Error ? `Import CSV interrompu : ${err.message}` : 'Import CSV interrompu.' });
+    }
+  }
+
   async function applyImport() {
     if (!pending) return;
     try {
       await importAll(pending, 'replace');
-      setMessage({ kind: 'ok', text: `Import terminé : ${pending.workouts.length} séances restaurées.` });
+      setMessage({
+        kind: 'ok',
+        text: `Import terminé : ${pending.workouts.length} séances, ${pending.bodyMetrics.length} pesées, ${pending.exercises.length} exercices, ${pending.templates.length} modèles restaurés.`,
+      });
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof Error ? err.message : "L'import a échoué." });
     }
@@ -626,11 +675,18 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
             <button type="button" className="list-row" onClick={() => fileInput.current?.click()}>
               <Upload size={20} className="accent" aria-hidden="true" />
               <span className="list-row-main">
-                <span className="list-row-title">Importer un JSON</span>
-                <span className="list-row-sub">Remplace toutes les données actuelles</span>
+                <span className="list-row-title">Importer (JSON ou CSV)</span>
+                <span className="list-row-sub">JSON : remplace toutes les données · CSV séances / biométrie : ajoutés, sans doublon</span>
               </span>
             </button>
-            <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={(e) => void handleFile(e)} />
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,.csv,application/json,text/csv"
+              multiple
+              hidden
+              onChange={(e) => void handleFile(e)}
+            />
           </li>
         </ul>
 

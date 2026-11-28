@@ -71,6 +71,8 @@ import { refineWorkoutRequest } from '../copilot/workoutRequest';
 import { DEFAULT_SETTINGS, getExerciseReferences } from '../db/database';
 import { decideAfterSet } from '../utils/restFlow';
 import { discardStaleEmptyWorkout, recoverActiveWorkout } from '../db/database';
+import { importCsvBodyMetrics, importCsvSessions, saveExercisePref, saveRoute } from '../db/database';
+import { detectCsvKind, formatImportSummary, parseBodyweightCsv, parseCsv, parseCsvNumber, parseSetsCsv } from '../utils/csvImport';
 import { lastLoadText, recordText } from '../views/AnatomyView';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
@@ -2820,5 +2822,145 @@ describe('stabilité : séance active et filets de sécurité (v10.1.1)', () => 
     const dock = (await import('../components/CopilotDock.tsx?raw')).default as string;
     expect(dock).toContain('if (!open) dictation.cancel();');
     expect(dock).toMatch(/\} finally \{\s*busyRef\.current = false;\s*setBusy\(false\);/);
+  });
+});
+
+// ───────────────────────────── V10.1.2 : import CSV (séances, biométrie) ─────────────────────────────
+
+describe('import CSV (v10.1.2)', () => {
+  const draftSet = (o: Partial<{ weightKg: number; reps: number; addedWeightKg: number; durationSec: number; distanceMeters: number | null; rpe: number | null }>) => ({
+    weightKg: 0,
+    addedWeightKg: 0,
+    reps: 0,
+    durationSec: 0,
+    distanceMeters: null,
+    rpe: null,
+    ...o,
+  });
+
+  async function exportSetsCsv() {
+    const [exercises, workouts, templates] = await Promise.all([db.exercises.toArray(), getFinishedWorkouts(), db.templates.toArray()]);
+    const sets = await db.sets.toArray();
+    return buildSetsCsv({ exercises, workouts, sets, templates, bodyweightKg: 75 });
+  }
+
+  it('réimporte un CSV de séances généré par l’application, sans doublon', async () => {
+    await syncSeedExercises();
+    const custom = await addExercise({ name: 'Tirage unilatéral', category: 'machine', muscles: ['lats'], trackingMode: 'weighted' });
+    const first = await logPastWorkout({
+      startedAt: new Date(2026, 10, 18, 18, 0).getTime(),
+      title: 'Haut du corps',
+      templateId: null,
+      entries: [
+        { exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8, rpe: 8 }), draftSet({ weightKg: 82.5, reps: 6 })] },
+        { exerciseId: 'seed-pull-up', sets: [draftSet({ addedWeightKg: 10, reps: 6 })] },
+        { exerciseId: custom.id, sets: [draftSet({ weightKg: 40, reps: 12 })] },
+      ],
+    });
+    await logPastWorkout({
+      startedAt: new Date(2026, 10, 20, 9, 0).getTime(),
+      title: null,
+      templateId: null,
+      entries: [{ exerciseId: 'seed-sprint', sets: [draftSet({ durationSec: 13.8, distanceMeters: 100 })] }],
+    });
+    const original = new Map((await getSetsForWorkout(first.id)).map((s) => [s.completedAt, s]));
+    const csv = await exportSetsCsv();
+
+    // Appareil neuf : bibliothèque seule, sans l'exercice personnel ni les séances.
+    await Promise.all(db.tables.map((t) => t.clear()));
+    await syncSeedExercises();
+    const parsed = parseSetsCsv(csv);
+    expect(parsed.skippedRows).toBe(0);
+    expect(parsed.sessions.map((s) => [s.title, s.rows.length])).toEqual([
+      ['Haut du corps', 4],
+      ['Séance libre', 1],
+    ]);
+    const result = await importCsvSessions(parsed.sessions);
+    expect(result).toEqual({ workouts: 2, sets: 5, exercisesCreated: 1, duplicates: 0 });
+
+    const workouts = (await getFinishedWorkouts()).sort((a, b) => a.startedAt - b.startedAt);
+    expect(workouts.map((w) => w.title)).toEqual(['Haut du corps', null]);
+    const restored = await getSetsForWorkout(workouts[0]!.id);
+    expect(restored.map((s) => [s.weightKg, s.addedWeightKg, s.reps])).toEqual([
+      [80, 0, 8],
+      [82.5, 0, 6],
+      [0, 10, 6],
+      [40, 0, 12],
+    ]);
+    expect(restored.every((s) => s.completed && original.has(s.completedAt))).toBe(true); // heure exacte de chaque série
+    expect(restored[0]!.rpe).toBe(8);
+    const created = (await db.exercises.toArray()).find((e) => e.name === 'Tirage unilatéral')!;
+    expect(created).toMatchObject({ isCustom: true, trackingMode: 'weighted', category: 'machine', muscles: ['lats'] });
+    const sprint = await getSetsForWorkout(workouts[1]!.id);
+    expect(sprint[0]).toMatchObject({ exerciseId: 'seed-sprint', durationSec: 13.8, distanceMeters: 100 });
+
+    // Réimporter le même fichier (ou le CSV réexporté) n'ajoute rien.
+    expect(await importCsvSessions(parseSetsCsv(csv).sessions)).toEqual({ workouts: 0, sets: 0, exercisesCreated: 0, duplicates: 2 });
+    expect(await importCsvSessions(parseSetsCsv(await exportSetsCsv()).sessions)).toMatchObject({ workouts: 0, duplicates: 2 });
+  });
+
+  it('réimporte un CSV de biométrie généré par l’application', async () => {
+    await saveBodyMetric('2026-11-01', 81.2, 'Matin');
+    await saveBodyMetric('2026-11-08', 80.4);
+    const csv = buildBodyweightCsv(await getBodyMetrics());
+    await db.bodyMetrics.clear();
+    const parsed = parseBodyweightCsv(csv);
+    expect(parsed.metrics).toEqual([
+      { date: '2026-11-01', weightKg: 81.2, note: 'Matin' },
+      { date: '2026-11-08', weightKg: 80.4, note: '' },
+    ]);
+    expect(await importCsvBodyMetrics(parsed.metrics)).toEqual({ metrics: 2, duplicates: 0 });
+    expect((await getBodyMetrics()).map((m) => [m.date, m.weightKg, m.note])).toEqual([
+      ['2026-11-01', 81.2, 'Matin'],
+      ['2026-11-08', 80.4, ''],
+    ]);
+    expect(await importCsvBodyMetrics(parsed.metrics)).toEqual({ metrics: 0, duplicates: 2 });
+  });
+
+  it('lit aussi un CSV « , » avec guillemets, points décimaux et dates JJ/MM/AAAA', () => {
+    const csv = 'Date,Exercice,Poids,Reps,Notes\n"20/11/2026 18:30","Développé couché (barre)",62.5,8,"lourd, mais propre"\n';
+    const { rows, separator } = parseCsv(csv);
+    expect(separator).toBe(',');
+    expect(rows[1]).toEqual(['20/11/2026 18:30', 'Développé couché (barre)', '62.5', '8', 'lourd, mais propre']);
+    expect(detectCsvKind(rows[0]!)).toBe('sets');
+    const { sessions } = parseSetsCsv(csv);
+    expect(sessions[0]).toMatchObject({ title: 'Séance importée', rows: [{ exercise: 'Développé couché (barre)', weightKg: 62.5, reps: 8 }] });
+    expect(sessions[0]!.startedAt).toBe(new Date(2026, 10, 20, 18, 30).getTime());
+    expect(parseCsvNumber('1 234,5')).toBe(1234.5);
+    expect(parseCsvNumber('')).toBeNull();
+    expect(detectCsvKind(['Date', 'Poids (kg)', 'Note'])).toBe('bodyweight');
+    expect(detectCsvKind(['Nom', 'Ville'])).toBeNull();
+    // Cellule neutralisée à l'export (injection de formule) : texte d'origine restauré.
+    expect(parseCsv("Date;Note\n2026-11-01;'=SOMME(A1)\n").rows[1]).toEqual(['2026-11-01', '=SOMME(A1)']);
+  });
+
+  it('résume l’import et accepte .json et .csv, plusieurs fichiers à la fois', async () => {
+    expect(formatImportSummary({ workouts: 3, sets: 24, metrics: 12, exercisesCreated: 2, duplicates: 1, unknownFiles: [] })).toBe(
+      'Import CSV : 3 séances (24 séries), 12 pesées, 2 exercices importés. 1 élément déjà présent, ignoré.',
+    );
+    const view = (await import('../views/SettingsView.tsx?raw')).default as string;
+    expect(view).toContain('accept=".json,.csv,application/json,text/csv"');
+    expect(view).toMatch(/\n\s+multiple\n/);
+  });
+
+  it('la sauvegarde JSON contient toutes les tables et restaure 100 % de l’application', async () => {
+    await syncSeedExercises();
+    await syncSeedTemplates();
+    await logPastWorkout({ startedAt: new Date(2026, 10, 18, 18).getTime(), title: null, templateId: null, entries: [{ exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] }] });
+    await saveBodyMetric('2026-11-18', 80);
+    await saveExercisePref('seed-bench-press', { note: 'Prise large' });
+    await saveRoute('Boucle', [
+      [48.85, 2.35],
+      [48.86, 2.36],
+    ]);
+    const exported = await exportAll();
+    for (const k of ['exercises', 'workouts', 'sets', 'bodyMetrics', 'templates', 'routes', 'exercisePrefs', 'settings'] as const) expect(exported, k).toHaveProperty(k);
+    const counts = { exercises: exported.exercises.length, workouts: exported.workouts.length, sets: exported.sets.length, bodyMetrics: exported.bodyMetrics.length, templates: exported.templates.length, routes: exported.routes.length, prefs: exported.exercisePrefs.length };
+    expect(Object.values(counts).every((n) => n > 0)).toBe(true);
+    const json = JSON.stringify(exported);
+    await Promise.all(db.tables.map((t) => t.clear()));
+    await importAll(parseExportPayload(JSON.parse(json)));
+    const again = await exportAll();
+    expect({ exercises: again.exercises.length, workouts: again.workouts.length, sets: again.sets.length, bodyMetrics: again.bodyMetrics.length, templates: again.templates.length, routes: again.routes.length, prefs: again.exercisePrefs.length }).toEqual(counts);
   });
 });
