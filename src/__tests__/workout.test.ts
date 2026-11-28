@@ -221,8 +221,8 @@ describe('metrics', () => {
     expect(formatDuration(3725)).toBe('1:02:05');
     expect(formatKg(62.5)).toBe('62,5');
     expect(formatSetSummary({ weightKg: 62.5, reps: 8, durationSec: 0 }, 'weighted')).toBe('62,5 kg × 8');
-    expect(formatSetSummary({ weightKg: 0, reps: 12, durationSec: 0 }, 'bodyweight')).toBe('PDC × 12');
-    expect(formatSetSummary({ weightKg: 0, addedWeightKg: 10, reps: 6, durationSec: 0 }, 'bodyweight')).toBe('PDC +10 kg × 6');
+    expect(formatSetSummary({ weightKg: 0, reps: 12, durationSec: 0 }, 'bodyweight')).toBe('Poids du corps × 12');
+    expect(formatSetSummary({ weightKg: 0, addedWeightKg: 10, reps: 6, durationSec: 0 }, 'bodyweight')).toBe('Poids du corps +10 kg × 6');
     expect(formatSetSummary({ weightKg: 0, reps: 0, durationSec: 90 }, 'timed')).toBe('1:30');
     expect(formatSetSummary({ weightKg: 0, reps: 0, durationSec: 12.34, distanceMeters: 100 }, 'timed')).toBe('100 m · 0:12.3');
   });
@@ -1217,7 +1217,7 @@ describe('copilote : surcharge progressive', () => {
     Array.from({ length: sessions }, () => Array.from({ length: sets }, () => ({ ...set })));
   const range = { min: 8, max: 12 };
 
-  it('propose +2,5 kg sur un polyarticulaire maîtrisé 3 séances au haut de la fourchette (RPE ≤ 8)', () => {
+  it('propose +2,5 kg sur un polyarticulaire maîtrisé 3 séances au haut de la fourchette (effort ≤ 8)', () => {
     const found = analyzeProgressiveOverload(seed('bench-press'), history(repeat({ weightKg: 80, reps: 12, rpe: 8 })), range);
     expect(found).toMatchObject({
       kind: 'progressive-overload',
@@ -1225,7 +1225,7 @@ describe('copilote : surcharge progressive', () => {
       target: { weightKg: 82.5, reps: 8 },
       requiresHumanApproval: true,
     });
-    expect(found?.message).toMatch(/RPE ≤ 8/);
+    expect(found?.message).toMatch(/effort ≤ 8\/10/);
     expect(Object.isFrozen(found)).toBe(true);
   });
 
@@ -1235,7 +1235,7 @@ describe('copilote : surcharge progressive', () => {
     expect(isCompound(seed('back-squat'))).toBe(true);
     const found = analyzeProgressiveOverload(seed('db-curl'), history(repeat({ weightKg: 12, reps: 12 })), range);
     expect(found?.target).toEqual({ weightKg: 13.25, reps: 8 });
-    expect(found?.message).toMatch(/RPE non renseigné/);
+    expect(found?.message).toMatch(/effort non renseigné/);
   });
 
   it('ne propose rien si une série manque le haut de fourchette, si le RPE dépasse 8 ou sans 3 séances', () => {
@@ -1280,7 +1280,7 @@ describe('copilote : stagnation & fatigue', () => {
   it('signale un plateau de 3 séances et propose un déload ciblé ou une variante', () => {
     const found = analyzeStagnation(seed('bench-press'), sessionsOf([80, 80, 80, 80]), 70, SEED_EXERCISES);
     expect(found).toMatchObject({ kind: 'stagnation', target: { weightKg: 72.5, reps: 8 }, requiresHumanApproval: true });
-    expect(found?.message).toMatch(/1RM estimé et volume sans progrès depuis 3 séances/);
+    expect(found?.message).toMatch(/Max estimé et volume sans progrès depuis 3 séances/);
     expect(found?.message).toMatch(/variante : Développé couché \(machine\)/);
   });
 
@@ -1572,7 +1572,7 @@ describe('copilote : saisie en langage naturel (parseur local)', () => {
     expect(command.exercise.id).toBe('seed-bench-press');
     expect(command.sets).toBe(3);
     expect(command.values).toEqual({ weightKg: 75, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null });
-    expect(command.summary).toBe('3 × 10 reps · 75 kg · Développé couché (barre)');
+    expect(command.summary).toBe('3 × 10 réps · 75 kg · Développé couché (barre)');
   });
 
   it('accepte ×, *, @, virgule décimale, ordre libre et RPE', () => {
@@ -2719,7 +2719,7 @@ describe('séance et Anatomie (v10.1)', () => {
     expect(rolesOf(byId.get('seed-barbell-row')!).lats).toBe('primary');
     const view = (await import('../views/AnatomyView.tsx?raw')).default as string;
     expect(view).toContain("'Aucune donnée'");
-    expect(view).toContain('PR : {record}');
+    expect(view).toContain('Record : {record}');
     expect(view).toContain('Rechercher un exercice ou un muscle');
   });
 
@@ -3015,6 +3015,6 @@ describe('pilules accordéon (v10.2)', () => {
     expect(lastLoadText(ref({}), pullUp)).toBe('Poids du corps × 10');
     expect(lastLoadText(ref({ addedWeightKg: 12.5, reps: 5 }), pullUp)).toBe('+12,5 kg × 5');
     expect(lastLoadText(ref({}), { trackingMode: 'weighted' } as typeof pullUp)).toBe('Poids du corps × 10');
-    expect(recordText({ ...ref({}), record: { kind: 'maxReps', value: 15, distanceMeters: null } }, pullUp)).toBe('15 reps');
+    expect(recordText({ ...ref({}), record: { kind: 'maxReps', value: 15, distanceMeters: null } }, pullUp)).toBe('15 réps');
   });
 });

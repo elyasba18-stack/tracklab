@@ -26,10 +26,10 @@ export function bestSet<T extends SetLike>(sets: readonly T[], mode: TrackingMod
   });
 }
 
-/** « 10 reps × 65 kg », « 8 reps · lest +10 kg », « 8 reps · poids du corps », « 13.8 s sur 100 m ». */
+/** « 10 réps × 65 kg », « 8 réps · lest +10 kg », « 8 réps · poids du corps », « 13.8 s sur 100 m ». */
 export function formatBestSet(set: SetLike, mode: TrackingMode): string {
-  if (mode === 'weighted') return `${set.reps} reps × ${formatKg(set.weightKg)} kg`;
-  if (mode === 'bodyweight') return `${set.reps} reps · ${set.addedWeightKg > 0 ? `lest +${formatKg(set.addedWeightKg)} kg` : 'poids du corps'}`;
+  if (mode === 'weighted') return `${set.reps} réps × ${formatKg(set.weightKg)} kg`;
+  if (mode === 'bodyweight') return `${set.reps} réps · ${set.addedWeightKg > 0 ? `lest +${formatKg(set.addedWeightKg)} kg` : 'poids du corps'}`;
   const time = Number.isInteger(set.durationSec) ? formatDuration(set.durationSec) : formatChrono(set.durationSec);
   return set.distanceMeters ? `${time} sur ${formatDistance(set.distanceMeters)}` : time;
 }

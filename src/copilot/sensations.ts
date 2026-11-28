@@ -157,7 +157,8 @@ export function parseSensations(text: string, exercises: readonly ExerciseInfo[]
       for (const m of musclesIn(clause)) if (!extraMuscles.includes(m)) extraMuscles.push(m);
     }
     // Note technique : la sensation vise un exercice nommé (« … au curl marteau »).
-    const exercise = matchExercise(clause, exercises);
+    // « avant-bras » est un muscle, pas le mot « bras » d'un nom d'exercice (« Vélo à bras »…).
+    const exercise = matchExercise(clause.replace(/avant[\s-]?bras/gi, ' '), exercises);
     if (exercise && /\b(?:au|a la|aux|sur|pendant|en)\b/.test(n) && !exerciseNotes.some((e) => e.exerciseId === exercise.id)) {
       exerciseNotes.push({ exerciseId: exercise.id, note: clip(capitalize(clause.trim()), MAX_EXERCISE_NOTE_LENGTH) });
     }

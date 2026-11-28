@@ -215,16 +215,18 @@ export function SetLoggerRow({
 
   const expanded = manualOpen ?? (!set.completed && isNext);
   const summary = formatSetSummary(set, mode);
-  // Badge « W » (V11.3) : échauffement ; repos lancé, mais hors records et fatigue.
+  // Échauffement (V11.3, libellé « Échauff. » en V11.4) : repos lancé, mais hors records et fatigue.
+  const toggleWarmup = () => onChange({ isWarmup: !set.isWarmup });
+  const warmupLabel = set.isWarmup ? `Série ${index + 1} : échauffement (toucher pour en faire une série de travail)` : `Marquer la série ${index + 1} comme échauffement`;
   const warmupBadge = (
     <button
       type="button"
       className={`set-index set-index-btn num${set.isWarmup ? ' set-index--warmup' : ''}`}
       aria-pressed={Boolean(set.isWarmup)}
-      onClick={() => onChange({ isWarmup: !set.isWarmup })}
-      aria-label={set.isWarmup ? `Série ${index + 1} : échauffement (toucher pour en faire une série de travail)` : `Marquer la série ${index + 1} comme échauffement`}
+      onClick={toggleWarmup}
+      aria-label={warmupLabel}
     >
-      {set.isWarmup ? 'W' : index + 1}
+      {set.isWarmup ? 'Échauff.' : index + 1}
     </button>
   );
   const copySource = previousInSession ?? previous;
@@ -235,11 +237,11 @@ export function SetLoggerRow({
         {warmupBadge}
         <button type="button" className="set-summary num" onClick={() => setManualOpen(true)} aria-label={`Modifier la série ${index + 1}`}>
           {summary}
-          {set.rpe !== null && <span className="set-rpe"> · RPE {set.rpe}</span>}
+          {set.rpe !== null && <span className="set-rpe"> · Effort {set.rpe}</span>}
         </button>
         {records && records.length > 0 && (
           <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
-            PR
+            Record
           </span>
         )}
         <button
@@ -264,8 +266,11 @@ export function SetLoggerRow({
   return (
     <div className={`set-row set-row--open${set.isWarmup ? ' set-row--warmup' : ''}`}>
       <div className="set-row-head">
-        {warmupBadge}
-        <span className="set-prev num">Dernière fois : {previous ? formatSetSummary(previous, mode) : '—'}</span>
+        <span className={`set-index num${set.isWarmup ? ' set-index--warmup-text' : ''}`}>{index + 1}</span>
+        <span className="set-prev num">Séance passée : {previous ? formatSetSummary(previous, mode) : '—'}</span>
+        <button type="button" className={`warmup-toggle${set.isWarmup ? ' warmup-toggle--on' : ''}`} aria-pressed={Boolean(set.isWarmup)} onClick={toggleWarmup} aria-label={warmupLabel}>
+          Échauff.
+        </button>
         <button
           type="button"
           className={`icon-btn ${deleteConfirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
@@ -300,15 +305,15 @@ export function SetLoggerRow({
             <Disc3 size={18} aria-hidden="true" /> Disques à charger
           </button>
           {platesOpen && <PlateCalculator totalKg={set.weightKg} />}
-          <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
+          <Stepper label="Répétitions" unit="réps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
         </>
       )}
 
       {mode === 'bodyweight' && (
         <>
           <div className="bodyweight-row">
-            <span className="pdc-chip num" title="Poids du corps">
-              PDC <span className="muted">{formatKg(set.bodyweightKg ?? bodyweightKg)} kg</span>
+            <span className="pdc-chip num" title="Poids du corps relevé">
+              Poids du corps <span className="muted">{formatKg(set.bodyweightKg ?? bodyweightKg)} kg</span>
             </span>
             <div className="segmented segmented--compact" role="group" aria-label="Lest">
               {presetsWithCurrent.map((kg) => (
@@ -326,14 +331,14 @@ export function SetLoggerRow({
           </div>
           {/* V11.3 : lest libre (+ kg) sur tout exercice au poids du corps, en plus des raccourcis. */}
           <Stepper label="Lest" unit="kg de lest" value={set.addedWeightKg} step={1.25} decimals={2} max={300} onChange={(addedWeightKg) => onChange({ addedWeightKg })} />
-          <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
+          <Stepper label="Répétitions" unit="réps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
         </>
       )}
 
       {mode !== 'timed' && (
         <div className="rpe-row">
-          <span className="rpe-label">RPE</span>
-          <div className="segmented segmented--compact" role="group" aria-label="Effort perçu (RPE), optionnel">
+          <span className="rpe-label">Effort</span>
+          <div className="segmented segmented--compact" role="group" aria-label="Effort ressenti, de 1 (très facile) à 10 (effort max), facultatif">
             {RPE_VALUES.map((value) => (
               <button
                 key={value}
@@ -346,6 +351,7 @@ export function SetLoggerRow({
               </button>
             ))}
           </div>
+          <p className="rpe-legend">1 = très facile · 10 = effort max</p>
         </div>
       )}
 

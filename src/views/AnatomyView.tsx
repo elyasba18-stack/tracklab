@@ -46,9 +46,9 @@ export function recordText(ref: ExerciseReference | undefined, exercise: Exercis
     case 'maxWeight':
       return exercise.trackingMode === 'bodyweight' ? `+${formatKg(r.value)} kg` : `${formatKg(r.value)} kg`;
     case 'oneRepMax':
-      return `${formatKg(Math.round(r.value * 10) / 10)} kg (1RM est.)`;
+      return `${formatKg(Math.round(r.value * 10) / 10)} kg (max estimé)`;
     case 'maxReps':
-      return `${r.value} reps`;
+      return `${r.value} réps`;
     case 'bestTime':
       return `${formatChrono(r.value)}${r.distanceMeters ? ` sur ${formatDistance(r.distanceMeters)}` : ''}`;
     case 'maxDuration':
@@ -70,7 +70,7 @@ function ExerciseRefRow({ exercise, reference, role }: { exercise: Exercise; ref
           {last ? `Dernière : ${last}${reference?.last ? ` (${shortDate.format(reference.last.at)})` : ''}` : 'Aucune donnée'}
         </span>
       </span>
-      {record && <span className="ref-pr num">PR : {record}</span>}
+      {record && <span className="ref-pr num">Record : {record}</span>}
     </li>
   );
 }

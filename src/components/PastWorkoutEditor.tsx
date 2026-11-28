@@ -179,8 +179,8 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
         </div>
 
         <div className="section">
-          <span className="section-title">Sensation globale (facultatif)</span>
-          <div className="rpe-scale" role="group" aria-label="Sensation globale de 1 à 10">
+          <span className="section-title">Effort de la séance (facultatif) · 1 = très facile · 10 = effort max</span>
+          <div className="rpe-scale" role="group" aria-label="Effort de la séance, de 1 (très facile) à 10 (effort max)">
             {RPE_SCALE.map((v) => (
               <button key={v} type="button" className="segment num" aria-pressed={sessionRpe === v} onClick={() => setSessionRpe(sessionRpe === v ? null : v)}>
                 {v}

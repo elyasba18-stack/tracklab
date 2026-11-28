@@ -89,10 +89,10 @@ describe('séries d’échauffement « W » (v11.3)', () => {
 describe('saisie rapide et repère « Précédent » (v11.3)', () => {
   it('meilleure série de la séance précédente, hors échauffement', () => {
     const weighted = [ws({ weightKg: 100, reps: 3, isWarmup: true }), ws({ weightKg: 65, reps: 8 }), ws({ weightKg: 65, reps: 10 }), ws({ weightKg: 60, reps: 12 })];
-    expect(formatBestSet(bestSet(weighted, 'weighted')!, 'weighted')).toBe('10 reps × 65 kg');
+    expect(formatBestSet(bestSet(weighted, 'weighted')!, 'weighted')).toBe('10 réps × 65 kg');
     const pullUps = [ws({ addedWeightKg: 0, reps: 12 }), ws({ addedWeightKg: 10, reps: 6 })];
-    expect(formatBestSet(bestSet(pullUps, 'bodyweight')!, 'bodyweight')).toBe('6 reps · lest +10 kg');
-    expect(formatBestSet(ws({ reps: 15 }), 'bodyweight')).toBe('15 reps · poids du corps');
+    expect(formatBestSet(bestSet(pullUps, 'bodyweight')!, 'bodyweight')).toBe('6 réps · lest +10 kg');
+    expect(formatBestSet(ws({ reps: 15 }), 'bodyweight')).toBe('15 réps · poids du corps');
     const sprints = [ws({ durationSec: 14.2, distanceMeters: 100 }), ws({ durationSec: 13.8, distanceMeters: 100 })];
     expect(bestSet(sprints, 'timed')?.durationSec).toBe(13.8);
     expect(formatBestSet(ws({ durationSec: 90 }), 'timed')).toBe('1:30');
@@ -106,16 +106,16 @@ describe('saisie rapide et repère « Précédent » (v11.3)', () => {
     expect(sameValues(source, ws({ weightKg: 80, reps: 6 }))).toBe(false);
   });
 
-  it('interface : badge W, ±2,5 kg / ±1 rep, duplication, lest libre, repère sous le titre', async () => {
+  it('interface : bouton Échauff., ±2,5 kg / ±1 rép, duplication, lest libre, repère sous le titre', async () => {
     const row = (await import('../components/SetLoggerRow.tsx?raw')).default as string;
-    expect(row).toContain("onClick={() => onChange({ isWarmup: !set.isWarmup })}");
-    expect(row).toContain("{set.isWarmup ? 'W' : index + 1}");
+    expect(row).toContain('const toggleWarmup = () => onChange({ isWarmup: !set.isWarmup });');
+    expect(row).toContain("{set.isWarmup ? 'Échauff.' : index + 1}");
     expect(row).toContain('label="Poids" unit="kg" value={set.weightKg} step={2.5}');
-    expect(row).toContain('label="Répétitions" unit="reps" value={set.reps} step={1}');
+    expect(row).toContain('label="Répétitions" unit="réps" value={set.reps} step={1}');
     expect(row).toContain('Dupliquer la série précédente');
     expect(row).toContain('<Stepper label="Lest" unit="kg de lest" value={set.addedWeightKg} step={1.25}');
     const view = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
-    expect(view).toMatch(/<\/header>\s*\{\/\*[^*]*\*\/\}\s*<p className="exercise-prev num">\{prevBest \? `Précédent : \$\{formatBestSet\(prevBest, mode\)\}`/);
+    expect(view).toMatch(/<\/header>\s*\{\/\*[^*]*\*\/\}\s*<p className="exercise-prev num">\{prevBest \? `Dernière fois : \$\{formatBestSet\(prevBest, mode\)\}`/);
     expect(view).toContain('previousInSession={i > 0 ? group.sets[i - 1] : undefined}');
   });
 });

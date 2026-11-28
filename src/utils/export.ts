@@ -127,8 +127,8 @@ export const SETS_CSV_HEADER = [
   'Répétitions',
   'Durée (s)',
   'Distance (m)',
-  'RPE',
-  '1RM estimé (kg)',
+  'Effort (1-10)',
+  'Max estimé (kg)',
   'Volume total (kg)',
 ] as const;
 

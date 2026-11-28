@@ -163,13 +163,13 @@ export function parseWorkoutCommand(input: string, exercises: readonly ExerciseI
       if (unit || amount === null) return { ok: false, error: `${exercise.name} se saisit en répétitions et en kg.` };
       values.reps = Math.round(amount);
       values.weightKg = weight ?? 0;
-      detail = `${values.reps} reps${weight !== null ? ` · ${formatKg(values.weightKg)} kg` : ' · charge à préciser'}`;
+      detail = `${values.reps} réps${weight !== null ? ` · ${formatKg(values.weightKg)} kg` : ' · charge à préciser'}`;
       break;
     case 'bodyweight':
       if (unit || amount === null) return { ok: false, error: `${exercise.name} se saisit en répétitions.` };
       values.reps = Math.round(amount);
       values.addedWeightKg = weight ?? 0;
-      detail = `${values.reps} reps · PDC${values.addedWeightKg > 0 ? ` +${formatKg(values.addedWeightKg)} kg` : ''}`;
+      detail = `${values.reps} réps · poids du corps${values.addedWeightKg > 0 ? ` +${formatKg(values.addedWeightKg)} kg` : ''}`;
       break;
     case 'timed':
       if (amount === null) {

@@ -54,10 +54,10 @@ type Metric = 'oneRepMax' | 'maxWeight' | 'tonnage' | 'bestReps' | 'bestDuration
 const kg1 = (v: number) => `${formatKg(Math.round(v * 10) / 10)} kg`;
 
 const METRICS: Record<Metric, { label: string; format: (v: number) => string }> = {
-  oneRepMax: { label: '1RM est.', format: kg1 },
+  oneRepMax: { label: 'Max estimé', format: kg1 },
   maxWeight: { label: 'Charge', format: (v) => `${formatKg(v)} kg` },
   tonnage: { label: 'Volume total', format: (v) => `${formatKg(Math.round(v))} kg` },
-  bestReps: { label: 'Reps', format: (v) => `${v} reps` },
+  bestReps: { label: 'Réps', format: (v) => `${v} réps` },
   bestDuration: { label: 'Durée', format: (v) => formatDuration(v) },
   bestTime: { label: 'Chrono', format: (v) => formatChrono(v) },
 };
@@ -81,7 +81,7 @@ function formatRecord(kind: RecordKind, value: number): string {
     case 'setVolume':
       return `${formatKg(value)} kg`;
     case 'maxReps':
-      return `${value} reps`;
+      return `${value} réps`;
     case 'maxDuration':
       return formatDuration(value);
     case 'bestTime':
@@ -273,7 +273,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
       <Disclosure title="Performances" meta="Aucune donnée">
         <div className="panel empty">
           <p className="empty-title">Aucune performance enregistrée</p>
-          <p className="muted">1RM estimé, records et courbes apparaissent après votre première séance terminée.</p>
+          <p className="muted">Max estimé, records et courbes apparaissent après votre première séance terminée.</p>
           <button type="button" className="btn btn-primary btn-block" onClick={onStartWorkout}>
             Démarrer une séance
           </button>
@@ -285,9 +285,9 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
   const tonnageKpi = { label: 'Volume total', value: `${formatKg(Math.round(summary.totalTonnage))} kg` };
   const kpis =
     mode === 'weighted'
-      ? [{ label: '1RM est. max', value: kg1(summary.bestOneRepMax) }, { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` }, tonnageKpi]
+      ? [{ label: 'Max estimé', value: kg1(summary.bestOneRepMax) }, { label: 'Charge max', value: `${formatKg(summary.maxWeight)} kg` }, tonnageKpi]
       : mode === 'bodyweight'
-        ? [{ label: '1RM est. (PDC)', value: kg1(summary.bestOneRepMax) }, { label: 'Reps max', value: String(summary.bestReps) }, tonnageKpi]
+        ? [{ label: 'Max estimé (poids du corps)', value: kg1(summary.bestOneRepMax) }, { label: 'Réps max', value: String(summary.bestReps) }, tonnageKpi]
         : [
             tracksDistance
               ? {
@@ -346,7 +346,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
         <ul className="panel list">
           {records.map((r) => (
             <li key={`${r.kind}-${r.distanceMeters ?? ''}`} className="list-row list-row--static">
-              <span className="pr-badge">PR</span>
+              <span className="pr-badge">Record</span>
               <span className="list-row-main">
                 <span className="list-row-title">
                   {recordLabel(r.kind, mode)}
@@ -423,7 +423,7 @@ function CycleSection({ settings }: { settings: AppSettings }) {
               </div>
               <div className="kpi">
                 <span className="kpi-value num">{formatChange(stats.loadChangePct)}</span>
-                <span className="kpi-label">Charges (1RM est.)</span>
+                <span className="kpi-label">Charges (max estimé)</span>
               </div>
               <div className="kpi">
                 <span className="kpi-value">{stats.lagging ? MUSCLE_LABELS[stats.lagging.muscle] : '—'}</span>
@@ -433,7 +433,7 @@ function CycleSection({ settings }: { settings: AppSettings }) {
               </div>
             </div>
             <p className="section-note">
-              Charges : meilleur 1RM estimé de chaque exercice cette semaine, comparé à ses 4 semaines précédentes (médiane
+              Charges : meilleur max estimé de chaque exercice cette semaine, comparé à ses 4 semaines précédentes (médiane
               {stats.loadExercises > 0 ? ` sur ${stats.loadExercises} exercice${stats.loadExercises > 1 ? 's' : ''}` : ''}).
             </p>
           </>
@@ -570,7 +570,7 @@ function SprintRecordsSection() {
               {rows.flatMap(({ exercise, records }) =>
                 records.map((r) => (
                   <li key={`${exercise.id}-${r.kind}-${r.distanceMeters ?? ''}`} className="list-row list-row--static">
-                    <span className="pr-badge">PR</span>
+                    <span className="pr-badge">Record</span>
                     <span className="list-row-main">
                       <span className="list-row-title">
                         {exercise.name}

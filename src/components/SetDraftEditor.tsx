@@ -83,7 +83,7 @@ export function SetDraftList({ exercise, sets, onChange, showRpe = false, allowA
             )}
             {showRpe && (
               <NumberField
-                label="RPE"
+                label="Effort"
                 step={0.5}
                 value={set.rpe}
                 allowEmpty

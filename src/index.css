@@ -4097,3 +4097,52 @@ button.list-row:active {
   background: var(--orange);
   vertical-align: middle;
 }
+
+/* ───────────── V11.4 : libellés français (Échauff., Effort, Record) ───────────── */
+.set-index-btn.set-index--warmup {
+  width: auto;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.set-index--warmup-text {
+  color: var(--steel);
+}
+
+.warmup-toggle {
+  flex: none;
+  min-height: var(--touch);
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.warmup-toggle--on {
+  color: var(--steel);
+  background: var(--steel-tint);
+  border-color: var(--steel);
+}
+
+.rpe-row {
+  flex-wrap: wrap;
+}
+
+.rpe-legend {
+  flex-basis: 100%;
+  padding-left: 56px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.set-prev {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

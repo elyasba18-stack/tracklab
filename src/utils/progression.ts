@@ -30,7 +30,7 @@ export function estimateOneRepMax(weightKg: number, reps: number): number {
 export type RecordKind = 'oneRepMax' | 'maxWeight' | 'setVolume' | 'maxReps' | 'maxDuration' | 'bestTime';
 
 export const RECORD_LABELS: Readonly<Record<RecordKind, string>> = {
-  oneRepMax: '1RM estimé',
+  oneRepMax: 'Max estimé',
   maxWeight: 'Charge max',
   setVolume: 'Volume sur une série',
   maxReps: 'Répétitions max',

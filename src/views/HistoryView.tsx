@@ -277,7 +277,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                     })}
                     <SessionNote workoutId={workout.id} note={workout.sessionNote ?? null} />
                     {workout.sessionRpe !== null && (
-                      <p className="muted num">Sensation globale : RPE {workout.sessionRpe}/10</p>
+                      <p className="muted num">Effort de la séance : {workout.sessionRpe}/10</p>
                     )}
                     <button
                       type="button"

@@ -28,7 +28,7 @@ const agoText = (t: number, now: number) => {
 function formatRecordValue(kind: RecordKind, value: number): string {
   switch (kind) {
     case 'maxReps':
-      return `${value} reps`;
+      return `${value} réps`;
     case 'maxDuration':
       return formatDuration(value);
     case 'bestTime':
@@ -134,7 +134,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
         title: `${week.sets} série${week.sets > 1 ? 's' : ''} cette semaine`,
         lines: [
           `Vs semaine passée : ${formatChange(week.setsChangePct)}.`,
-          `Charges (1RM est.) : ${formatChange(week.loadChangePct)}.`,
+          `Charges (max estimé) : ${formatChange(week.loadChangePct)}.`,
           week.lagging ? `À travailler : ${MUSCLE_LABELS[week.lagging.muscle]} (${week.lagging.sets.toLocaleString('fr-FR')} série${week.lagging.sets > 1 ? 's' : ''}).` : 'Aucune série cette semaine.',
         ],
       };

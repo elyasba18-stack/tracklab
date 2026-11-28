@@ -119,8 +119,9 @@ function RunSummaryPanel({ route, onClose, onDeleted }: { route: SavedRoute; onC
 
       {workout && (
         <div className="finish-panel">
-          <p className="copilot-title">Sensation globale (facultatif)</p>
-          <div className="rpe-scale" role="group" aria-label="Sensation globale de 1 à 10">
+          <p className="copilot-title">Effort de la course (facultatif)</p>
+          <p className="section-note">1 = très facile · 10 = effort max</p>
+          <div className="rpe-scale" role="group" aria-label="Effort de la course, de 1 (très facile) à 10 (effort max)">
             {RPE_SCALE.map((v) => (
               <button
                 key={v}

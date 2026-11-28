@@ -105,7 +105,7 @@ function recordText(kind: RecordKind, value: number, distanceMeters: number | nu
     case 'setVolume':
       return `${formatKg(Math.round(value * 10) / 10)} kg`;
     case 'maxReps':
-      return `${value} reps`;
+      return `${value} réps`;
     case 'bestTime':
       return `${formatChrono(value)}${distanceMeters ? ` sur ${formatDistance(distanceMeters)}` : ''}`;
     case 'maxDuration':
@@ -146,7 +146,7 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
     sessions.push({
       firstSetAt: Math.min(...sets.map((x) => x.completedAt ?? w.startedAt)),
       title: w.title ?? (w.templateId ? (templates.get(w.templateId) ?? 'Modèle supprimé') : 'Séance libre'),
-      summary: [`${minutes} min`, w.sessionRpe ? `RPE de séance ${w.sessionRpe}` : '', plural(sets.length, 'série')].filter(Boolean).join(' · '),
+      summary: [`${minutes} min`, w.sessionRpe ? `Effort de séance ${w.sessionRpe}/10` : '', plural(sets.length, 'série')].filter(Boolean).join(' · '),
       rows: sets.map((x) => {
         const exercise = exercises.get(x.exerciseId);
         const n = (perExercise.get(x.exerciseId) ?? 0) + 1;

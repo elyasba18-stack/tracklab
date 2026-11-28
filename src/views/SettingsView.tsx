@@ -770,7 +770,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           )}
         </div>
         <p className="section-note">
-          Le poids de corps sert à la charge effective des exercices au poids du corps (PDC + lest). L'objectif s'affiche en
+          Le poids de corps sert à la charge effective des exercices au poids du corps (poids du corps + lest). L'objectif s'affiche en
           pointillés verts dans Progression.
         </p>
       </div>

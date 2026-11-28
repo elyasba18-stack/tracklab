@@ -178,8 +178,8 @@ export function analyzeProgressiveOverload(
   }
 
   const rpeKnown = recent.some((session) => completedSets(session).some((s) => s.rpe !== null));
-  const evidence = `${OVERLOAD_SESSIONS} dernières séances au haut de la fourchette (${range.min}–${range.max} reps)${
-    rpeKnown ? ` avec RPE ≤ ${RPE_CEILING}` : ', RPE non renseigné'
+  const evidence = `${OVERLOAD_SESSIONS} dernières séances au haut de la fourchette (${range.min}–${range.max} réps)${
+    rpeKnown ? ` avec un effort ≤ ${RPE_CEILING}/10` : ', effort non renseigné'
   }.`;
   const last = completedSets(recent[0]!);
   const id = `overload:${exercise.id}:${recent[0]!.workout.id}`;
@@ -210,7 +210,7 @@ export function analyzeProgressiveOverload(
       kind: 'progressive-overload',
       exerciseId: exercise.id,
       title: `Surcharge progressive · ${exercise.name}`,
-      message: `${evidence} Proposé : PDC +${formatKg(addedWeightKg)} kg × ${range.min} (+${formatKg(INCREMENTS.addedWeight)} kg de lest).`,
+      message: `${evidence} Proposé : poids du corps +${formatKg(addedWeightKg)} kg × ${range.min} (+${formatKg(INCREMENTS.addedWeight)} kg de lest).`,
       target: { addedWeightKg, reps: range.min },
     });
   }
@@ -219,7 +219,7 @@ export function analyzeProgressiveOverload(
     kind: 'progressive-overload',
     exerciseId: exercise.id,
     title: `Surcharge progressive · ${exercise.name}`,
-    message: `${evidence} Proposé : ${topReps + 1} reps par série (+1 rep).`,
+    message: `${evidence} Proposé : ${topReps + 1} réps par série (+1 rép).`,
     target: { addedWeightKg: lest, reps: topReps + 1 },
   });
 }
@@ -257,7 +257,7 @@ export function analyzeStagnation(
   const volumeStalled = refVolume > 0 && Math.max(...recent.map((m) => m.volume)) <= refVolume;
   if (!oneRepMaxStalled && !volumeStalled) return null;
 
-  const what = oneRepMaxStalled && volumeStalled ? '1RM estimé et volume' : oneRepMaxStalled ? '1RM estimé' : 'Volume';
+  const what = oneRepMaxStalled && volumeStalled ? 'Max estimé et volume' : oneRepMaxStalled ? 'Max estimé' : 'Volume';
   const last = completedSets(sessions[0]!);
   const topReps = Math.max(0, ...last.map((s) => s.reps));
   let target: SuggestionTarget;
@@ -270,7 +270,7 @@ export function analyzeStagnation(
     const addedWeightKg = Math.max(0, roundTo(Math.max(0, ...last.map((s) => s.addedWeightKg)) * 0.5, 2.5));
     const reps = Math.max(1, topReps - 2);
     target = { addedWeightKg, reps };
-    deload = addedWeightKg > 0 ? `PDC +${formatKg(addedWeightKg)} kg × ${reps}` : `PDC × ${reps}`;
+    deload = addedWeightKg > 0 ? `poids du corps +${formatKg(addedWeightKg)} kg × ${reps}` : `poids du corps × ${reps}`;
   }
 
   const primary = exercise.muscles[0];

@@ -391,7 +391,7 @@ export function pdfItemsToLines(items: readonly PdfTextItem[]): PdfLine[] {
     });
 }
 
-const FREE_SET = /^(.*?[a-zà-ÿ].*?)\s*[:–—-]?\s+(\d+)\s*[x×*]\s*(\d+)(?:\s*(?:reps?|rép\.?|répétitions?))?(?:\s*(?:@|à|a|avec)?\s*(\+?\d+(?:[.,]\d+)?)\s*(kg|lbs?))?\s*(?:\(?\s*rpe\s*(\d+(?:[.,]5)?)\s*\)?)?\s*$/i;
+const FREE_SET = /^(.*?[a-zà-ÿ].*?)\s*[:–—-]?\s+(\d+)\s*[x×*]\s*(\d+)(?:\s*(?:reps?|réps?|rép\.?|répétitions?))?(?:\s*(?:@|à|a|avec)?\s*(\+?\d+(?:[.,]\d+)?)\s*(kg|lbs?))?\s*(?:\(?\s*rpe\s*(\d+(?:[.,]5)?)\s*\)?)?\s*$/i;
 const FREE_METRIC = /(poids(?: de corps| corporel)?|masse grasse|body ?fat|bodyweight|body weight|weight)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|%)?/gi;
 
 /** Titre de séance tiré d'une ligne de contexte (« Séance du 20/11/2026 — Haut du corps » → « Haut du corps »). */
@@ -638,7 +638,7 @@ function features(raw: string): CellFeatures {
     clock: /^\d{1,2}:\d{2}(:\d{2})?$/.test(t),
     durationUnit: /\d\s*(s|sec|min|mn|h)\b/i.test(t) && !/kg/i.test(t),
     distanceUnit: /\d\s*(m|km)\b/i.test(t),
-    repsUnit: /\d\s*(reps?|rép|x)\b/i.test(t),
+    repsUnit: /\d\s*(reps?|réps?|rép|x)(?![\p{L}])/iu.test(t),
     setsTimesReps: /^\d+\s*[x×]\s*\d+$/i.test(t),
     plus: /^\+\s*\d/.test(t),
     letters: /\p{L}/u.test(n.replace(/\b(kg|lbs?|reps?|s|min|km|m)\b/g, '')),

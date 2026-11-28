@@ -453,7 +453,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
           exerciseNotes,
         });
         if (review.note) reviewParts.push('bilan enregistré dans le Carnet');
-        if (review.suggestedRpe !== null) reviewParts.push(`RPE ${review.suggestedRpe}`);
+        if (review.suggestedRpe !== null) reviewParts.push(`effort ${review.suggestedRpe}/10`);
         if (reviewMuscles.length > 0) {
           reviewParts.push(
             musclesUpdated > 0
@@ -595,7 +595,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
                           ? `${formatKg(item.weightKg)} kg (dernier poids)`
                           : item.addedWeightKg !== null
                             ? item.addedWeightKg > 0
-                              ? `PDC +${formatKg(item.addedWeightKg)} kg`
+                              ? `poids du corps +${formatKg(item.addedWeightKg)} kg`
                               : 'poids du corps'
                             : exerciseById.get(item.exerciseId)?.trackingMode === 'bodyweight'
                               ? 'poids du corps'
@@ -681,7 +681,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
                         {[
                           action.weightKg !== null ? `${formatKg(action.weightKg)} kg` : null,
                           action.addedWeightKg !== null ? `lest ${formatKg(action.addedWeightKg)} kg` : null,
-                          action.reps !== null ? `${action.reps} reps` : null,
+                          action.reps !== null ? `${action.reps} réps` : null,
                         ]
                           .filter(Boolean)
                           .join(' · ')}
@@ -704,7 +704,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
                     <div className="review-row">
                       <span className="review-label">Sensation estimée</span>
                       <span className={`review-badge num${review.suggestedRpe === null ? ' review-badge--empty' : ''}`}>
-                        {review.suggestedRpe === null ? 'RPE —' : `RPE ${review.suggestedRpe}/10`}
+                        {review.suggestedRpe === null ? 'Effort —' : `Effort ${review.suggestedRpe}/10`}
                       </span>
                     </div>
                     <div className="rpe-scale" role="group" aria-label="Sensation de 1 à 10">

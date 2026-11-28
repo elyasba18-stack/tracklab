@@ -135,13 +135,13 @@ function useNow(intervalMs: number, active: boolean): number {
   return now;
 }
 
-/** « 3 × 8–12 reps · repos 1:30 », « 6 × 100 m · repos 2:00 », « 3 × 0:45 · repos 0:30 ». */
+/** « 3 × 8–12 réps · repos 1:30 », « 6 × 100 m · repos 2:00 », « 3 × 0:45 · repos 0:30 ». */
 function formatTarget(item: TemplateItem): string {
   let target: string;
   if (item.distanceMeters) target = formatDistance(item.distanceMeters);
   else if (item.durationSec) target = formatDuration(item.durationSec);
-  else if (item.repsMin && item.repsMax && item.repsMin !== item.repsMax) target = `${item.repsMin}–${item.repsMax} reps`;
-  else target = `${item.repsMax ?? item.repsMin ?? '?'} reps`;
+  else if (item.repsMin && item.repsMax && item.repsMin !== item.repsMax) target = `${item.repsMin}–${item.repsMax} réps`;
+  else target = `${item.repsMax ?? item.repsMin ?? '?'} réps`;
   if (item.circuit) return `Circuit · ${item.sets} × ${target} · enchaîner avec l'exercice suivant`;
   return `Objectif ${item.sets} × ${target} · repos ${formatDuration(item.restSec)}`;
 }
@@ -513,9 +513,9 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         </div>
         {finishing && (
           <div className="panel panel-pad finish-panel">
-            <p className="copilot-title">Sensation globale de la séance</p>
-            <p className="section-note">1 = très facile · 10 = effort maximal. Facultatif, croisé avec la fatigue 72 h.</p>
-            <div className="rpe-scale" role="group" aria-label="Sensation globale de 1 à 10">
+            <p className="copilot-title">Effort de la séance</p>
+            <p className="section-note">1 = très facile · 10 = effort max. Facultatif, croisé avec la fatigue 72 h.</p>
+            <div className="rpe-scale" role="group" aria-label="Effort de la séance, de 1 (très facile) à 10 (effort max)">
               {SESSION_RPE.map((v) => (
                 <button key={v} type="button" className="segment num" aria-pressed={sessionRpe === v} onClick={() => setSessionRpe(sessionRpe === v ? null : v)}>
                   {v}
@@ -524,7 +524,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
             </div>
             <button type="button" className="btn btn-primary btn-block" onClick={() => void handleFinish()}>
               <Flag size={18} aria-hidden="true" />
-              {sessionRpe ? `Terminer · RPE ${sessionRpe}` : 'Terminer sans noter'}
+              {sessionRpe ? `Terminer · effort ${sessionRpe}/10` : 'Terminer sans noter'}
             </button>
           </div>
         )}
@@ -585,7 +585,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               </span>
             </header>
             {/* V11.3 : repère « Dernière performance » (meilleure série de la séance précédente, hors échauffement). */}
-            <p className="exercise-prev num">{prevBest ? `Précédent : ${formatBestSet(prevBest, mode)}` : 'Première fois sur cet exercice'}</p>
+            <p className="exercise-prev num">{prevBest ? `Dernière fois : ${formatBestSet(prevBest, mode)}` : 'Première fois sur cet exercice'}</p>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
             <ExerciseExtras
               exerciseId={group.exerciseId}

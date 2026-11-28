@@ -95,9 +95,9 @@ describe('profil dans les réglages, la sauvegarde JSON (format 14) et les pesé
 describe('bibliothèque d’exercices enrichie (v11.1)', () => {
   const ids = SEED_EXERCISES.map((e) => e.id);
 
-  it('110 à 120 exercices, identifiants et noms uniques, anciens identifiants conservés', () => {
-    expect(SEED_EXERCISES.length).toBeGreaterThanOrEqual(110);
-    expect(SEED_EXERCISES.length).toBeLessThanOrEqual(120);
+  it('180 à 200 exercices (V11.4 : parc complet d’un club), identifiants et noms uniques, anciens identifiants conservés', () => {
+    expect(SEED_EXERCISES.length).toBeGreaterThanOrEqual(180);
+    expect(SEED_EXERCISES.length).toBeLessThanOrEqual(200);
     expect(new Set(ids).size).toBe(ids.length);
     expect(new Set(SEED_EXERCISES.map((e) => e.name.toLowerCase())).size).toBe(ids.length);
     for (const id of ['seed-bench-press', 'seed-lat-pulldown', 'seed-pull-up', 'seed-back-squat', 'seed-deadlift', 'seed-plank', 'seed-sprint', 'seed-run', 'seed-hammer-curl', 'seed-dip'])

@@ -84,7 +84,7 @@ const COLUMNS = {
   reps: ['repetitions', 'reps', 'rep'],
   duration: ['duree', 'duration', 'temps'],
   distance: ['distance'],
-  rpe: ['rpe'],
+  rpe: ['rpe', 'effort'],
   note: ['note', 'notes', 'commentaire'],
 } as const;
 

@@ -70,11 +70,11 @@ const SET_COLUMNS = [
   { title: 'Exercice', x: 40, max: 200 },
   { title: 'Série', x: 248, max: 30 },
   { title: 'Charge', x: 285, max: 72 },
-  { title: 'Reps', x: 365, max: 30 },
+  { title: 'Réps', x: 365, max: 30 },
   { title: 'Durée', x: 400, max: 40 },
   { title: 'Distance', x: 445, max: 44 },
-  { title: 'RPE', x: 495, max: 26 },
-  { title: 'PR', x: 528, max: 24 },
+  { title: 'Effort', x: 490, max: 30 },
+  { title: 'Record', x: 524, max: 32 },
 ] as const;
 const METRIC_COLUMNS = [
   { title: 'Date', x: 40, max: 80 },
@@ -232,7 +232,7 @@ export function buildReportPdf(input: ReportInput): { bytes: Uint8Array; items: 
     if (session.summary) line(session.summary, 9, false, true, 15);
     table(
       SET_COLUMNS,
-      session.rows.map((r) => [r.exercise, String(r.setNumber), r.load, r.reps, r.duration, r.distance, r.rpe, r.pr ? 'PR' : '']),
+      session.rows.map((r) => [r.exercise, String(r.setNumber), r.load, r.reps, r.duration, r.distance, r.rpe, r.pr ? 'Record' : '']),
       // Suite sur une nouvelle page : la ligne de contexte est répétée (même date, même titre).
       () => line(heading, 11, true, false, 15),
     );

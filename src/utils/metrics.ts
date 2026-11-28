@@ -141,7 +141,7 @@ export function formatSetSummary(
       return `${formatKg(set.weightKg)} kg × ${set.reps}`;
     case 'bodyweight': {
       const added = set.addedWeightKg ?? 0;
-      return added > 0 ? `PDC +${formatKg(added)} kg × ${set.reps}` : `PDC × ${set.reps}`;
+      return added > 0 ? `Poids du corps +${formatKg(added)} kg × ${set.reps}` : `Poids du corps × ${set.reps}`;
     }
     case 'timed': {
       const time = Number.isInteger(set.durationSec) ? formatDuration(set.durationSec) : formatChrono(set.durationSec);
