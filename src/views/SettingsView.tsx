@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Eye, EyeOff, FileSpreadsheet, RefreshCw, Upload, Wifi } from 'lucide-react';
+import { Download, Eye, EyeOff, FileSpreadsheet, LocateOff, RefreshCw, RotateCcw, Upload, Wifi } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   exportAll,
@@ -29,10 +29,13 @@ import {
   saveGeminiKey,
   saveGeminiModel,
   saveModelCache,
+  saveShareContext,
   useGeminiConfig,
   useModelCache,
   useOnline,
 } from '../geminiConfig';
+import { clearConversation, exchangeCount, useConversation } from '../copilot/conversation';
+import { forgetLastPosition, readLastPosition } from '../lastPosition';
 import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
   backupFileName,
@@ -84,11 +87,12 @@ const CONNECTION_LABELS: Record<ConnectionStatus | 'untested', string> = {
 /** Réglages du copilote IA : clé Google AI Studio (locale), modèle, test de connexion. */
 /** Fond de carte du Parcours (V8) : clé CARTO facultative, stockée sur l'appareil. */
 function MapSection() {
+  const [lastKnown, setLastKnown] = useState(() => readLastPosition() !== null);
   const key = useCartoKey();
   const [draft, setDraft] = useState('');
   return (
     <div className="section">
-      <h2 className="section-title">Carte du Parcours</h2>
+      <h2 className="section-title">Parcours & carte</h2>
       <div className="panel">
         <div className="list-row list-row--static">
           <span className="list-row-main">
@@ -133,6 +137,26 @@ function MapSection() {
             seulement la zone affichée, jamais vos traces GPS.
           </p>
         </form>
+      </div>
+      <div className="panel gps-prefs">
+        <div className="list-row list-row--static">
+          <span className="list-row-main">
+            <span className="list-row-title">Position de départ de la carte</span>
+            <span className="list-row-sub">{lastKnown ? 'Dernière position précise (≤ 50 m) gardée sur cet appareil' : 'Aucune position gardée'}</span>
+          </span>
+          <button
+            type="button"
+            className="icon-btn icon-btn--plain"
+            disabled={!lastKnown}
+            onClick={() => {
+              forgetLastPosition();
+              setLastKnown(false);
+            }}
+            aria-label="Oublier la dernière position connue"
+          >
+            <LocateOff size={20} />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -180,6 +204,7 @@ function GeminiSection() {
   const [result, setResult] = useState<{ status: ConnectionStatus; message: string } | null>(null);
   const modelCache = useModelCache();
   const current = activeModel(config.model, modelCache);
+  const conversation = useConversation();
 
   const status: ConnectionStatus | 'untested' = !config.apiKey ? 'missing-key' : (result?.status ?? 'untested');
   const masked = config.apiKey ? `${config.apiKey.slice(0, 4)}••••${config.apiKey.slice(-4)}` : null;
@@ -194,7 +219,7 @@ function GeminiSection() {
 
   return (
     <div className="section">
-      <h2 className="section-title">Copilote IA (Google AI Studio)</h2>
+      <h2 className="section-title">Copilote IA</h2>
       <div className="panel">
         <div className="list-row list-row--static">
           <span className="list-row-main">
@@ -273,8 +298,38 @@ function GeminiSection() {
               {config.model !== AUTO_MODEL && !(modelCache?.models ?? []).includes(config.model) && <option value={config.model}>{config.model}</option>}
             </select>
           </label>
+          <div className="list-row list-row--static list-row--flush">
+            <span className="list-row-main">
+              <span className="list-row-title">Modèle rapide</span>
+              <span className="list-row-sub num">{current ?? 'Détecté au premier usage ou avec « Tester la connexion »'}</span>
+            </span>
+            <span className="model-badge">{current ? 'Détecté' : '—'}</span>
+          </div>
+          <div className="list-row list-row--static list-row--flush">
+            <span className="list-row-main">
+              <span className="list-row-title">Réflexion</span>
+              <span className="list-row-sub">Budget de réflexion nul : réponse la plus rapide</span>
+            </span>
+            <span className="list-row-value">Rapide / Bas</span>
+          </div>
+          <button type="button" role="switch" aria-checked={config.shareContext} className="circuit-toggle" onClick={() => saveShareContext(!config.shareContext)}>
+            <span>
+              Partager le contexte d’entraînement
+              <span className="toggle-sub">Fatigue 72 h et dernières charges, pour des séances plus justes. Désactivé : seules vos phrases partent.</span>
+            </span>
+            <span className="switch" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-block"
+            onClick={clearConversation}
+            disabled={exchangeCount(conversation) === 0}
+          >
+            <RotateCcw size={18} aria-hidden="true" />
+            Vider la mémoire de discussion{exchangeCount(conversation) > 0 ? ` (${exchangeCount(conversation)})` : ''}
+          </button>
           <p className="section-note num">
-            Modèle actif : {current ?? 'détecté au premier usage (ou « Tester la connexion »)'}
+            Modèle choisi : {config.model === AUTO_MODEL ? 'automatique' : config.model}
             {modelCache ? ` · liste mise à jour le ${new Date(modelCache.at).toLocaleDateString('fr-FR')}` : ''}
           </p>
           <button type="button" className="btn btn-ghost btn-block" onClick={() => void runTest()} disabled={testing || !config.apiKey}>
@@ -285,9 +340,10 @@ function GeminiSection() {
         </div>
       </div>
       <p className="section-note">
-        Clé gratuite sur aistudio.google.com. Elle reste sur cet appareil (hors des sauvegardes). Seules la phrase saisie dans le
-        copilote et la liste des exercices sont envoyées à Google ; hors ligne ou sans clé, l'analyse locale prend le relais.
-        Rien n'est enregistré sans votre validation.
+        Clé gratuite sur aistudio.google.com. Elle reste sur cet appareil (hors des sauvegardes). Sont envoyés à Google : la phrase
+        saisie, la discussion en cours (en mémoire, effacée après 30 min) et la liste des exercices ; le contexte d’entraînement
+        seulement si vous l’activez. Hors ligne ou sans clé, l’analyse locale prend le relais. Rien n’est enregistré sans votre
+        validation.
       </p>
     </div>
   );
@@ -296,7 +352,31 @@ function GeminiSection() {
 const formatBytes = (bytes: number): string =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} Ko` : `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
 
+type SettingsTab = 'training' | 'system';
+const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+  { id: 'training', label: 'Entraînement & Données' },
+  { id: 'system', label: 'Système & IA' },
+];
+const TAB_STORAGE = 'tracklab.settings.tab';
+const readTab = (): SettingsTab => {
+  try {
+    return sessionStorage.getItem(TAB_STORAGE) === 'system' ? 'system' : 'training';
+  } catch {
+    return 'training';
+  }
+};
+
 export function SettingsView({ settings }: { settings: AppSettings }) {
+  // Réglages en deux onglets (V10) : Entraînement & Données / Système & IA.
+  const [tab, setTab] = useState<SettingsTab>(readTab);
+  const selectTab = (next: SettingsTab) => {
+    setTab(next);
+    try {
+      sessionStorage.setItem(TAB_STORAGE, next);
+    } catch {
+      /* onglet non mémorisé : sans gêne */
+    }
+  };
   const [pending, setPending] = useState<ExportPayload | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
@@ -383,48 +463,26 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         <h1 className="title">Réglages</h1>
       </header>
 
-      <div className="section">
-        <h2 className="section-title">Minuteur de repos</h2>
-        <div className="panel">
-          <div className="panel-pad">
-            <div className="segmented" role="group" aria-label="Durée de repos par défaut">
-              {REST_OPTIONS.map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  className="segment num"
-                  aria-pressed={settings.restSeconds === sec}
-                  onClick={() => update({ restSeconds: sec })}
-                >
-                  {formatDuration(sec)}
-                </button>
-              ))}
-            </div>
-          </div>
-          <ul className="list list--bordered">
-            <li>
-              <button type="button" role="switch" aria-checked={settings.vibration} className="list-row" onClick={() => update({ vibration: !settings.vibration })}>
-                <span className="list-row-main">
-                  <span className="list-row-title">Vibration</span>
-                </span>
-                <span className="switch" aria-hidden="true" />
-              </button>
-            </li>
-            <li>
-              <button type="button" role="switch" aria-checked={settings.sound} className="list-row" onClick={() => update({ sound: !settings.sound })}>
-                <span className="list-row-main">
-                  <span className="list-row-title">Bip sonore</span>
-                </span>
-                <span className="switch" aria-hidden="true" />
-              </button>
-            </li>
-          </ul>
-        </div>
-        <p className="section-note">Le minuteur démarre à chaque série validée.</p>
+      <div className="segmented settings-tabs" role="tablist" aria-label="Catégorie de réglages">
+        {SETTINGS_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            className="segment"
+            aria-selected={tab === t.id}
+            aria-pressed={tab === t.id}
+            onClick={() => selectTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
+      {tab === 'training' && (
+        <>
       <div className="section">
-        <h2 className="section-title">Poids de corps</h2>
+        <h2 className="section-title">Profil & poids</h2>
         <div className="panel">
           <div className="panel-pad">
             <Stepper
@@ -476,7 +534,47 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       </div>
 
       <div className="section">
-        <h2 className="section-title">Sauvegarde & export</h2>
+        <h2 className="section-title">Minuteurs de repos</h2>
+        <div className="panel">
+          <div className="panel-pad">
+            <div className="segmented" role="group" aria-label="Durée de repos par défaut">
+              {REST_OPTIONS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  className="segment num"
+                  aria-pressed={settings.restSeconds === sec}
+                  onClick={() => update({ restSeconds: sec })}
+                >
+                  {formatDuration(sec)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <ul className="list list--bordered">
+            <li>
+              <button type="button" role="switch" aria-checked={settings.vibration} className="list-row" onClick={() => update({ vibration: !settings.vibration })}>
+                <span className="list-row-main">
+                  <span className="list-row-title">Vibration</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+            <li>
+              <button type="button" role="switch" aria-checked={settings.sound} className="list-row" onClick={() => update({ sound: !settings.sound })}>
+                <span className="list-row-main">
+                  <span className="list-row-title">Bip sonore</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </div>
+        <p className="section-note">Le minuteur démarre à chaque série validée.</p>
+      </div>
+
+      <div className="section">
+        <h2 className="section-title">Sauvegarde & transfert</h2>
         <ul className="panel list">
           <li className="list-row list-row--static">
             <span className="list-row-main">
@@ -563,6 +661,47 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         )}
       </div>
 
+        </>
+      )}
+
+      {tab === 'system' && (
+        <>
+      <GeminiSection />
+      <MapSection />
+
+      <div className="section">
+        <h2 className="section-title">À propos & mises à jour</h2>
+        <ul className="panel list">
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Version</span>
+            </span>
+            <span className="list-row-value num">v{version}</span>
+          </li>
+          <li className="list-row--static update-check">
+            <UpdateCheckButton />
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Copilote d'analyse</span>
+              <span className="list-row-sub">
+                {COPILOT_ENGINE.mode === 'local' ? 'Moteur local, hors ligne' : 'Moteur distant'} · endpoint externe{' '}
+                {COPILOT_ENGINE.remoteEnabled ? 'activé' : 'désactivé'}
+              </span>
+            </span>
+            <span className="list-row-value">Lecture seule</span>
+          </li>
+          <li className="list-row list-row--static">
+            <span className="list-row-main">
+              <span className="list-row-title">Stockage</span>
+              <span className="list-row-sub">Sur cet appareil uniquement</span>
+            </span>
+            <span className="list-row-value">
+              {persisted === null ? '—' : persisted ? 'Persistant' : 'Non garanti'}
+            </span>
+          </li>
+        </ul>
+      </div>
       <div className="section">
         <h2 className="section-title">Hors ligne & stockage</h2>
         <ul className="panel list">
@@ -602,42 +741,8 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         </ul>
       </div>
 
-      <GeminiSection />
-      <MapSection />
-
-      <div className="section">
-        <h2 className="section-title">À propos</h2>
-        <ul className="panel list">
-          <li className="list-row list-row--static">
-            <span className="list-row-main">
-              <span className="list-row-title">Version</span>
-            </span>
-            <span className="list-row-value num">v{version}</span>
-          </li>
-          <li className="list-row--static update-check">
-            <UpdateCheckButton />
-          </li>
-          <li className="list-row list-row--static">
-            <span className="list-row-main">
-              <span className="list-row-title">Copilote d'analyse</span>
-              <span className="list-row-sub">
-                {COPILOT_ENGINE.mode === 'local' ? 'Moteur local, hors ligne' : 'Moteur distant'} · endpoint externe{' '}
-                {COPILOT_ENGINE.remoteEnabled ? 'activé' : 'désactivé'}
-              </span>
-            </span>
-            <span className="list-row-value">Lecture seule</span>
-          </li>
-          <li className="list-row list-row--static">
-            <span className="list-row-main">
-              <span className="list-row-title">Stockage</span>
-              <span className="list-row-sub">Sur cet appareil uniquement</span>
-            </span>
-            <span className="list-row-value">
-              {persisted === null ? '—' : persisted ? 'Persistant' : 'Non garanti'}
-            </span>
-          </li>
-        </ul>
-      </div>
+        </>
+      )}
     </section>
   );
 }

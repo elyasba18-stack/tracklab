@@ -9,6 +9,7 @@ import { fetchGeminiModels, isGeminiModelName, type GeminiModel } from './copilo
 const KEY_STORAGE = 'tracklab.gemini.apiKey';
 const MODEL_STORAGE = 'tracklab.gemini.model';
 const MODELS_CACHE = 'tracklab.gemini.models';
+const CONTEXT_STORAGE = 'tracklab.gemini.shareContext';
 /** Préférence par défaut (V9.1) : le modèle flash le plus récent, détecté sur l'API. */
 export const AUTO_MODEL = 'auto';
 /** Durée de validité de la liste des modèles détectés. */
@@ -19,6 +20,11 @@ export interface GeminiConfig {
   apiKey: string | null;
   /** `auto` (le plus récent) ou un modèle choisi. */
   model: GeminiModel;
+  /**
+   * Partager le contexte d'entraînement compact avec Gemini (V10) : fatigue 72 h et
+   * dernières charges. Désactivé par défaut ; activé seulement par l'utilisateur.
+   */
+  shareContext: boolean;
 }
 
 let cache: GeminiConfig | null = null;
@@ -27,14 +33,16 @@ function read(): GeminiConfig {
   if (cache) return cache;
   let apiKey: string | null = null;
   let model: GeminiModel = AUTO_MODEL;
+  let shareContext = false;
   try {
+    shareContext = localStorage.getItem(CONTEXT_STORAGE) === '1';
     apiKey = localStorage.getItem(KEY_STORAGE)?.trim() || null;
     const stored = localStorage.getItem(MODEL_STORAGE);
     if (stored && isGeminiModelName(stored)) model = stored;
   } catch {
     /* stockage indisponible (navigation privée stricte) : pas de clé */
   }
-  cache = { apiKey, model };
+  cache = { apiKey, model, shareContext };
   return cache;
 }
 
@@ -62,6 +70,12 @@ export function clearGeminiKey(): void {
 export function saveGeminiModel(model: GeminiModel): void {
   if (model === AUTO_MODEL || !isGeminiModelName(model)) localStorage.removeItem(MODEL_STORAGE);
   else localStorage.setItem(MODEL_STORAGE, model);
+  notify();
+}
+
+export function saveShareContext(enabled: boolean): void {
+  if (enabled) localStorage.setItem(CONTEXT_STORAGE, '1');
+  else localStorage.removeItem(CONTEXT_STORAGE);
   notify();
 }
 

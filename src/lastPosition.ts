@@ -57,3 +57,12 @@ export function rememberPosition(lat: number, lng: number, accuracy: number, for
     return false; // stockage indisponible : pas de centrage instantané, sans gêne
   }
 }
+
+/** « Oublier la dernière position connue » (Réglages → Système & IA, V10). */
+export function forgetLastPosition(): void {
+  try {
+    localStorage.removeItem(STORAGE);
+  } catch {
+    /* stockage indisponible : rien à effacer */
+  }
+}

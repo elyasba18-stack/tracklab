@@ -3387,3 +3387,61 @@ button.list-row:active {
   font-size: 13px;
   color: var(--text-2);
 }
+
+/* ───────────── V10 : outil à gauche de la barre (modifier / réinitialiser) ───────────── */
+.copilot-island-tool {
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  margin-left: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--steel);
+}
+
+.copilot-island-tool:active {
+  background: var(--surface-3);
+}
+
+/* ───────────── V10 : Réglages en deux onglets ───────────── */
+.settings-tabs {
+  position: sticky;
+  top: calc(var(--safe-t) + 68px); /* sous le bouton rond Réglages */
+  z-index: 5;
+  margin-bottom: 8px;
+  background: rgba(28, 28, 30, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.settings-tabs .segment {
+  font-size: 15px;
+}
+
+.list-row--flush {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.model-badge {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--steel-tint);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.toggle-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.gps-prefs {
+  margin-top: 8px;
+}

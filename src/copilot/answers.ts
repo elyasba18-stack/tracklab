@@ -78,7 +78,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
     }
 
     case 'last-performance': {
-      if (!exercise) return unknownAnswer('Précisez l’exercice, par exemple « mon dernier poids au rowing barre ? ».');
+      if (!exercise) return unknownAnswer('Précisez le nom de l’exercice dans la question.');
       const history = await adapter.getExerciseHistory(exercise.id);
       const last = [...history].sort((a, b) => b.workout.startedAt - a.workout.startedAt).find((s) => s.sets.some((x) => x.completed));
       if (!last) return { title: exercise.name, lines: ['Aucune série enregistrée pour cet exercice.'] };
@@ -92,7 +92,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
     }
 
     case 'personal-record': {
-      if (!exercise) return unknownAnswer('Précisez l’exercice, par exemple « mon record au développé couché ? ».');
+      if (!exercise) return unknownAnswer('Précisez le nom de l’exercice dans la question.');
       const records = await adapter.getPersonalRecords(exercise.id);
       if (records.length === 0) return { title: exercise.name, lines: ['Pas encore de record pour cet exercice.'] };
       return {

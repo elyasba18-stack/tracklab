@@ -64,6 +64,10 @@ import { planWorkout } from '../copilot/planner';
 import { extractJson, fetchGeminiModels, pickFlashModels } from '../copilot/gemini-parser';
 import { AUTO_MODEL, orderModels, resolveGeminiModels, saveModelCache } from '../geminiConfig';
 import { TERTIARY_WEIGHT } from '../utils/muscleFatigue';
+import { FAST_THINKING } from '../copilot/gemini-parser';
+import { addExchange, clearConversation, CONVERSATION_IDLE_MS, exchangeCount, getConversation, MAX_MESSAGES } from '../copilot/conversation';
+import { buildCompactContext } from '../copilot/context';
+import { refineWorkoutRequest } from '../copilot/workoutRequest';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import {
@@ -1638,7 +1642,7 @@ describe('copilote IA : requête et réponses Gemini', () => {
     expect(url).not.toContain('AIzaTEST');
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('AIzaTEST');
     const body = JSON.parse(String(init.body));
-    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', temperature: 0 });
+    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', temperature: 0.2 });
     expect(body.generationConfig.responseSchema).toEqual(JSON.parse(JSON.stringify(GEMINI_RESPONSE_SCHEMA)));
     const system: string = body.systemInstruction.parts[0].text;
     expect(system).toContain('seed-bench-press | Développé couché (barre) | weighted');
@@ -2503,5 +2507,155 @@ describe('séance sur mesure : create_workout (v9.1)', () => {
       expect(code, file).not.toMatch(/\bfetch\s*\(/);
     }
     expect(files['../copilot/planner.ts']).toMatch(/from '\.\/readonly-adapter'/);
+  });
+});
+
+// ───────────────────────────── V10 : mains libres, réflexion minimale, mémoire de discussion ─────────────────────────────
+
+describe('copilote V10 : réflexion minimale et mémoire de discussion', () => {
+  const draftSet = (o: Partial<{ weightKg: number; reps: number; addedWeightKg: number }>) => ({ weightKg: 0, addedWeightKg: 0, reps: 0, durationSec: 0, distanceMeters: null, rpe: null, ...o });
+  const ok = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+  const reply = (json: unknown) => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(json) }] } }] });
+
+  it('règle la réflexion au minimum (thinkingBudget 0) et la température à 0,2', () => {
+    const { init } = buildGeminiRequest('bilan', { apiKey: 'AIzaTEST', model: 'modele-flash', exercises: SEED_EXERCISES, now: Date.now() });
+    const body = JSON.parse(init.body as string);
+    expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json', temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } });
+    expect(FAST_THINKING).toEqual({ thinkingBudget: 0 });
+    const without = JSON.parse(buildGeminiRequest('bilan', { apiKey: 'AIzaTEST', model: 'modele-flash', exercises: SEED_EXERCISES, now: Date.now(), thinking: false }).init.body as string);
+    expect(without.generationConfig.thinkingConfig).toBeUndefined();
+  });
+
+  it('renvoie la requête sans thinkingConfig si le modèle le refuse (pas d’erreur 400 visible)', async () => {
+    const bodies: Array<Record<string, any>> = [];
+    const result = await interpretCommand('Ressenti : séance correcte', {
+      apiKey: 'AIzaTEST',
+      online: true,
+      models: ['modele-ancien-flash'],
+      exercises: SEED_EXERCISES,
+      fetchImpl: (_url, init) => {
+        const body = JSON.parse(init.body as string);
+        bodies.push(body);
+        return body.generationConfig.thinkingConfig
+          ? Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: { message: 'Thinking is not supported for this model.' } }) })
+          : ok(reply({ actions: [], mode: 'log', review: { sessionNote: 'Séance correcte.' } }));
+      },
+    });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.generationConfig.thinkingConfig).toBeUndefined();
+    expect(result).toMatchObject({ source: 'gemini', model: 'modele-ancien-flash', error: null, review: { note: 'Séance correcte.' } });
+  });
+
+  it('affine une séance au second tour grâce à conversationHistory (Gemini)', async () => {
+    clearConversation();
+    const first = { mode: 'create_workout', actions: [], workoutRequest: { targetMuscles: ['lats', 'biceps'], avoidMuscles: [], exerciseIds: ['seed-lat-pulldown'], environment: 'gym', exerciseCount: 5 } };
+    addExchange('Crée une séance dos et biceps', JSON.stringify(first), null);
+    const bodies: Array<Record<string, any>> = [];
+    const second = { mode: 'create_workout', actions: [], workoutRequest: { targetMuscles: ['lats', 'biceps'], avoidMuscles: [], exerciseIds: ['seed-pull-up'], environment: 'home', exerciseCount: 4 } };
+    const result = await interpretCommand('Plutôt à la maison, 4 exercices', {
+      apiKey: 'AIzaTEST',
+      online: true,
+      models: ['modele-flash'],
+      exercises: SEED_EXERCISES,
+      history: getConversation().turns,
+      fetchImpl: (_url, init) => (bodies.push(JSON.parse(init.body as string)), ok(reply(second))),
+    });
+    // Le tour précédent part avec la nouvelle phrase, dans l'ordre.
+    expect(bodies[0]!.contents.map((c: { role: string }) => c.role)).toEqual(['user', 'model', 'user']);
+    expect(bodies[0]!.contents[0].parts[0].text).toBe('Crée une séance dos et biceps');
+    expect(JSON.parse(bodies[0]!.contents[1].parts[0].text)).toEqual(first);
+    expect(bodies[0]!.contents[2].parts[0].text).toBe('Plutôt à la maison, 4 exercices');
+    expect(result.workoutRequest).toMatchObject({ environment: 'home', exerciseCount: 4 });
+    clearConversation();
+  });
+
+  it('affine aussi une séance hors ligne avec la demande précédente', async () => {
+    await syncSeedExercises();
+    const previous = detectWorkoutRequest('Crée-moi une séance dos et biceps')!;
+    const byId = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
+    // Tour 2 : à la maison, épaules fatiguées.
+    const refined = interpretLocalFull('Plutôt à la maison, mes épaules sont fatiguées', SEED_EXERCISES, Date.now(), { previousRequest: previous });
+    expect(refined.notice).toBe('Séance précédente ajustée.');
+    expect(refined.workoutRequest).toMatchObject({ environment: 'home', avoidMuscles: ['shoulders'] });
+    expect(refined.workoutRequest!.targetMuscles).toEqual(expect.arrayContaining(['back_upper', 'lats', 'biceps']));
+    const plan = (await planWorkout(refined.workoutRequest!, copilotReadonlyAdapter))!;
+    expect(plan.items.length).toBeGreaterThan(0);
+    expect(plan.items.every((i) => byId.get(i.exerciseId)!.environment === 'home')).toBe(true);
+    expect(plan.items.every((i) => !['primary', 'secondary'].includes(rolesOf(byId.get(i.exerciseId)!).shoulders ?? ''))).toBe(true);
+    // Tour 3 : biceps fatigués aussi ; rien ne convient à la maison → exercices d'autres lieux, signalés.
+    const third = refineWorkoutRequest(refined.workoutRequest!, 'mes biceps sont fatigués')!;
+    expect(third.avoidMuscles).toEqual(expect.arrayContaining(['shoulders', 'biceps']));
+    const wider = (await planWorkout(third, copilotReadonlyAdapter))!;
+    expect(wider.notes.join(' ')).toMatch(/Aucun exercice à la maison ne convient/);
+    expect(wider.items.every((i) => !['primary', 'secondary'].includes(rolesOf(byId.get(i.exerciseId)!).biceps ?? ''))).toBe(true);
+    // Sans demande précédente, la même phrase n'est pas une séance.
+    expect(interpretLocalFull('Plutôt à la maison, mes biceps sont fatigués', SEED_EXERCISES).workoutRequest).toBeNull();
+    expect(refineWorkoutRequest(previous, 'merci')).toBeNull();
+  });
+
+  it('garde la discussion en mémoire vive : 12 messages au plus, effacée après 30 min', () => {
+    clearConversation();
+    const t0 = 1_000_000;
+    for (let i = 0; i < 8; i++) addExchange(`phrase ${i}`, `{"n":${i}}`, null, t0 + i);
+    const memory = getConversation(t0 + 10);
+    expect(memory.turns).toHaveLength(MAX_MESSAGES);
+    expect(memory.turns[0]!.text).toBe('phrase 2');
+    expect(exchangeCount(memory)).toBe(6);
+    expect(getConversation(t0 + 8 + CONVERSATION_IDLE_MS + 1).turns).toHaveLength(0);
+    addExchange('a', '{}', null);
+    clearConversation();
+    expect(getConversation().turns).toHaveLength(0);
+  });
+
+  it('n’envoie le contexte d’entraînement que si l’utilisateur l’a activé', async () => {
+    await syncSeedExercises();
+    const now = Date.now();
+    await logPastWorkout({
+      startedAt: now - 3_600_000,
+      title: null,
+      templateId: null,
+      entries: [{ exerciseId: 'seed-lat-pulldown', sets: Array(4).fill(draftSet({ weightKg: 57.5, reps: 8 })) }],
+    });
+    const context = await buildCompactContext(copilotReadonlyAdapter, now);
+    expect(context).toMatch(/Fatigue 72 h : .*lats \d+ %/);
+    expect(context).toContain('seed-lat-pulldown: 57,5 kg × 8');
+    const base = { apiKey: 'AIzaTEST', model: 'modele-flash', exercises: SEED_EXERCISES, now };
+    const off = JSON.parse(buildGeminiRequest('bilan', base).init.body as string);
+    expect(JSON.stringify(off)).not.toContain('Fatigue 72 h');
+    const on = JSON.parse(buildGeminiRequest('bilan', { ...base, context }).init.body as string);
+    expect(on.systemInstruction.parts[0].text).toContain('seed-lat-pulldown: 57,5 kg × 8');
+    const dock = (await import('../components/CopilotDock.tsx?raw')).default as string;
+    expect(dock).toMatch(/gemini\.shareContext && gemini\.apiKey && online \? await buildCompactContext/);
+  });
+
+  it('mains libres : la fin de la dictée envoie la phrase sans clic, la saisie clavier non', async () => {
+    const dock = (await import('../components/CopilotDock.tsx?raw')).default as string;
+    expect(dock).toMatch(/if \(heard && transcript\.trim\(\) && !manual\.current\) callbacks\.current\.onFinal\(transcript\)/);
+    expect(dock).toContain('(heard) => void runAnalyse(heard)');
+    expect(dock).toMatch(/onFocus=\{\(\) => \{\s*if \(dictation\.listening\) dictation\.cancel\(\)/);
+    expect(dock).toContain('Modifier le texte au clavier');
+    // Toute écriture reste derrière une carte de confirmation.
+    for (const label of ['Valider et enregistrer', 'Démarrer cette séance', 'Enregistrer dans mes modèles']) expect(dock).toContain(label);
+  });
+
+  it('Réglages en deux onglets : Entraînement & Données, Système & IA', async () => {
+    const view = (await import('../views/SettingsView.tsx?raw')).default as string;
+    expect(view).toContain("{ id: 'training', label: 'Entraînement & Données' }");
+    expect(view).toContain("{ id: 'system', label: 'Système & IA' }");
+    const training = view.slice(view.indexOf("{tab === 'training' && ("), view.indexOf("{tab === 'system' && ("));
+    const system = view.slice(view.indexOf("{tab === 'system' && ("));
+    for (const title of ['Profil & poids', 'Minuteurs de repos', 'Sauvegarde & transfert']) expect(training).toContain(title);
+    for (const part of ['<GeminiSection />', '<MapSection />', 'À propos & mises à jour', 'v{version}', '<UpdateCheckButton />']) expect(system).toContain(part);
+    expect(view).toContain('Vider la mémoire de discussion');
+    expect(view).toContain('Rapide / Bas');
+  });
+
+  it('hygiène : aucun exemple d’exercice ou de sensation figé dans les textes et consignes', () => {
+    const app = import.meta.glob(['../**/*.{ts,tsx}', '!../__tests__/**'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    for (const [file, code] of Object.entries(app)) {
+      expect(code, file).not.toMatch(/placeholder="Ex\./);
+      expect(code, file).not.toMatch(/par exemple « /);
+      expect(code, file).not.toMatch(/crampes aux avant-bras|curl marteau\. »|banc cran/i);
+    }
   });
 });

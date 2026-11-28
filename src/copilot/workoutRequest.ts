@@ -64,3 +64,55 @@ export function detectWorkoutRequest(text: string): WorkoutRequest | null {
     exerciseCount: count ? Math.min(8, Math.max(2, Number(count[1]))) : null,
   };
 }
+
+const ADD = /\b(?:ajoute|ajouter|ajoutes|rajoute|rajouter|aussi|en plus|avec du|avec des|avec de la|inclus|inclure)\b/;
+const REMOVE = /\b(?:enleve|enlever|retire|retirer|supprime|supprimer|pas de|plus de)\b/;
+const TIRED = /\b(?:fatigue|fatigues|fatiguee|fatiguees|douleur|douloureux|mal|courbature|courbatures|bless[eé]s?)\b/;
+const REFINE = /\b(?:remplace|remplacer|change|changer|plutot|adapte|adapter|ajuste|ajuster|modifie|refais|sans|avec|ajoute|ajouter|rajoute|enleve|retire|supprime|moins|plus|maison|salle|machines?|halteres|exterieur|dehors|menage|menageant|epargne|evite|exercices?|fatigue|fatigues|mal|douleur)\b/;
+
+/**
+ * Affinage d'une séance au tour suivant (V10), sans Gemini : « plutôt à la maison »,
+ * « mes biceps sont fatigués », « ajoute les abdos », « 4 exercices »… La demande précédente
+ * est complétée ; `null` si la phrase ne la modifie pas.
+ */
+export function refineWorkoutRequest(previous: WorkoutRequest, text: string): WorkoutRequest | null {
+  const n = words(text);
+  if (!REFINE.test(n)) return null;
+  const avoid = new Set(previous.avoidMuscles);
+  const targets = new Set(previous.targetMuscles);
+
+  const avoidAt = AVOID.exec(n);
+  if (avoidAt) musclesOfPart(n.slice(avoidAt.index)).forEach((m) => avoid.add(m));
+  const removeAt = REMOVE.exec(n);
+  if (removeAt) musclesOfPart(n.slice(removeAt.index)).forEach((m) => avoid.add(m));
+  if (TIRED.test(n)) musclesOfPart(n).forEach((m) => avoid.add(m));
+  const addAt = ADD.exec(n);
+  if (addAt) musclesOfPart(n.slice(addAt.index)).forEach((m) => !avoid.has(m) && targets.add(m));
+  avoid.forEach((m) => targets.delete(m));
+
+  let environment = previous.environment;
+  if (/\b(?:maison|domicile|chez moi|sans materiel|sans machines?|halteres)\b/.test(n)) environment = 'home';
+  else if (/\b(?:salle|avec machines?|aux machines|gym)\b/.test(n)) environment = 'gym';
+  else if (/\b(?:dehors|exterieur|parc|plein air)\b/.test(n)) environment = 'outdoor';
+
+  let count = previous.exerciseCount;
+  const explicit = /\b(\d{1,2}) exercices?\b/.exec(n);
+  if (explicit) count = Number(explicit[1]);
+  else if (/\bmoins d exercices?\b|\bplus courte?\b/.test(n)) count = Math.max(2, (count ?? 5) - 1);
+  else if (/\bplus d exercices?\b|\bplus longue?\b/.test(n)) count = Math.min(8, (count ?? 5) + 1);
+
+  const next: WorkoutRequest = {
+    targetMuscles: [...targets],
+    avoidMuscles: [...avoid],
+    // Contraintes nouvelles : on laisse le planificateur rechoisir les exercices.
+    exerciseIds: [],
+    environment,
+    exerciseCount: count === null ? null : Math.min(8, Math.max(2, count)),
+  };
+  const unchanged =
+    next.environment === previous.environment &&
+    next.exerciseCount === previous.exerciseCount &&
+    next.targetMuscles.join() === previous.targetMuscles.join() &&
+    next.avoidMuscles.join() === previous.avoidMuscles.join();
+  return unchanged ? null : next;
+}

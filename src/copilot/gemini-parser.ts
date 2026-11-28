@@ -17,6 +17,7 @@
 import { MUSCLE_GROUPS, MUSCLE_LABELS, TEMPLATE_ENVIRONMENTS, type Exercise, type MuscleGroup } from '../types/workout';
 import { synonymsOf } from './synonyms';
 import { interpretLocalFull } from './understand';
+import type { ConversationTurn } from './conversation';
 import { MAX_EXERCISE_NOTE_LENGTH, MAX_NOTE_LENGTH } from './sensations';
 import {
   hasReview,
@@ -197,6 +198,7 @@ export function buildSystemInstruction(exercises: readonly ExerciseInfo[], now: 
     '- Question (V9) : si la phrase est une question sur les données de l\'utilisateur, mode "question", actions: [], question: { intent, exerciseId, muscle }. Intentions : fatigue (muscles encore fatigués, muscle facultatif), sessions-week (nombre de séances cette semaine), last-performance (dernière charge ou dernières séries sur un exercice), personal-record (records d\'un exercice), last-session (dernière séance), weekly-summary (séries, progression, muscle à travailler), bodyweight (poids de corps), unknown. Ne réponds JAMAIS toi-même : l\'app calcule la réponse sur l\'appareil.',
     '- Une phrase qui commence par « ressenti », « ressentis », « bilan », « sensations », « je me suis senti » ou « je me sens » est TOUJOURS un bilan : remplis review.sessionNote (et le reste si possible), même sans exercice ni chiffre.',
     '- Séance sur mesure : si l\'utilisateur demande de créer, proposer ou préparer une séance, mode "create_workout", actions: [], workoutRequest : targetMuscles (muscles à travailler ; « dos » = lats et back_upper ; « arrière d\'épaule » = shoulders), avoidMuscles (muscles à ménager ou à épargner), exerciseIds : 4 à 6 exercices de la liste, des polyarticulaires vers l\'isolation, qui sollicitent les muscles visés sans charger les muscles à ménager, environment (gym, home ou outdoor s\'il est précisé), exerciseCount s\'il est précisé. N\'invente ni charge ni historique : l\'app ajuste la séance sur l\'appareil avec la fatigue et les charges enregistrées.',
+    '- Conversation : les messages précédents (user / model) sont le contexte de la discussion. Une nouvelle phrase peut affiner la proposition précédente (séance sur mesure : renvoie la demande complète mise à jour en tenant compte des nouvelles contraintes ; bilan : complète-le).',
     '- Sinon mode "log".',
     '- Si rien n\'est compréhensible, renvoie actions: [] et error: une courte explication en français.',
     `Muscles (id | nom) : ${MUSCLE_GROUPS.map((m) => `${m} | ${MUSCLE_LABELS[m]}`).join(' ; ')}`,
@@ -210,27 +212,60 @@ export interface GeminiRequest {
   init: RequestInit;
 }
 
+/** Réflexion minimale (V10) : réponse rapide, sans phase de « réflexion ». */
+export const FAST_THINKING = Object.freeze({ thinkingBudget: 0 });
+export const GEMINI_TEMPERATURE = 0.2;
+
+export interface GeminiRequestOptions {
+  apiKey: string;
+  model: GeminiModel;
+  exercises: readonly ExerciseInfo[];
+  now: number;
+  /** Discussion en cours (V10), du plus ancien au plus récent. */
+  history?: readonly ConversationTurn[];
+  /** Contexte d'entraînement compact, seulement si l'utilisateur l'a activé (V10). */
+  context?: string | null;
+  /** `false` pour un modèle qui refuse `thinkingConfig`. */
+  thinking?: boolean;
+}
+
 /** Requête `generateContent` en JSON structuré. La clé n'apparaît que dans l'en-tête. */
-export function buildGeminiRequest(
-  text: string,
-  options: { apiKey: string; model: GeminiModel; exercises: readonly ExerciseInfo[]; now: number },
-): GeminiRequest {
+export function buildGeminiRequest(text: string, options: GeminiRequestOptions): GeminiRequest {
+  const system = buildSystemInstruction(options.exercises, options.now);
+  const history = (options.history ?? []).map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] }));
   return {
     url: endpoint(options.model, ':generateContent'),
     init: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': options.apiKey },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildSystemInstruction(options.exercises, options.now) }] },
-        contents: [{ role: 'user', parts: [{ text: text.slice(0, 500) }] }],
+        systemInstruction: {
+          parts: [{ text: options.context ? `${system}\nContexte d'entraînement partagé par l'utilisateur :\n${options.context}` : system }],
+        },
+        contents: [...history, { role: 'user', parts: [{ text: text.slice(0, 500) }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           responseSchema: GEMINI_RESPONSE_SCHEMA,
-          temperature: 0,
+          temperature: GEMINI_TEMPERATURE,
+          ...(options.thinking === false ? {} : { thinkingConfig: FAST_THINKING }),
         },
       }),
     },
   };
+}
+
+/** Modèles qui ont refusé `thinkingConfig` pendant cette session : requête sans. */
+const noThinking = new Set<GeminiModel>();
+
+/** Une erreur 400 qui porte sur la réflexion (modèle sans `thinkingConfig`) ? */
+async function isThinkingRejection(response: { json: () => Promise<unknown> }): Promise<boolean> {
+  try {
+    const body = await response.json();
+    const message = isRecord(body) && isRecord(body.error) && typeof body.error.message === 'string' ? body.error.message : '';
+    return /thinking/i.test(message);
+  } catch {
+    return false;
+  }
 }
 
 // ───────────────────────────── Réponse ─────────────────────────────
@@ -470,6 +505,11 @@ export interface InterpretOptions {
   exercises: readonly ExerciseInfo[];
   now?: number;
   fetchImpl?: FetchLike;
+  /** Mémoire de discussion (V10) : tours précédents et dernière demande de séance. */
+  history?: readonly ConversationTurn[];
+  previousRequest?: WorkoutRequest | null;
+  /** Contexte compact, seulement si l'utilisateur l'a activé. */
+  context?: string | null;
 }
 
 /**
@@ -479,7 +519,7 @@ export interface InterpretOptions {
 export async function interpretCommand(text: string, options: InterpretOptions): Promise<InterpretResult> {
   const now = options.now ?? Date.now();
   const local = (notice: string | null): InterpretResult => {
-    const result = interpretLocalFull(text, options.exercises, now);
+    const result = interpretLocalFull(text, options.exercises, now, { previousRequest: options.previousRequest });
     return { ...result, notice: [notice, result.notice].filter(Boolean).join(' ') || null };
   };
 
@@ -492,9 +532,25 @@ export async function interpretCommand(text: string, options: InterpretOptions):
   let lastProblem = 'Gemini injoignable.';
   for (const model of options.models.slice(0, MAX_MODEL_ATTEMPTS)) {
     let response: Awaited<ReturnType<FetchLike>>;
+    const send = (thinking: boolean) => {
+      const request = buildGeminiRequest(text, {
+        apiKey: options.apiKey!.trim(),
+        model,
+        exercises: options.exercises,
+        now,
+        history: options.history,
+        context: options.context,
+        thinking,
+      });
+      return withTimeout((signal) => fetchImpl(request.url, { ...request.init, signal }));
+    };
     try {
-      const request = buildGeminiRequest(text, { apiKey: options.apiKey.trim(), model, exercises: options.exercises, now });
-      response = await withTimeout((signal) => fetchImpl(request.url, { ...request.init, signal }));
+      response = await send(!noThinking.has(model));
+      // Modèle qui ne gère pas `thinkingConfig` : on renvoie la même requête sans, une fois.
+      if (response.status === 400 && !noThinking.has(model) && (await isThinkingRejection(response))) {
+        noThinking.add(model);
+        response = await send(false);
+      }
     } catch {
       return local('Gemini injoignable : analyse locale.');
     }
@@ -516,7 +572,7 @@ export async function interpretCommand(text: string, options: InterpretOptions):
     const parsed = parseGeminiActions(json, options.exercises, now);
     if (parsed.error) {
       // Gemini n'a rien compris : l'analyse locale tente sa chance avant d'abandonner.
-      const fallback = interpretLocalFull(text, options.exercises, now);
+      const fallback = interpretLocalFull(text, options.exercises, now, { previousRequest: options.previousRequest });
       const understood = fallback.actions.length > 0 || hasReview(fallback.review) || Boolean(fallback.question) || Boolean(fallback.workoutRequest);
       return understood
         ? { ...fallback, notice: 'Gemini n\'a rien reconnu : analyse locale.' }

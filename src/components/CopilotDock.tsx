@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'rea
 import { createPortal } from 'react-dom';
 import { classifySpeechError, getSpeechRecognition, joinTranscript, type SpeechRecognitionLike } from '../dictation';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowUp, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Check, Mic, MicOff, Pencil, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   addSet,
   applySessionReview,
@@ -30,6 +30,8 @@ import { interpretCommand } from '../copilot/gemini-parser';
 import { countSets, hasReview, type InterpretResult, type ParsedWorkoutAction, type SessionReview } from '../copilot/actions';
 import { answerQuestion, type CopilotAnswer } from '../copilot/answers';
 import { planWorkout, type WorkoutPlan } from '../copilot/planner';
+import { addExchange, clearConversation, exchangeCount, getConversation, useConversation } from '../copilot/conversation';
+import { buildCompactContext } from '../copilot/context';
 import { activeModel, resolveGeminiModels, useGeminiConfig, useModelCache, useOnline } from '../geminiConfig';
 import { formatKg } from '../utils/metrics';
 
@@ -40,6 +42,18 @@ import { formatKg } from '../utils/metrics';
  * (pré-remplir, ajouter des séries, consigner une séance passée) ne partent que d'un clic
  * explicite sur « Appliquer » ou « Valider et enregistrer ».
  */
+
+/** Réponse du copilote gardée en mémoire de discussion (JSON compact, comme celui de Gemini). */
+function summarizeForMemory(result: InterpretResult): string {
+  return JSON.stringify({
+    mode: result.workoutRequest ? 'create_workout' : result.question ? 'question' : 'log',
+    ...(result.actions.length ? { actions: result.actions } : {}),
+    ...(result.review ? { review: result.review } : {}),
+    ...(result.question ? { question: result.question } : {}),
+    ...(result.workoutRequest ? { workoutRequest: result.workoutRequest } : {}),
+    ...(result.error ? { error: result.error } : {}),
+  });
+}
 
 type Decision = 'applied' | 'dismissed';
 const timeFmt = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -78,14 +92,22 @@ let micDenied = false;
  * `start()` est synchrone : à appeler directement dans le gestionnaire du toucher.
  * `onFallback` est appelé quand l'écoute échoue ou s'achève sans rien entendre.
  */
-function useDictation(onText: (text: string) => void, onFallback: () => void) {
+function useDictation(onText: (text: string) => void, onFallback: () => void, onFinal: (text: string) => void) {
   const [listening, setListening] = useState(false);
   const recognition = useRef<SpeechRecognitionLike | null>(null);
-  const callbacks = useRef({ onText, onFallback });
-  callbacks.current = { onText, onFallback };
+  const callbacks = useRef({ onText, onFallback, onFinal });
+  callbacks.current = { onText, onFallback, onFinal };
+  /** Saisie manuelle demandée pendant l'écoute : pas d'envoi automatique. */
+  const manual = useRef(false);
   useEffect(() => () => recognition.current?.abort?.(), []);
 
   const stop = () => {
+    recognition.current?.stop();
+  };
+
+  /** Arrête l'écoute SANS envoyer : l'utilisateur reprend la main au clavier. */
+  const cancel = () => {
+    manual.current = true;
     recognition.current?.stop();
   };
 
@@ -93,7 +115,9 @@ function useDictation(onText: (text: string) => void, onFallback: () => void) {
   const start = (): boolean => {
     if (!SpeechRecognitionImpl) return false;
     recognition.current?.abort?.();
+    manual.current = false;
     let heard = false;
+    let transcript = '';
     try {
       const r = new SpeechRecognitionImpl();
       r.lang = 'fr-FR';
@@ -101,7 +125,8 @@ function useDictation(onText: (text: string) => void, onFallback: () => void) {
       r.continuous = false;
       r.onresult = (event) => {
         heard = true;
-        callbacks.current.onText(joinTranscript(event.results));
+        transcript = joinTranscript(event.results);
+        callbacks.current.onText(transcript);
       };
       r.onerror = (event) => {
         if (classifySpeechError(event.error) === 'denied') micDenied = true;
@@ -109,7 +134,9 @@ function useDictation(onText: (text: string) => void, onFallback: () => void) {
       r.onend = () => {
         if (recognition.current === r) recognition.current = null;
         setListening(false);
-        if (!heard) callbacks.current.onFallback();
+        // Mains libres (V10) : fin de la parole = envoi immédiat, sans clic.
+        if (heard && transcript.trim() && !manual.current) callbacks.current.onFinal(transcript);
+        else if (!heard) callbacks.current.onFallback();
       };
       recognition.current = r;
       r.start();
@@ -127,7 +154,7 @@ function useDictation(onText: (text: string) => void, onFallback: () => void) {
     else if (!start()) onFallback();
   };
 
-  return { supported: Boolean(SpeechRecognitionImpl), listening, start, stop, toggle };
+  return { supported: Boolean(SpeechRecognitionImpl), listening, start, stop, cancel, toggle };
 }
 
 // ───────────────────────────── Prévisualisation éditable ─────────────────────────────
@@ -182,6 +209,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
 
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [result, setResult] = useState<InterpretResult | null>(null);
   const [actions, setActions] = useState<ParsedWorkoutAction[]>([]);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -203,7 +231,9 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
       reset();
     },
     () => setFocusTick((n) => n + 1), // repli silencieux : saisie au clavier
+    (heard) => void runAnalyse(heard), // fin de la parole : envoi automatique
   );
+  const conversation = useConversation();
   const usesGemini = Boolean(gemini.apiKey) && online;
   const modelCache = useModelCache();
 
@@ -251,11 +281,29 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
 
   async function analyse(e: FormEvent) {
     e.preventDefault();
-    if (!text.trim() || busy) return;
+    await runAnalyse(text);
+  }
+
+  /** Envoi d'une phrase (clavier ou fin de dictée) : mémoire de discussion transmise à chaque tour. */
+  async function runAnalyse(input: string) {
+    if (!input.trim() || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setFeedback(null);
+    setText(input);
+    const memory = getConversation();
     const models = await resolveGeminiModels({ apiKey: gemini.apiKey, online, preferred: gemini.model });
-    const interpreted = await interpretCommand(text, { apiKey: gemini.apiKey, models, online, exercises: exercises ?? [] });
+    const context = gemini.shareContext && gemini.apiKey && online ? await buildCompactContext(copilotReadonlyAdapter) : null;
+    const interpreted = await interpretCommand(input, {
+      apiKey: gemini.apiKey,
+      models,
+      online,
+      exercises: exercises ?? [],
+      history: memory.turns,
+      previousRequest: memory.lastRequest,
+      context,
+    });
+    addExchange(input, summarizeForMemory(interpreted), interpreted.workoutRequest ?? null);
     setResult(interpreted);
     setActions(interpreted.actions);
     const nextReview = hasReview(interpreted.review) ? interpreted.review : null;
@@ -270,6 +318,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
     setPlan(nextPlan);
     if (interpreted.workoutRequest && !nextPlan) setFeedback({ kind: 'error', text: 'Aucun exercice de la bibliothèque ne correspond à cette demande.' });
     if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
+    busyRef.current = false;
     setBusy(false);
   }
 
@@ -446,11 +495,42 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
           aria-label="Copilote"
         >
             <form className="copilot-island" onSubmit={(e) => void analyse(e)}>
-              <Sparkles size={18} className="copilot-island-icon" aria-hidden="true" />
+              {dictation.listening ? (
+                <button
+                  type="button"
+                  className="copilot-island-tool"
+                  onClick={() => {
+                    dictation.cancel();
+                    setFocusTick((n) => n + 1);
+                  }}
+                  aria-label="Modifier le texte au clavier (sans envoi automatique)"
+                >
+                  <Pencil size={18} />
+                </button>
+              ) : exchangeCount(conversation) > 0 ? (
+                <button
+                  type="button"
+                  className="copilot-island-tool"
+                  onClick={() => {
+                    clearConversation();
+                    reset();
+                    setText('');
+                    setFeedback({ kind: 'ok', text: 'Discussion réinitialisée.' });
+                  }}
+                  aria-label={`Réinitialiser la discussion (${exchangeCount(conversation)} échange${exchangeCount(conversation) > 1 ? 's' : ''} en mémoire)`}
+                >
+                  <RotateCcw size={18} />
+                </button>
+              ) : (
+                <Sparkles size={18} className="copilot-island-icon" aria-hidden="true" />
+              )}
               <input
                 ref={inputRef}
                 type="text"
                 value={text}
+                onFocus={() => {
+                  if (dictation.listening) dictation.cancel(); // saisie clavier : pas d'envoi automatique
+                }}
                 onChange={(e) => {
                   setText(e.target.value);
                   reset();

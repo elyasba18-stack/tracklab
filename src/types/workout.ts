@@ -163,7 +163,7 @@ export interface SavedRoute {
 /** Préférences persistantes d'un exercice (V8) : note technique et repos propre. */
 export interface ExercisePref {
   exerciseId: string;
-  /** Note courte (« Banc cran 4 »), réaffichée à chaque séance. */
+  /** Note technique courte (réglage, prise…), réaffichée à chaque séance. */
   note: string;
   /** Repos propre à l'exercice (s), prioritaire sur le modèle et le réglage global. */
   restSec: number | null;

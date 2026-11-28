@@ -37,6 +37,8 @@ export interface WorkoutPlan {
   notes: string[];
 }
 
+const ENV_LABELS: Readonly<Record<TemplateEnvironment, string>> = { gym: 'en salle', home: 'à la maison', outdoor: 'en extérieur' };
+
 /** Muscles visés par défaut (« crée-moi une séance » sans précision) : corps entier. */
 export const FULL_BODY: readonly MuscleGroup[] = ['chest', 'lats', 'back_upper', 'quads', 'hamstrings', 'shoulders', 'abs'];
 /** Fatigue au-delà de laquelle un muscle n'est plus chargé en principal. */
@@ -65,13 +67,19 @@ export async function planWorkout(request: WorkoutRequest, adapter: CopilotReado
   const suggested = request.exerciseIds;
   const notes: string[] = [];
 
-  const pool = exercises.filter((e) => e.trackingMode !== 'timed' && (!request.environment || e.environment === request.environment));
-  const eligible = pool.filter((e) => {
+  const isEligible = (e: ExerciseInfo) => {
     const roles = rolesOf(e);
     if (!targets.some((t) => loaded(roles, t))) return false;
     if (avoid.some((m) => loaded(roles, m))) return false;
     return !Object.keys(roles).some((m) => roles[m as MuscleGroup] === 'primary' && fatigue[m as MuscleGroup].percent >= FATIGUE_EXCLUDE);
-  });
+  };
+  const usable = exercises.filter((e) => e.trackingMode !== 'timed');
+  let eligible = usable.filter((e) => (!request.environment || e.environment === request.environment) && isEligible(e));
+  if (eligible.length === 0 && request.environment) {
+    // Rien dans ce lieu avec ces contraintes : on élargit plutôt que de ne rien proposer.
+    eligible = usable.filter(isEligible);
+    if (eligible.length > 0) notes.push(`Aucun exercice ${ENV_LABELS[request.environment]} ne convient avec ces contraintes : exercices d'autres lieux proposés.`);
+  }
 
   const score = (e: ExerciseInfo) => {
     const roles = rolesOf(e);
