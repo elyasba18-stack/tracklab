@@ -1,19 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
-import {
-  CATEGORY_LABELS,
-  EXERCISE_CATEGORIES,
-  MUSCLE_LABELS,
-  type Exercise,
-  type ExerciseCategory,
-  type MuscleGroup,
-} from '../types/workout';
+import { CATEGORY_LABELS, MUSCLE_LABELS, type Exercise, type ExerciseCategory, type MuscleGroup } from '../types/workout';
 import { exercisesForMuscle, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
 import { MuscleMapSVG } from './MuscleMapSVG';
 import { ExerciseCreator } from './ExerciseCreator';
 
-const normalize = (s: string): string =>
-  s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 
 interface ExercisePickerProps {
   exercises: readonly Exercise[];
@@ -27,21 +19,20 @@ interface ExercisePickerProps {
 /** Écran plein (une seule couche, pas de modale imbriquée) de sélection d'exercice. */
 export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }: ExercisePickerProps) {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<ExerciseCategory | null>(null);
+  // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
+  const [group, setGroup] = useState<MuscleFilter | null>(null);
   const [muscle, setMuscle] = useState<MuscleGroup | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
-    const q = normalize(query);
     const pool = muscle ? exercisesForMuscle(exercises, muscle) : exercises;
-    return pool.filter(
-      (e) => (category === null || e.category === category) && (q === '' || normalize(e.name).includes(q)),
-    );
-  }, [exercises, query, category, muscle]);
+    return searchExercises(pool, query, group);
+  }, [exercises, query, group, muscle]);
 
   const trimmed = query.trim();
-  const exactMatch = exercises.some((e) => normalize(e.name) === normalize(trimmed));
+  const exactMatch = exercises.some((e) => normalizeSearch(e.name) === normalizeSearch(trimmed));
+  const createCategory: ExerciseCategory = group === 'cardio' ? 'cardio' : 'free-weight';
 
   return (
     <div className="sheet sheet--picker" role="dialog" aria-modal="true" aria-label="Choisir un exercice">
@@ -53,7 +44,7 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
           <Search size={18} aria-hidden="true" />
           <input
             type="search"
-            placeholder="Rechercher un exercice"
+            placeholder="Exercice, muscle ou matériel"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             enterKeyHint="search"
@@ -97,16 +88,19 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
             <X size={16} aria-hidden="true" />
           </button>
         )}
-        <div className="chips" role="group" aria-label="Filtrer par catégorie">
-          <button type="button" className="chip" aria-pressed={category === null} onClick={() => setCategory(null)}>
+        <div className="chips" role="group" aria-label="Filtrer par groupe musculaire">
+          <button type="button" className="chip" aria-pressed={group === null} onClick={() => setGroup(null)}>
             Tous
           </button>
-          {EXERCISE_CATEGORIES.map((c) => (
-            <button key={c} type="button" className="chip" aria-pressed={category === c} onClick={() => setCategory(c)}>
-              {CATEGORY_LABELS[c]}
+          {MUSCLE_FILTERS.map((f) => (
+            <button key={f.id} type="button" className="chip" aria-pressed={group === f.id} onClick={() => setGroup(group === f.id ? null : f.id)}>
+              {f.label}
             </button>
           ))}
         </div>
+        <p className="section-note picker-count num" aria-live="polite">
+          {results.length} exercice{results.length > 1 ? 's' : ''}
+        </p>
 
         <ul className="panel list">
           {results.map((e) => (
@@ -123,16 +117,16 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
           ))}
           {trimmed !== '' && !exactMatch && (
             <li>
-              <button type="button" className="list-row" onClick={() => onCreate(trimmed, category ?? 'free-weight')}>
+              <button type="button" className="list-row" onClick={() => onCreate(trimmed, createCategory)}>
                 <Plus size={20} className="accent" aria-hidden="true" />
                 <span className="list-row-main">
                   <span className="list-row-title accent">Créer « {trimmed} »</span>
-                  <span className="list-row-sub">{CATEGORY_LABELS[category ?? 'free-weight']}</span>
+                  <span className="list-row-sub">{CATEGORY_LABELS[createCategory]}</span>
                 </span>
               </button>
             </li>
           )}
-          {results.length === 0 && trimmed === '' && <li className="list-empty muted">Aucun exercice.</li>}
+          {results.length === 0 && trimmed === '' && <li className="list-empty muted">Aucun exercice dans ce groupe.</li>}
         </ul>
       </div>
       )}
