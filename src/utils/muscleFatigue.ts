@@ -152,7 +152,8 @@ export function computeMuscleFatigue(
   const last = new Map<MuscleGroup, WorkoutSet>();
 
   for (const set of sets) {
-    if (!set.completed || set.completedAt === null) continue;
+    // Échauffement (V11.3) : hors fatigue musculaire.
+    if (!set.completed || set.isWarmup || set.completedAt === null) continue;
     const hoursAgo = Math.max(0, (now - set.completedAt) / HOUR_MS);
     if (hoursAgo > FATIGUE_WINDOW_HOURS) continue;
     const exercise = exercisesById.get(set.exerciseId);

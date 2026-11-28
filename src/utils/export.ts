@@ -69,7 +69,7 @@ export const setsCsvFileName = (at: number) => `tracklab-seances-${dayStamp(at)}
 export const bodyweightCsvFileName = (at: number) => `tracklab-biometrie-${dayStamp(at)}.csv`;
 
 /** Délai au-delà duquel Réglages rappelle d'exporter une sauvegarde. */
-export const BACKUP_REMINDER_DAYS = 14;
+export const BACKUP_REMINDER_DAYS = 7; // V11.3 : rappel après 7 jours (14 auparavant)
 
 export interface BackupStatus {
   /** Jours entiers depuis la dernière sauvegarde, `null` si jamais. */

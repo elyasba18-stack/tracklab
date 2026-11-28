@@ -127,7 +127,8 @@ describe('téléchargement fiable sur Android Chrome', () => {
   it('Réglages passe par les trois exports et affiche le décompte', async () => {
     const view = (await import('../views/SettingsView.tsx?raw')).default as string;
     for (const fn of ['exportFullBackupJson', 'exportWorkoutsCsv', 'exportBodyMetricsCsv', 'exportReportPdf']) expect(view).toContain(`runExport(${fn}`);
-    expect(view).toContain('showToast(file.summary, file.empty)');
+    expect(view).toContain("showToast(result === 'shared' ? file.summary.replace(/^Exporté/, 'Partagé') : file.summary, file.empty)");
+    expect(view).toContain('shareOrDownload(file.fileName, file.content, file.mimeType, shareExports)');
     expect(view).not.toContain('revokeObjectURL'); // un seul téléchargement : src/utils/download.ts
     expect(view).toContain('runExport(exportReportPdf)');
     expect(view).toContain('Bilan complet (PDF)');

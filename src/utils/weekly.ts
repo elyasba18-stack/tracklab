@@ -67,7 +67,7 @@ export function weeklyTraining(
 
   for (const set of sets) {
     const at = set.completedAt;
-    if (!set.completed || at === null || at > now) continue;
+    if (!set.completed || set.isWarmup || at === null || at > now) continue; // échauffement : hors bilan
     const exercise = exercises.get(set.exerciseId);
     if (!exercise) continue;
     const override = musclesOf?.(set);

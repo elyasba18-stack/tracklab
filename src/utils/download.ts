@@ -52,3 +52,66 @@ export function downloadFile(fileName: string, content: string | Uint8Array, mim
     if (!viaDataUrl) URL.revokeObjectURL(url);
   }, REVOKE_DELAY_MS);
 }
+
+// ───────────────────────────── Partage natif (V11.3) ─────────────────────────────
+
+/** Préférence de l'appareil : partager les exports (Drive, WhatsApp, e-mail…) plutôt que les télécharger. */
+const SHARE_PREF_KEY = 'tracklab.exportShare';
+
+/** Le navigateur sait-il partager un fichier (Web Share API niveau 2) ? */
+export function canShareFiles(): boolean {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.canShare !== 'function' || typeof File === 'undefined') return false;
+    return navigator.canShare({ files: [new File(['TrackLab'], 'tracklab.txt', { type: 'text/plain' })] });
+  } catch {
+    return false;
+  }
+}
+
+/** Préférence enregistrée, sinon : partage par défaut sur Android quand il est disponible. */
+export function readSharePreference(): boolean {
+  try {
+    const raw = localStorage.getItem(SHARE_PREF_KEY);
+    if (raw === 'true' || raw === 'false') return raw === 'true';
+  } catch {
+    /* stockage indisponible */
+  }
+  return isAndroid() && canShareFiles();
+}
+
+export function writeSharePreference(share: boolean): void {
+  try {
+    localStorage.setItem(SHARE_PREF_KEY, String(share));
+  } catch {
+    /* stockage indisponible : préférence non gardée */
+  }
+}
+
+export type DeliveryResult = 'shared' | 'downloaded' | 'cancelled';
+
+/**
+ * Exporte un fichier : feuille de partage du système si demandé et possible
+ * (`navigator.share({ files })`), sinon téléchargement classique. Un type que le partage
+ * refuse (JSON sur certains Android) est réessayé en `text/plain`, le nom du fichier gardant
+ * son extension. Annulation par l'utilisateur : rien n'est téléchargé. Toute autre erreur
+ * (activation expirée, partage indisponible) : repli automatique sur le téléchargement.
+ */
+export async function shareOrDownload(fileName: string, content: string | Uint8Array, mimeType: string, preferShare: boolean): Promise<DeliveryResult> {
+  if (preferShare && canShareFiles()) {
+    const body = fileBody(content, mimeType) as BlobPart;
+    const types = [mimeType.replace(/;+$/, ''), ...(typeof content === 'string' ? ['text/plain'] : [])];
+    for (const type of types) {
+      const file = new File([body], fileName, { type });
+      if (!navigator.canShare({ files: [file] })) continue;
+      try {
+        await navigator.share({ files: [file], title: fileName });
+        return 'shared';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+        break; // autre erreur : téléchargement classique
+      }
+    }
+  }
+  downloadFile(fileName, content, mimeType);
+  return 'downloaded';
+}

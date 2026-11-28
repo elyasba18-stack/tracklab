@@ -605,10 +605,11 @@ async function ensureExercises(rows: readonly ExerciseSeed[]): Promise<{ byName:
     const trackingMode: TrackingMode =
       reps === null && duration !== null ? 'timed' : added !== null || (reps !== null && (weight === null || weight === 0) && row.weightKg !== undefined) ? 'bodyweight' : 'weighted';
     const category = categoryOf.get(normalizeName(row.category)) ?? (trackingMode === 'timed' ? 'cardio' : trackingMode === 'bodyweight' ? 'bodyweight' : 'free-weight');
-    const muscles = row.muscle
+    const named = row.muscle
       .split(/[,;/+]/)
       .map((m) => muscleOf.get(normalizeName(m)))
       .filter((m): m is MuscleGroup => m !== undefined);
+    const muscles = named.length > 0 ? named : guessMusclesFromName(row.exercise, trackingMode, [...byName.values()]);
     const exercise = await addExercise({
       name: row.exercise.trim().slice(0, 60),
       category,
@@ -620,6 +621,38 @@ async function ensureExercises(rows: readonly ExerciseSeed[]): Promise<{ byName:
     created++;
   }
   return { byName, created };
+}
+
+/**
+ * Muscles d'un exercice importé sans colonne « muscle » (V11.3) : un mot-clé du nom (curl,
+ * squat, tirage, mollets…), sinon le muscle principal de l'exercice connu qui partage un mot
+ * significatif (hors mots d'équipement), sinon selon la modalité. Ajustable ensuite (« = »).
+ */
+export function guessMusclesFromName(name: string, mode: TrackingMode, known: readonly Pick<Exercise, 'name' | 'muscles'>[]): MuscleGroup[] {
+  const n = normalizeName(name);
+  const KEYWORDS: [RegExp, MuscleGroup][] = [
+    [/curl|biceps/, 'biceps'],
+    [/triceps|barre au front|kickback/, 'triceps'],
+    [/mollet|calf/, 'calves'],
+    [/abdo|crunch|gainage|planche|plank|sit.?up/, 'abs'],
+    [/squat|presse|fente|lunge|leg ext|cuisse|quadri/, 'quads'],
+    [/ischio|leg curl|souleve|deadlift/, 'hamstrings'],
+    [/fessier|hip thrust|glute|abduct/, 'glutes'],
+    [/epaule|elevation|militaire|shoulder|oiseau/, 'shoulders'],
+    [/developpe|pompe|pec|dips|ecarte|bench|chest/, 'chest'],
+    [/tirage|traction|pull|rowing|row|dorsa|lat/, 'lats'],
+    [/shrug|trapeze|lombaire/, 'back_upper'],
+    [/poignet|grip|avant.?bras/, 'forearms'],
+  ];
+  const hit = KEYWORDS.find(([re]) => re.test(n));
+  if (hit) return [hit[1]];
+  // Mots d'équipement ou de position : communs à trop d'exercices pour décider.
+  const STOP = new Set(['barre', 'halteres', 'haltere', 'machine', 'poulie', 'assis', 'debout', 'prise', 'avec', 'sans', 'banc', 'incline', 'unilateral', 'unilaterale', 'kettlebell', 'elastique', 'lest', 'leste']);
+  const words = (s: string) => normalizeName(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !STOP.has(w));
+  const mine = new Set(words(name));
+  const similar = known.find((e) => e.muscles.length > 0 && words(e.name).some((w) => mine.has(w)));
+  if (similar) return [similar.muscles[0]!];
+  return [mode === 'timed' ? 'quads' : 'abs'];
 }
 
 /** Importe une liste d'exercices (V10.3) : seuls les noms inconnus sont créés. */
@@ -741,7 +774,7 @@ function headlineRecord(records: readonly PersonalRecord[], mode: TrackingMode):
 export async function getExerciseReferences(): Promise<Map<string, ExerciseReference>> {
   const [workouts, exercises, bodyweightKg] = await Promise.all([getFinishedWorkouts(), db.exercises.toArray(), getEffectiveBodyweight()]);
   const startedAt = new Map(workouts.map((w) => [w.id, w.startedAt]));
-  const sets = (await getSetsForWorkouts(workouts.map((w) => w.id))).filter((s) => s.completed);
+  const sets = (await getSetsForWorkouts(workouts.map((w) => w.id))).filter((s) => s.completed && !s.isWarmup);
   const byExercise = new Map<string, WorkoutSet[]>();
   for (const s of sets) byExercise.set(s.exerciseId, [...(byExercise.get(s.exerciseId) ?? []), s]);
   const modeOf = new Map(exercises.map((e) => [e.id, e.trackingMode]));
@@ -860,10 +893,13 @@ export async function addExercise(
 ): Promise<Exercise> {
   const name = input.name.trim();
   if (!name) throw new Error('Donnez un nom à l\u2019exercice.');
+  const muscles = normalizeMuscleIds(input.muscles);
+  // V11.3 : sans muscle principal, l'exercice serait invisible sur la silhouette et dans la fatigue.
+  if (muscles.length === 0) throw new Error('Choisissez au moins un muscle principal pour cet exercice.');
   const exercise: Exercise = {
     ...input,
     name: name.slice(0, 60),
-    muscles: normalizeMuscleIds(input.muscles),
+    muscles,
     tracksDistance: input.tracksDistance ?? false,
     environment: input.environment ?? DEFAULT_ENVIRONMENT_BY_CATEGORY[input.category],
     id: newId(),
@@ -1021,7 +1057,7 @@ export async function saveSettings(settings: Partial<AppSettings>): Promise<void
   await db.settings.put({ key: 'app', value: sanitizeSettings(settings) });
 }
 
-/** Note la date de la dernière sauvegarde JSON exportée (rappel à 14 jours dans Réglages). */
+/** Note la date de la dernière sauvegarde JSON exportée (rappel à 7 jours dans Réglages). */
 export async function markBackupDone(at: number = Date.now()): Promise<void> {
   await db.transaction('rw', db.settings, async () => {
     await saveSettings({ ...(await getSettings()), lastBackupAt: at });
@@ -1647,6 +1683,7 @@ function parseSet(v: unknown, i: number, modeOf: (exerciseId: string) => Trackin
     rpe: isNumber(v.rpe) && v.rpe >= 1 && v.rpe <= 10 ? v.rpe : null,
     completed,
     completedAt: isNumber(completedAt) ? completedAt : null,
+    ...(v.isWarmup === true ? { isWarmup: true } : {}),
   };
 }
 

@@ -57,7 +57,7 @@ export function recordKindsFor(mode: TrackingMode): readonly RecordKind[] {
 }
 
 type RecordInput = Pick<WorkoutSet, 'weightKg' | 'reps' | 'durationSec' | 'completed'> &
-  Partial<Pick<WorkoutSet, 'addedWeightKg' | 'bodyweightKg' | 'distanceMeters'>>;
+  Partial<Pick<WorkoutSet, 'addedWeightKg' | 'bodyweightKg' | 'distanceMeters' | 'isWarmup'>>;
 
 /** « Plus grand = meilleur », sauf le chrono sur distance (plus petit = meilleur). */
 const lowerIsBetter = (kind: RecordKind): boolean => kind === 'bestTime';
@@ -72,7 +72,8 @@ export function recordValue(
   mode: TrackingMode = 'weighted',
   bodyweightKg: number = DEFAULT_BODYWEIGHT_KG,
 ): number | null {
-  if (!set.completed) return null;
+  // Échauffement (V11.3) : jamais un record.
+  if (!set.completed || set.isWarmup) return null;
   const positive = (v: number): number | null => (v > 0 ? v : null);
   switch (kind) {
     case 'oneRepMax':
@@ -108,7 +109,7 @@ export interface PersonalRecord {
 
 const chronological = (sets: readonly WorkoutSet[]): WorkoutSet[] =>
   sets
-    .filter((s) => s.completed)
+    .filter((s) => s.completed && !s.isWarmup)
     .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0) || a.order - b.order);
 
 const beats = (kind: RecordKind, value: number, best: number): boolean =>

@@ -120,6 +120,8 @@ export interface WorkoutSet {
   rpe: number | null;
   completed: boolean;
   completedAt: number | null;
+  /** Série d'échauffement (V11.3, badge « W ») : lance le repos, mais hors records, fatigue et bilan. */
+  isWarmup?: boolean;
 }
 
 /** Série saisie hors séance en direct (carnet rétroactif, copilote) : valeurs + RPE. */
@@ -172,7 +174,7 @@ export interface ExercisePref {
 
 /** Champs modifiables d'une série depuis l'UI. */
 export type SetPatch = Partial<
-  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'rpe' | 'completed'>
+  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'rpe' | 'completed' | 'isWarmup'>
 >;
 export type SetValues = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'>;
 
@@ -257,9 +259,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 14 as const;
+export const EXPORT_SCHEMA_VERSION = 15 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 export interface ExportPayload {
   app: 'TrackLab';

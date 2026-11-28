@@ -492,7 +492,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(14);
+    expect(payload.schemaVersion).toBe(15);
     expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1490,7 +1490,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(14);
+    expect(exported.schemaVersion).toBe(15);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1531,13 +1531,13 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     expect((await getSettings()).lastBackupAt).toBe(1_800_000_000_000); // pas écrasée par le fichier
   });
 
-  it('rappelle une sauvegarde au-delà de 14 jours', () => {
+  it('rappelle une sauvegarde au-delà de 7 jours (V11.3)', () => {
     const now = new Date(2026, 10, 27, 12).getTime();
     const daysAgo = (d: number) => now - d * 86_400_000;
     expect(backupStatus(null, now)).toEqual({ daysSince: null, overdue: true });
     expect(backupStatus(daysAgo(0.5), now)).toEqual({ daysSince: 0, overdue: false });
-    expect(backupStatus(daysAgo(14), now)).toEqual({ daysSince: 14, overdue: false });
-    expect(backupStatus(daysAgo(15), now)).toEqual({ daysSince: 15, overdue: true });
+    expect(backupStatus(daysAgo(7), now)).toEqual({ daysSince: 7, overdue: false });
+    expect(backupStatus(daysAgo(8), now)).toEqual({ daysSince: 8, overdue: true });
   });
 
   it('compte les données enregistrées pour le diagnostic', async () => {
@@ -1908,7 +1908,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(14);
+    expect(file.schemaVersion).toBe(15);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -2041,7 +2041,7 @@ describe('muscles sollicités (v8.4)', () => {
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'lats', 'forearms']);
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(14);
+    expect(exported.schemaVersion).toBe(15);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2205,7 +2205,7 @@ describe('copilote sensations & bilans (v9)', () => {
     await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
     expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(14);
+    expect(exported.schemaVersion).toBe(15);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));

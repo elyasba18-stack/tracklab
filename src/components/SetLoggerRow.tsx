@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Disc3, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, Copy, Disc3, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
 import { formatChrono, formatKg, formatSetSummary } from '../utils/metrics';
 import { RECORD_LABELS, type RecordKind } from '../utils/progression';
 import { stopRestTimer } from './RestTimer';
+import { copyValues, sameValues } from '../utils/sessionAids';
 import { PlateCalculator } from './PlateCalculator';
 
 /**
@@ -175,6 +176,8 @@ interface SetLoggerRowProps {
   /** Exercice chronométré avec distance (sprint…). */
   tracksDistance: boolean;
   previous: WorkoutSet | undefined;
+  /** Série juste au-dessus dans la séance (V11.3) : source du bouton « dupliquer ». */
+  previousInSession?: WorkoutSet | undefined;
   /** Prochaine série à faire : ouverte d'office. */
   isNext: boolean;
   /** Poids de corps courant (affichage PDC). */
@@ -194,6 +197,7 @@ export function SetLoggerRow({
   mode,
   tracksDistance,
   previous,
+  previousInSession,
   isNext,
   bodyweightKg,
   onChange,
@@ -211,11 +215,24 @@ export function SetLoggerRow({
 
   const expanded = manualOpen ?? (!set.completed && isNext);
   const summary = formatSetSummary(set, mode);
+  // Badge « W » (V11.3) : échauffement ; repos lancé, mais hors records et fatigue.
+  const warmupBadge = (
+    <button
+      type="button"
+      className={`set-index set-index-btn num${set.isWarmup ? ' set-index--warmup' : ''}`}
+      aria-pressed={Boolean(set.isWarmup)}
+      onClick={() => onChange({ isWarmup: !set.isWarmup })}
+      aria-label={set.isWarmup ? `Série ${index + 1} : échauffement (toucher pour en faire une série de travail)` : `Marquer la série ${index + 1} comme échauffement`}
+    >
+      {set.isWarmup ? 'W' : index + 1}
+    </button>
+  );
+  const copySource = previousInSession ?? previous;
 
   if (!expanded) {
     return (
-      <div className={`set-row${set.completed ? '' : ' set-row--pending'}`}>
-        <span className="set-index num">{index + 1}</span>
+      <div className={`set-row${set.completed ? '' : ' set-row--pending'}${set.isWarmup ? ' set-row--warmup' : ''}`}>
+        {warmupBadge}
         <button type="button" className="set-summary num" onClick={() => setManualOpen(true)} aria-label={`Modifier la série ${index + 1}`}>
           {summary}
           {set.rpe !== null && <span className="set-rpe"> · RPE {set.rpe}</span>}
@@ -245,10 +262,10 @@ export function SetLoggerRow({
   const displaySec = stopwatch.running ? stopwatch.elapsedSec : set.durationSec;
 
   return (
-    <div className="set-row set-row--open">
+    <div className={`set-row set-row--open${set.isWarmup ? ' set-row--warmup' : ''}`}>
       <div className="set-row-head">
-        <span className="set-index num">{index + 1}</span>
-        <span className="set-prev num">Précédent : {previous ? formatSetSummary(previous, mode) : '—'}</span>
+        {warmupBadge}
+        <span className="set-prev num">Dernière fois : {previous ? formatSetSummary(previous, mode) : '—'}</span>
         <button
           type="button"
           className={`icon-btn ${deleteConfirm.armed ? 'icon-btn--danger' : 'icon-btn--plain'}`}
@@ -263,6 +280,13 @@ export function SetLoggerRow({
           <Trash2 size={20} />
         </button>
       </div>
+
+      {copySource && !sameValues(copySource, set) && (
+        <button type="button" className="btn btn-ghost btn-compact set-copy" onClick={() => onChange(copyValues(copySource))}>
+          <Copy size={16} aria-hidden="true" />
+          {previousInSession ? 'Dupliquer la série précédente' : 'Reprendre la séance précédente'} · {formatSetSummary(copySource, mode)}
+        </button>
+      )}
 
       {mode === 'weighted' && (
         <>
@@ -300,6 +324,8 @@ export function SetLoggerRow({
               ))}
             </div>
           </div>
+          {/* V11.3 : lest libre (+ kg) sur tout exercice au poids du corps, en plus des raccourcis. */}
+          <Stepper label="Lest" unit="kg de lest" value={set.addedWeightKg} step={1.25} decimals={2} max={300} onChange={(addedWeightKg) => onChange({ addedWeightKg })} />
           <Stepper label="Répétitions" unit="reps" value={set.reps} step={1} decimals={0} max={999} onChange={(reps) => onChange({ reps })} />
         </>
       )}

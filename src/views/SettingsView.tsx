@@ -18,7 +18,7 @@ import {
 } from '../db/database';
 import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
-import { downloadFile } from '../utils/download';
+import { canShareFiles, readSharePreference, shareOrDownload, writeSharePreference } from '../utils/download';
 import { exportBodyMetricsCsv, exportFullBackupJson, exportReportPdf, exportWorkoutsCsv, type ExportFile } from '../db/exports';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
@@ -397,6 +397,9 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
   const [importing, setImporting] = useState(false);
+  // V11.3 : partage natif des exports (Android : Drive, WhatsApp…), avec repli sur le téléchargement.
+  const shareSupported = canShareFiles();
+  const [shareExports, setShareExports] = useState(readSharePreference);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const importConfirm = useTwoStepConfirm(5000);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -428,9 +431,13 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
     try {
       const now = Date.now();
       const file = await build();
-      downloadFile(file.fileName, file.content, file.mimeType);
+      const result = await shareOrDownload(file.fileName, file.content, file.mimeType, shareExports);
+      if (result === 'cancelled') {
+        showToast('Partage annulé : aucun fichier envoyé.', true);
+        return;
+      }
       if (afterDownload && !file.empty) await afterDownload(now);
-      showToast(file.summary, file.empty);
+      showToast(result === 'shared' ? file.summary.replace(/^Exporté/, 'Partagé') : file.summary, file.empty);
     } catch (err) {
       showToast(err instanceof Error ? `Export impossible : ${err.message}` : 'Export impossible.', true);
     }
@@ -822,7 +829,10 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
         <ul className="panel list">
           <li className="list-row list-row--static">
             <span className="list-row-main">
-              <span className="list-row-title">Dernière sauvegarde</span>
+              <span className="list-row-title">
+                Dernière sauvegarde
+                {backup.overdue && <span className="backup-dot" role="img" aria-label={`Aucune sauvegarde depuis plus de ${BACKUP_REMINDER_DAYS} jours`} />}
+              </span>
               <span className={`list-row-sub${backup.overdue ? ' backup-overdue' : ''}`}>
                 {settings.lastBackupAt === null
                   ? 'Aucune sauvegarde exportée'
@@ -830,6 +840,26 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
               </span>
             </span>
           </li>
+          {shareSupported && (
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shareExports}
+                className="list-row"
+                onClick={() => {
+                  writeSharePreference(!shareExports);
+                  setShareExports(!shareExports);
+                }}
+              >
+                <span className="list-row-main">
+                  <span className="list-row-title">Partager les exports</span>
+                  <span className="list-row-sub">Drive, WhatsApp, e-mail… · sinon téléchargement</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          )}
           <li>
             <button type="button" className="list-row" onClick={() => void handleExport()}>
               <Download size={20} className="accent" aria-hidden="true" />

@@ -136,11 +136,12 @@ export function ExerciseCreator({ initialName = '', onCreated, onCancel }: Exerc
       </div>
 
       {error && <p className="section-note error" role="alert">{error}</p>}
+      {!primary && !error && <p className="section-note">Choisissez le muscle principal : il place l'exercice sur la silhouette et dans la fatigue.</p>}
       <div className="button-row">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           Annuler
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => void create()}>
+        <button type="button" className="btn btn-primary" onClick={() => void create()} disabled={!primary || !name.trim()}>
           Créer l'exercice
         </button>
       </div>

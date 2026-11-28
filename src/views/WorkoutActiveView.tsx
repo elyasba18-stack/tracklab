@@ -42,7 +42,6 @@ import {
   defaultSetValues,
   formatDistance,
   formatDuration,
-  formatSetSummary,
   groupSetsByExercise,
 } from '../utils/metrics';
 import { markRecordSets, type RecordKind } from '../utils/progression';
@@ -53,6 +52,7 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
+import { bestSet, formatBestSet } from '../utils/sessionAids';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
@@ -573,6 +573,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         const exercise = exerciseById.get(group.exerciseId);
         const mode = modeOf(group.exerciseId);
         const prev = previous?.get(group.exerciseId) ?? [];
+        const prevBest = bestSet(prev, mode);
         const item = itemFor(group.exerciseId);
         const nextId = group.sets.find((s) => !s.completed)?.id;
         return (
@@ -583,6 +584,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 {exercise && <MuscleButton exerciseName={exercise.name} onOpen={() => setMuscleSheet({ exerciseId: exercise.id, name: exercise.name })} />}
               </span>
             </header>
+            {/* V11.3 : repère « Dernière performance » (meilleure série de la séance précédente, hors échauffement). */}
+            <p className="exercise-prev num">{prevBest ? `Précédent : ${formatBestSet(prevBest, mode)}` : 'Première fois sur cet exercice'}</p>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
             <ExerciseExtras
               exerciseId={group.exerciseId}
@@ -591,11 +594,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               circuit={Boolean(item?.circuit)}
               onStartRest={settings.autoRest ? undefined : () => startRestTimer(restFor(group.exerciseId))}
             />
-            <p className="exercise-prev num">
-              {prev.length > 0
-                ? `Dernière fois : ${prev.map((s) => formatSetSummary(s, mode)).join(' · ')}`
-                : 'Première fois sur cet exercice'}
-            </p>
             {group.sets.map((set, i) => (
               <SetLoggerRow
                 key={set.id}
@@ -604,6 +602,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 mode={mode}
                 tracksDistance={exercise?.tracksDistance ?? false}
                 previous={prev[i]}
+                previousInSession={i > 0 ? group.sets[i - 1] : undefined}
                 isNext={set.id === nextId}
                 bodyweightKg={bodyweightKg}
                 records={recordSets.get(set.id)}
