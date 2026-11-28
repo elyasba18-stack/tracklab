@@ -34,6 +34,7 @@ import {
 import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { Disclosure } from '../components/Disclosure';
+import { BMI_CATEGORY_LABELS, BMI_GAUGE, BMI_THRESHOLDS, bmiCategory, bmiGaugePosition, computeBmi, formatBmi } from '../utils/bmi';
 
 /** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
 const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
@@ -592,6 +593,161 @@ function SprintRecordsSection() {
   );
 }
 
+
+// ───────────────────────────── Biométrie · Poids & IMC (V11) ─────────────────────────────
+
+const signedKg = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatKg(Math.abs(Math.round(v * 10) / 10))} kg`;
+
+/** Jauge IMC compacte : zones OMS, repère de l'IMC actuel, trait de l'IMC cible. */
+function BmiGauge({ bmi, target }: { bmi: number; target: number | null }) {
+  const span = BMI_GAUGE.max - BMI_GAUGE.min;
+  const zones = [
+    { key: 'underweight', from: BMI_GAUGE.min, to: BMI_THRESHOLDS.normal },
+    { key: 'normal', from: BMI_THRESHOLDS.normal, to: BMI_THRESHOLDS.overweight },
+    { key: 'overweight', from: BMI_THRESHOLDS.overweight, to: BMI_THRESHOLDS.obese },
+    { key: 'obese', from: BMI_THRESHOLDS.obese, to: BMI_GAUGE.max },
+  ] as const;
+  const label = `IMC ${formatBmi(bmi)}, ${BMI_CATEGORY_LABELS[bmiCategory(bmi)].toLowerCase()}${target !== null ? ` ; cible ${formatBmi(target)}` : ''}`;
+  return (
+    <div className="bmi-gauge" role="img" aria-label={label}>
+      <div className="bmi-track">
+        {zones.map((z) => (
+          <span key={z.key} className={`bmi-zone bmi-zone--${z.key}`} style={{ width: `${((z.to - z.from) / span) * 100}%` }} />
+        ))}
+        {target !== null && <span className="bmi-target" style={{ left: `${bmiGaugePosition(target) * 100}%` }} />}
+        <span className="bmi-marker" style={{ left: `${bmiGaugePosition(bmi) * 100}%` }} />
+      </div>
+      <div className="bmi-scale num" aria-hidden="true">
+        {[BMI_THRESHOLDS.normal, BMI_THRESHOLDS.overweight, BMI_THRESHOLDS.obese].map((t) => (
+          <span key={t} style={{ left: `${bmiGaugePosition(t) * 100}%` }}>
+            {String(t).replace('.', ',')}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function BiometricsSection({ settings }: { settings: AppSettings }) {
+  const metrics = useLiveQuery(getBodyMetrics, []);
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [draft, setDraft] = useState<number | null>(null);
+  const [mode, setMode] = useState<'weight' | 'bmi'>('weight');
+
+  const today = toDayKey(Date.now());
+  const latest = metrics?.[metrics.length - 1];
+  const currentKg = latest?.weightKg ?? settings.defaultBodyweightKg;
+  const targetKg = settings.targetWeightKg;
+  const heightCm = settings.heightCm;
+  const gap = targetKg !== null ? Math.round((currentKg - targetKg) * 10) / 10 : null;
+  const bmi = computeBmi(currentKg, heightCm);
+  const targetBmi = computeBmi(targetKg, heightCm);
+  const chartMode = bmi === null ? 'weight' : mode;
+  const points = useMemo(() => rollingAverage(metrics ?? []), [metrics]);
+  const toY = (kg: number) => (chartMode === 'bmi' ? (computeBmi(kg, heightCm) ?? 0) : kg);
+  const value = draft ?? metrics?.find((m) => m.date === today)?.weightKg ?? currentKg;
+
+  async function saveWeight() {
+    await saveBodyMetric(today, value);
+    setDraft(null);
+    setEntryOpen(false);
+  }
+
+  return (
+    <Disclosure title="Biométrie · Poids & IMC" meta={bmi !== null ? `IMC ${formatBmi(bmi)}` : `${formatKg(currentKg)} kg`}>
+      <div className="panel">
+        <div className="kpis">
+          <div className="kpi">
+            <span className="kpi-value num">{formatKg(currentKg)} kg</span>
+            <span className="kpi-label">{latest ? 'Poids actuel' : 'Poids par défaut'}</span>
+          </div>
+          <div className="kpi">
+            <span className="kpi-value num">{targetKg !== null ? `${formatKg(targetKg)} kg` : '—'}</span>
+            <span className="kpi-label">Poids cible</span>
+          </div>
+          <div className="kpi">
+            <span className={`kpi-value num${gap === 0 ? ' bio-gap--reached' : ''}`}>{gap === null ? '—' : gap === 0 ? 'Atteint' : signedKg(gap)}</span>
+            <span className="kpi-label">Écart restant</span>
+          </div>
+        </div>
+        <div className="panel-pad list--bordered bmi-entry">
+          {entryOpen ? (
+            <>
+              <Stepper label="Pesée du jour" unit="kg · aujourd'hui" value={value} step={0.1} decimals={1} max={400} onChange={setDraft} />
+              <div className="button-row">
+                <button type="button" className="btn btn-ghost" onClick={() => setEntryOpen(false)}>
+                  Annuler
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => void saveWeight()}>
+                  Enregistrer
+                </button>
+              </div>
+            </>
+          ) : (
+            <button type="button" className="btn btn-glass btn-block" onClick={() => setEntryOpen(true)}>
+              + Pesée
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="panel panel-pad bmi-card">
+        {bmi === null ? (
+          <p className="muted">Indiquez votre taille dans Réglages → Entraînement & Données pour calculer l'IMC actuel et cible.</p>
+        ) : (
+          <>
+            <div className="bmi-values">
+              <div>
+                <span className="bmi-value num">{formatBmi(bmi)}</span>
+                <span className="kpi-label">IMC actuel · {BMI_CATEGORY_LABELS[bmiCategory(bmi)]}</span>
+              </div>
+              <div>
+                <span className="bmi-value bmi-value--target num">{targetBmi !== null ? formatBmi(targetBmi) : '—'}</span>
+                <span className="kpi-label">{targetBmi !== null ? `IMC cible · ${BMI_CATEGORY_LABELS[bmiCategory(targetBmi)]}` : 'IMC cible · objectif non défini'}</span>
+              </div>
+            </div>
+            <BmiGauge bmi={bmi} target={targetBmi} />
+            <p className="section-note">Taille {heightCm} cm · catégories OMS (adulte). L'IMC ne distingue pas muscle et masse grasse.</p>
+          </>
+        )}
+      </div>
+
+      <div className="panel panel-pad bio-chart">
+        {bmi !== null && (
+          <div className="segmented" role="group" aria-label="Courbe affichée">
+            <button type="button" className="segment" aria-pressed={chartMode === 'weight'} onClick={() => setMode('weight')}>
+              Poids
+            </button>
+            <button type="button" className="segment" aria-pressed={chartMode === 'bmi'} onClick={() => setMode('bmi')}>
+              IMC
+            </button>
+          </div>
+        )}
+        <ProgressChart
+          ariaLabel={chartMode === 'bmi' ? "Courbe de l'IMC" : 'Courbe du poids de corps'}
+          emptyMessage="Ajoutez une pesée avec « + Pesée » : la courbe démarre dès la première mesure."
+          series={[
+            { id: 'daily', points: points.map((p) => ({ x: p.day, y: toY(p.weightKg) })), color: COLORS.grey, strokeWidth: 1, showDots: true, opacity: 0.8 },
+            { id: 'average', points: points.map((p) => ({ x: p.day, y: toY(p.average) })), color: COLORS.steel, strokeWidth: 2.5 },
+          ]}
+          interactiveSeriesId="average"
+          target={
+            chartMode === 'bmi'
+              ? targetBmi !== null
+                ? { y: targetBmi, color: COLORS.green, label: 'IMC cible' }
+                : null
+              : targetKg !== null
+                ? { y: targetKg, color: COLORS.green, label: 'Objectif' }
+                : null
+          }
+          formatY={(y) => (chartMode === 'bmi' ? formatBmi(y) : formatKg(Math.round(y * 10) / 10))}
+          formatX={formatDay}
+        />
+      </div>
+    </Disclosure>
+  );
+}
+
 export function ProgressionView({ settings, onStartWorkout }: { settings: AppSettings; onStartWorkout: () => void }) {
   return (
     <section className="view">
@@ -604,6 +760,7 @@ export function ProgressionView({ settings, onStartWorkout }: { settings: AppSet
         <BodyweightSection targetKg={settings.targetWeightKg} />
         <PerformanceSection onStartWorkout={onStartWorkout} />
         <SprintRecordsSection />
+        <BiometricsSection settings={settings} />
       </div>
     </section>
   );

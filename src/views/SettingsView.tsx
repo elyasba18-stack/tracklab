@@ -4,6 +4,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   getDataStats,
   getExercises,
+  getSettings,
+  HEIGHT_RANGE_CM,
   getLatestBodyMetric,
   importAll,
   importCsvBodyMetrics,
@@ -477,7 +479,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           }
           analyses.push(analyzePdfItems(items, file.name, { knownExercises }));
         } else if (format === 'csv') analyses.push(analyzeCsvText(await file.text(), file.name, { knownExercises }));
-        else analyses.push({ fileName: file.name, format: 'csv', kind: 'unknown', plan: { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0 }, kinds: [] });
+        else analyses.push({ fileName: file.name, format: 'csv', kind: 'unknown', plan: { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null }, kinds: [] });
       }
 
       if (backups.length > 0) {
@@ -509,7 +511,15 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           totals.duplicates += r.duplicates;
         }
       }
-      const nothing = totals.workouts + totals.metrics + totals.exercisesCreated === 0 && totals.duplicates === 0;
+      const height = analyses.map((a) => a.plan.heightCm).filter((h): h is number => h !== null).at(-1);
+      if (height !== undefined) {
+        const current = await getSettings();
+        if (current.heightCm === null) {
+          await saveSettings({ ...current, heightCm: height });
+          totals.heightCm = height;
+        }
+      }
+      const nothing = totals.workouts + totals.metrics + totals.exercisesCreated === 0 && totals.duplicates === 0 && !totals.heightCm;
       setReport({ ok: !nothing, files: analyses.map(describeFile), totals: nothing ? 'Aucune donnée importée : colonnes non reconnues.' : formatImportTotals(totals) });
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof Error ? `Import interrompu : ${err.message}` : 'Import interrompu.' });
@@ -606,6 +616,37 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
                 decimals={1}
                 max={400}
                 onChange={(targetWeightKg) => update({ targetWeightKg })}
+              />
+            </div>
+          )}
+          {/* V11 : taille, pour l'IMC (Progression → Biométrie · Poids & IMC). */}
+          <ul className="list list--bordered">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.heightCm !== null}
+                className="list-row"
+                onClick={() => update({ heightCm: settings.heightCm === null ? 175 : null })}
+              >
+                <span className="list-row-main">
+                  <span className="list-row-title">Indiquer ma taille</span>
+                  <span className="list-row-sub">Calcul de l'IMC actuel et cible</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          {settings.heightCm !== null && (
+            <div className="panel-pad list--bordered">
+              <Stepper
+                label="Taille"
+                unit="cm"
+                value={settings.heightCm}
+                step={1}
+                decimals={0}
+                max={HEIGHT_RANGE_CM.max}
+                onChange={(heightCm) => update({ heightCm: Math.max(HEIGHT_RANGE_CM.min, heightCm) })}
               />
             </div>
           )}

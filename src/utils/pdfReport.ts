@@ -205,9 +205,9 @@ export function buildReportPdf(input: ReportInput): { bytes: Uint8Array; items: 
   };
 
   line('Bilan complet TrackLab', 18, true, false, 26);
-  line('Résumé biométrique, records personnels et historique détaillé des séances.', 10, false, true, 24);
+  line('Profil biométrique, records personnels et historique détaillé des séances.', 10, false, true, 24);
 
-  line('Résumé biométrique', 13, true, false, 18);
+  line('Profil biométrique', 13, true, false, 18);
   for (const s of input.bodySummary) line(s, 10, false, false, ROW);
   y -= 4;
   if (input.metrics.length) {

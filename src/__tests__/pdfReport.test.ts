@@ -35,7 +35,7 @@ async function readPdf(bytes: Uint8Array) {
 }
 
 async function seed() {
-  await saveSettings({ ...(await getSettings()), targetWeightKg: 78 });
+  await saveSettings({ ...(await getSettings()), targetWeightKg: 78, heightCm: 178 });
   await saveBodyMetric('2026-11-18', 81.2, 'Matin');
   await saveBodyMetric('2026-11-25', 80.4);
   await logPastWorkout({
@@ -87,12 +87,12 @@ describe('bilan complet PDF (v10.3.2)', () => {
     const text = (await readPdf(bytes)).map((i) => i.str);
     // Contexte de séance : heure de la première série validée (clé anti-doublon de l'import).
     expect(text.filter((t) => t.startsWith('Séance du '))).toEqual(['Séance du 18/11/2026 à 18:03 — Haut du corps', 'Séance du 25/11/2026 à 09:33 — Séance libre']);
-    expect(text).toContain('2 pesées enregistrées · évolution depuis la première : -0,8 kg');
     for (const expected of [
       'Bilan complet TrackLab',
-      'Résumé biométrique',
-      'Dernière pesée : 80,4 kg · moyenne sur 7 jours : 80,4 kg',
-      'Objectif : 78 kg · écart : +2,4 kg',
+      'Profil biométrique',
+      'Poids actuel : 80,4 kg · poids cible : 78 kg · écart : +2,4 kg',
+      'Taille : 178 cm · IMC actuel : 25,4 (Surpoids) · IMC cible : 24,6 (Corpulence normale)',
+      'Moyenne sur 7 jours : 80,4 kg · 2 pesées enregistrées · évolution depuis la première : -0,8 kg',
       'Records personnels',
       'Développé couché (barre)',
       '82,5 kg',
@@ -113,7 +113,8 @@ describe('bilan complet PDF (v10.3.2)', () => {
     const items = await readPdf(file.content as Uint8Array);
     const known = (await db.exercises.toArray()).map((e) => e.name);
     const analysis = analyzePdfItems(items, file.fileName, { knownExercises: known });
-    expect(describeFile(analysis)).toBe('tracklab-bilan-2026-11-28.pdf — PDF · biométrie + exercices + séances');
+    expect(describeFile(analysis)).toBe('tracklab-bilan-2026-11-28.pdf — PDF · biométrie + exercices + séances + profil');
+    expect(analysis.plan.heightCm).toBe(178); // taille relue (« Taille : 178 cm »)
     expect(analysis.plan.sessions.map((s) => [s.title, s.rows.length])).toEqual([
       ['Haut du corps', 4],
       ['Séance libre', 2],
@@ -135,7 +136,7 @@ describe('bilan complet PDF (v10.3.2)', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('pages multiples : en-tête et contexte répétés, toutes les séries relues', async () => {
+  it('pages multiples : en-tête et contexte répétés, toutes les séries relues (« Série » = numéro, pas un nombre)', async () => {
     for (let d = 0; d < 6; d++) {
       await logPastWorkout({
         startedAt: new Date(2026, 9, 1 + d * 3, 18, 0).getTime(),

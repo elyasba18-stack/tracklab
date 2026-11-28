@@ -28,7 +28,7 @@ export type FieldId =
   | 'category'
   | 'muscle';
 
-export type DataKind = 'workouts' | 'bodyMetrics' | 'exercises';
+export type DataKind = 'workouts' | 'bodyMetrics' | 'exercises' | 'profile';
 export type SourceFormat = 'json' | 'csv' | 'pdf';
 
 /** Tableau brut, quelle que soit sa source. `header` vaut `null` si aucune ligne d'en-tête n'a été reconnue. */
@@ -58,6 +58,8 @@ export interface ImportPlan {
   exercises: ExerciseDraft[];
   sections: SectionReport[];
   skippedRows: number;
+  /** Taille trouvée (V11 : colonne « Taille », ligne « Taille : 178 cm » d'un bilan PDF), `null` sinon. */
+  heightCm: number | null;
 }
 
 export interface AnalyzeOptions {
@@ -407,6 +409,7 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   const metrics: string[][] = [];
   let contextDate = '';
   let contextName = '';
+  let profile = '';
   let i = 0;
   let tableNo = 0;
 
@@ -422,6 +425,8 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   };
 
   const readFree = (text: string) => {
+    const height = /\b(?:taille|height|stature)\s*[:=]?\s*(\d{3})\s*cm\b/i.exec(text);
+    if (height) profile = height[1]!;
     const set = FREE_SET.exec(text);
     if (set) {
       free.push([contextDate, contextName, set[1]!.trim(), set[2]!, set[3]!, set[4] ? `${set[4]} ${set[5] ?? 'kg'}` : '', set[6] ?? '']);
@@ -480,6 +485,7 @@ export function pdfLinesToTables(lines: readonly PdfLine[], name = 'PDF'): RawTa
   }
   if (free.length) tables.push({ name: `${name} › texte libre`, header: ['Date', 'Séance', 'Exercice', 'Séries', 'Reps', 'Poids', 'RPE'], rows: free });
   if (metrics.length) tables.push({ name: `${name} › mesures`, header: ['Date', 'Poids de corps', 'Masse grasse'], rows: metrics });
+  if (profile) tables.push({ name: `${name} › profil`, header: ['Taille (cm)'], rows: [[profile]] });
   return tables;
 }
 
@@ -772,7 +778,7 @@ const SESSION_GAP_MS = 4 * 3_600_000;
 
 /** Analyse des tableaux → séances, pesées et exercices prêts à importer. */
 export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOptions = {}): ImportPlan {
-  const plan: ImportPlan = { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0 };
+  const plan: ImportPlan = { sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null };
   const setRows: (CsvSetRow & { title: string; order: number })[] = [];
   const metricsByDay = new Map<string, CsvBodyMetric>();
   const exercises = new Map<string, ExerciseDraft>();
@@ -781,8 +787,18 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
   for (const table of tables) {
     const rows = table.rows.filter((r) => r.some((c) => c.trim()));
     const mapping = mapColumns({ ...table, rows }, options);
+    // Taille (V11) : colonne « Taille (cm) » / « height », hors notation des autres champs.
+    const heightCol = (table.header ?? []).findIndex((h) => /^(taille|height|stature)( cm)?$/.test(normalizeText(h)));
+    if (heightCol >= 0) {
+      for (const [field, col] of Object.entries(mapping)) if (col === heightCol) delete mapping[field as FieldId];
+      for (const r of rows) {
+        const cm = parseLooseNumber(r[heightCol]);
+        if (cm !== null && cm >= 100 && cm <= 250) plan.heightCm = Math.round(cm);
+      }
+    }
     const exerciseHeader = mapping.exerciseName !== undefined ? (table.header?.[mapping.exerciseName] ?? '') : '';
     const kinds = classifyTable(mapping, rows.length > 0, headerScore('exerciseName', exerciseHeader) >= 0.6);
+    if (heightCol >= 0 && plan.heightCm !== null) kinds.push('profile');
     const label = (col: number | undefined) => (col === undefined ? undefined : (table.header?.[col]?.trim() || `colonne ${col + 1}`));
     plan.sections.push({
       name: table.name,
@@ -845,7 +861,7 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
         }
         // « Séries » qui vaut un nombre de séries (ligne de synthèse « 4 × 8 à 80 kg ») : développée.
         const setCell = parseLooseNumber(cell(r, 'setNumber'));
-        const count = times ? Number(times[1]) : setCell !== null && setCount(rows, mapping, r) ? setCell : 1;
+        const count = times ? Number(times[1]) : setCell !== null && setCount(rows, mapping, r, label(mapping.setNumber)) ? setCell : 1;
         const base: CsvSetRow = {
           at: ts,
           exercise,
@@ -889,8 +905,12 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
  * La colonne « séries » est-elle un nombre de séries (à développer) plutôt qu'un numéro de
  * série ? Oui si chaque exercice d'une même date n'apparaît qu'une fois.
  */
-function setCount(rows: readonly string[][], mapping: ColumnMapping, row: readonly string[]): boolean {
+function setCount(rows: readonly string[][], mapping: ColumnMapping, row: readonly string[], header = ''): boolean {
   if (mapping.setNumber === undefined || mapping.exerciseName === undefined) return false;
+  // En-tête singulier ou numéroté (« Série », « Série n° », « N° série », « Set #ʼ) : un numéro, jamais un nombre.
+  // (Une suite de tableau sur une nouvelle page peut ne contenir qu'une série d'un exercice : « 6 » = 6e série.)
+  const h = normalizeText(header);
+  if (h && !/^(nb |nombre de |nombre d |total )?(series|sets)$/.test(h)) return false;
   // Même jour (pas même minute : chaque série a son heure) et même exercice.
   const day = (r: readonly string[]) => {
     const ts = mapping.date !== undefined ? parseFlexibleDate(r[mapping.date]) : null;
@@ -913,11 +933,11 @@ export interface FileAnalysis {
   kinds: DataKind[];
 }
 
-const emptyPlan = (): ImportPlan => ({ sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0 });
+const emptyPlan = (): ImportPlan => ({ sessions: [], metrics: [], exercises: [], sections: [], skippedRows: 0, heightCm: null });
 
 function finish(fileName: string, format: SourceFormat, plan: ImportPlan): FileAnalysis {
   const kinds = [...new Set(plan.sections.flatMap((s) => s.kinds))];
-  const found = plan.sessions.length + plan.metrics.length + plan.exercises.length > 0;
+  const found = plan.sessions.length + plan.metrics.length + plan.exercises.length > 0 || plan.heightCm !== null;
   return { fileName, format, kind: found ? 'data' : 'unknown', plan, kinds };
 }
 
@@ -951,9 +971,11 @@ export interface ImportTotals {
   metrics: number;
   exercisesCreated: number;
   duplicates: number;
+  /** Taille reprise du fichier (V11), seulement si elle n'était pas renseignée. */
+  heightCm?: number | null;
 }
 
-const KIND_LABELS: Record<DataKind, string> = { workouts: 'séances', bodyMetrics: 'biométrie', exercises: 'exercices' };
+const KIND_LABELS: Record<DataKind, string> = { workouts: 'séances', bodyMetrics: 'biométrie', exercises: 'exercices', profile: 'profil' };
 const FORMAT_LABELS: Record<SourceFormat, string> = { json: 'JSON', csv: 'CSV', pdf: 'PDF' };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
@@ -968,5 +990,6 @@ export function formatImportTotals(t: ImportTotals): string {
   const parts = [`${plural(t.workouts, 'séance')}${t.sets ? ` (${plural(t.sets, 'série')})` : ''}`, plural(t.metrics, 'pesée biométrique', 'pesées biométriques'), plural(t.exercisesCreated, 'exercice')];
   let text = `${parts.join(', ')} importés.`;
   if (t.duplicates) text += ` ${plural(t.duplicates, 'élément déjà présent', 'éléments déjà présents')}, ignoré${t.duplicates > 1 ? 's' : ''}.`;
+  if (t.heightCm) text += ` Taille renseignée : ${t.heightCm} cm.`;
   return text;
 }

@@ -279,6 +279,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   lastBackupAt: null,
   cycle: null,
   autoRest: true,
+  heightCm: null,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -305,7 +306,16 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
       typeof value?.lastBackupAt === 'number' && Number.isFinite(value.lastBackupAt) ? value.lastBackupAt : null,
     cycle: sanitizeCycle(value?.cycle),
     autoRest: typeof value?.autoRest === 'boolean' ? value.autoRest : DEFAULT_SETTINGS.autoRest,
+    heightCm: sanitizeHeight(value?.heightCm),
   };
+}
+
+/** Taille plausible (V11) : 100 à 250 cm, arrondie au centimètre ; sinon non renseignée. */
+export const HEIGHT_RANGE_CM = { min: 100, max: 250 } as const;
+function sanitizeHeight(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const cm = Math.round(value);
+  return cm >= HEIGHT_RANGE_CM.min && cm <= HEIGHT_RANGE_CM.max ? cm : null;
 }
 
 function sanitizeCycle(value: unknown): TrainingCycle | null {

@@ -3809,3 +3809,111 @@ button.list-row:active {
     animation: none;
   }
 }
+
+/* ───────────── V11 : Biométrie · Poids & IMC ───────────── */
+.bmi-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bmi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bmi-values {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.bmi-values > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bmi-value {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.bmi-value--target {
+  color: var(--text-2);
+}
+
+/* Jauge : zones OMS en niveaux de gris, corpulence normale en acier ; repère titane, cible verte. */
+.bmi-gauge {
+  padding-bottom: 18px;
+}
+
+.bmi-track {
+  position: relative;
+  display: flex;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  overflow: visible;
+}
+
+.bmi-zone {
+  height: 100%;
+  background: var(--surface-3);
+}
+
+.bmi-zone + .bmi-zone {
+  border-left: 2px solid var(--bg);
+}
+
+.bmi-zone--underweight {
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  background: var(--surface-2);
+}
+
+.bmi-zone--normal {
+  background: var(--steel);
+  opacity: 0.55;
+}
+
+.bmi-zone--obese {
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+}
+
+.bmi-marker,
+.bmi-target {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.bmi-marker {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--bg);
+}
+
+.bmi-target {
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--green);
+}
+
+.bmi-scale {
+  position: relative;
+  height: 0;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.bmi-scale > span {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+}

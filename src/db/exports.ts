@@ -14,6 +14,7 @@ import { buildReportPdf, type ReportRecordRow, type ReportSession } from '../uti
 import { computePersonalRecords, recordLabel, rollingAverage, type RecordKind } from '../utils/progression';
 import { formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
 import type { Exercise, WorkoutSet } from '../types/workout';
+import { BMI_CATEGORY_LABELS, bmiCategory, computeBmi, formatBmi } from '../utils/bmi';
 import { version as APP_VERSION } from '../../package.json';
 
 export interface ExportCounts {
@@ -169,13 +170,23 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
   const notes = new Map(payload.bodyMetrics.map((m) => [m.date, m.note]));
   const last = points[points.length - 1];
   const first = points[0];
-  const bodySummary = last
-    ? [
-        `Dernière pesée : ${comma(last.weightKg)} kg · moyenne sur 7 jours : ${comma(last.average)} kg`,
-        `${plural(points.length, 'pesée enregistrée', 'pesées enregistrées')} · évolution depuis la première : ${signed(last.weightKg - (first?.weightKg ?? last.weightKg))} kg`,
-        ...(settings.targetWeightKg ? [`Objectif : ${comma(settings.targetWeightKg)} kg · écart : ${signed(last.weightKg - settings.targetWeightKg)} kg`] : []),
-      ]
-    : ['Aucune pesée enregistrée.'];
+  const currentKg = last?.weightKg ?? settings.defaultBodyweightKg;
+  const target = settings.targetWeightKg;
+  const bmiText = (kg: number | null) => {
+    const bmi = computeBmi(kg, settings.heightCm);
+    return bmi === null ? '—' : `${formatBmi(bmi)} (${BMI_CATEGORY_LABELS[bmiCategory(bmi)]})`;
+  };
+  const bodySummary = [
+    `Poids actuel : ${comma(currentKg)} kg${last ? '' : ' (poids par défaut, aucune pesée)'} · poids cible : ${target ? `${comma(target)} kg · écart : ${signed(currentKg - target)} kg` : 'non défini'}`,
+    settings.heightCm
+      ? `Taille : ${settings.heightCm} cm · IMC actuel : ${bmiText(currentKg)} · IMC cible : ${target ? bmiText(target) : 'non défini'}`
+      : 'Taille non renseignée : IMC non calculé.',
+    ...(last
+      ? [
+          `Moyenne sur 7 jours : ${comma(last.average)} kg · ${plural(points.length, 'pesée enregistrée', 'pesées enregistrées')} · évolution depuis la première : ${signed(last.weightKg - (first?.weightKg ?? last.weightKg))} kg`,
+        ]
+      : []),
+  ];
 
   const { bytes } = buildReportPdf({
     generatedAt: now,

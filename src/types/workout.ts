@@ -236,6 +236,8 @@ export interface AppSettings {
   cycle: TrainingCycle | null;
   /** Lancer le repos dès qu'une série est cochée (V10.1, mode classique). */
   autoRest: boolean;
+  /** Taille en centimètres (V11), `null` si non renseignée : sert au calcul de l'IMC. */
+  heightCm: number | null;
 }
 
 export interface SettingsEntry {
@@ -243,9 +245,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 12 as const;
+export const EXPORT_SCHEMA_VERSION = 13 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 export interface ExportPayload {
   app: 'TrackLab';
