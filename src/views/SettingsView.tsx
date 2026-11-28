@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Eye, EyeOff, FileSpreadsheet, LocateOff, RefreshCw, RotateCcw, Upload, Wifi, X } from 'lucide-react';
+import { Download, Eye, EyeOff, FileSpreadsheet, FileText, LocateOff, RefreshCw, RotateCcw, Upload, Wifi, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   getDataStats,
@@ -15,8 +15,8 @@ import {
 } from '../db/database';
 import type { AppSettings, ExportPayload } from '../types/workout';
 import { formatDuration } from '../utils/metrics';
-import { downloadTextFile } from '../utils/download';
-import { exportBodyMetricsCsv, exportFullBackupJson, exportWorkoutsCsv, type ExportFile } from '../db/exports';
+import { downloadFile } from '../utils/download';
+import { exportBodyMetricsCsv, exportFullBackupJson, exportReportPdf, exportWorkoutsCsv, type ExportFile } from '../db/exports';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 import { COPILOT_ENGINE } from '../copilot/analyzer';
@@ -423,7 +423,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
     try {
       const now = Date.now();
       const file = await build();
-      downloadTextFile(file.fileName, file.content, file.mimeType);
+      downloadFile(file.fileName, file.content, file.mimeType);
       if (afterDownload && !file.empty) await afterDownload(now);
       showToast(file.summary, file.empty);
     } catch (err) {
@@ -434,6 +434,7 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
   const handleExport = () => runExport(exportFullBackupJson, markBackupDone);
   const handleSetsCsv = () => runExport(exportWorkoutsCsv);
   const handleBodyweightCsv = () => runExport(exportBodyMetricsCsv);
+  const handleReportPdf = () => runExport(exportReportPdf);
 
   /**
    * Import universel (V10.3) : JSON, CSV et PDF, plusieurs fichiers. Une sauvegarde TrackLab
@@ -701,6 +702,15 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
               <span className="list-row-main">
                 <span className="list-row-title">Biométrie (CSV)</span>
                 <span className="list-row-sub">Poids de corps et moyenne sur 7 jours</span>
+              </span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className="list-row" onClick={() => void handleReportPdf()}>
+              <FileText size={20} className="accent" aria-hidden="true" />
+              <span className="list-row-main">
+                <span className="list-row-title">Bilan complet (PDF)</span>
+                <span className="list-row-sub">Biométrie, records et séances détaillées · réimportable</span>
               </span>
             </button>
           </li>

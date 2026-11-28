@@ -80,6 +80,7 @@ describe('normalisation des dates et des nombres', () => {
     expect(parseDurationSec('1:30')).toBe(90);
     expect(parseDurationSec('2 min 30 s')).toBe(150);
     expect(parseDurationSec('13,8')).toBe(13.8);
+    expect(parseDurationSec('13,8 s')).toBe(13.8); // décimale gardée (bilan PDF)
   });
 
   it('note les colonnes par en-tête (sans casse ni accents) et par contenu', () => {

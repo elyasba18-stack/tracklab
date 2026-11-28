@@ -168,7 +168,12 @@ export function parseFlexibleDate(raw: string | undefined | null): number | null
 /** Durée en secondes : « 1:30 », « 01:02:03 », « 45 s », « 2 min 30 », « 13,8 » (secondes). */
 export function parseDurationSec(raw: string | undefined | null): number | null {
   if (!raw) return null;
-  const t = normalizeText(String(raw).replace(',', '.')).replace(/(\d) (\d)/g, '$1 $2');
+  // Minuscules sans accents, MAIS en gardant la décimale (« 13,8 s » → « 13.8 s », pas « 13 8 s »).
+  const t = String(raw)
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/(\d),(\d)/g, '$1.$2');
   const clock = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?$/.exec(String(raw).trim());
   if (clock) return clock[3] !== undefined ? Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]) : Number(clock[1]) * 60 + Number(clock[2]);
   const h = /(\d+(?:\.\d+)?) ?h(?!\w)/.exec(t);
