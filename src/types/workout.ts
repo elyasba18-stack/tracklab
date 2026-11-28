@@ -1,4 +1,5 @@
 import type { TrackSample } from '../utils/telemetry';
+import type { MuscleRoles } from '../utils/muscleRoles';
 import type { TrainingCycle } from '../utils/cycle';
 
 /**
@@ -68,6 +69,12 @@ export interface Exercise {
   isCustom: boolean;
   /** Muscles par défaut réglés par l'utilisateur (V8.4) : la synchronisation de la bibliothèque ne les écrase plus. */
   musclesCustomized?: boolean;
+  /**
+   * Rôle de chaque muscle (V9.1) : principal 100 %, secondaire 50 %, stabilisateur 22 %.
+   * Absent : déduit de `muscles` (1er principal, suivants secondaires). `muscles` reste la
+   * liste ordonnée de tous les muscles sollicités.
+   */
+  muscleRoles?: MuscleRoles;
   /** Horodatage ms (0 pour la bibliothèque initiale). */
   createdAt: number;
 }
@@ -84,10 +91,10 @@ export interface Workout {
   /** Sensation globale de fin de séance (RPE 1 à 10, V8), `null` si non renseignée. */
   sessionRpe: number | null;
   /**
-   * Muscles réellement sollicités, ajustés pour CETTE séance (V8.4) : `exerciseId → muscles`
-   * (1er = principal). Absent : muscles par défaut de l'exercice.
+   * Muscles réellement sollicités, ajustés pour CETTE séance (V8.4, rôles à 3 niveaux en
+   * V9.1) : `exerciseId → rôles`. Absent : muscles par défaut de l'exercice.
    */
-  muscleOverrides?: Record<string, MuscleGroup[]>;
+  muscleOverrides?: Record<string, MuscleRoles>;
   /** Note de bilan (V9) : ressentis synthétisés par le copilote ou écrits à la main, visible dans le Carnet. */
   sessionNote?: string | null;
 }
@@ -234,9 +241,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 11 as const;
+export const EXPORT_SCHEMA_VERSION = 12 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 export interface ExportPayload {
   app: 'TrackLab';

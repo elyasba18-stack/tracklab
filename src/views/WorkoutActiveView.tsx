@@ -325,7 +325,7 @@ function ExerciseExtras({
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
-          placeholder="Note technique (ex. banc cran 4)"
+          placeholder="Note technique (réglage, prise…)"
           maxLength={80}
           aria-label="Note technique de l'exercice, gardée pour les prochaines séances"
           enterKeyHint="done"

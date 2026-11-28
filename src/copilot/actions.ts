@@ -2,7 +2,7 @@
  * Actions proposées par le copilote (V7) — format commun au parseur local et à Gemini.
  * Ce ne sont que des PROPOSITIONS : rien n'est écrit en base avant « Valider et enregistrer ».
  */
-import type { MuscleGroup, SetDraft, TrackingMode } from '../types/workout';
+import type { MuscleGroup, SetDraft, TemplateEnvironment, TrackingMode } from '../types/workout';
 
 export type ParsedWorkoutAction =
   /** Séries à ajouter à la séance en cours (ou à une nouvelle séance libre). */
@@ -51,6 +51,20 @@ export interface CopilotQuestion {
   muscle: MuscleGroup | null;
 }
 
+/**
+ * Demande de séance sur mesure (V9.1, `create_workout`) : muscles visés, muscles à ménager,
+ * exercices proposés. La séance est finalisée SUR L'APPAREIL (copilot/planner.ts) avec la
+ * fatigue 72 h et les charges du Carnet, qui ne quittent jamais l'appareil.
+ */
+export interface WorkoutRequest {
+  targetMuscles: MuscleGroup[];
+  avoidMuscles: MuscleGroup[];
+  /** Exercices proposés par Gemini (catalogue), dans l'ordre ; vide : choix local. */
+  exerciseIds: string[];
+  environment: TemplateEnvironment | null;
+  exerciseCount: number | null;
+}
+
 /** Un bilan contient-il au moins une information ? */
 export const hasReview = (review: SessionReview | null | undefined): review is SessionReview =>
   Boolean(review && (review.note || review.suggestedRpe !== null || review.extraMuscles.length > 0 || review.exerciseNotes.length > 0));
@@ -68,6 +82,8 @@ export interface InterpretResult {
   review?: SessionReview | null;
   /** Question posée au copilote (V9) : réponse locale, aucune écriture. */
   question?: CopilotQuestion | null;
+  /** Demande de séance sur mesure (V9.1) : séance préparée localement, à valider. */
+  workoutRequest?: WorkoutRequest | null;
 }
 
 export const MAX_SETS_PER_ACTION = 20;

@@ -1,0 +1,153 @@
+/**
+ * Générateur de séance sur mesure (V9.1) — STRICTEMENT EN LECTURE SEULE, sur l'appareil.
+ *
+ * Finalise une demande `create_workout` (comprise par Gemini ou localement) à partir de
+ * l'adaptateur gelé : choix des exercices de la bibliothèque qui sollicitent les muscles
+ * visés, sans charger les muscles à ménager (au plus stabilisateurs), en tenant compte de
+ * la fatigue 72 h, et charges pré-remplies depuis les derniers poids du Carnet. Ces données
+ * ne quittent jamais l'appareil. Rien n'est écrit : « Démarrer » ou « Enregistrer » se
+ * valident dans l'UI.
+ */
+import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateEnvironment } from '../types/workout';
+import { MUSCLE_ROLE_LABELS, MUSCLE_ROLE_WEIGHTS, rolesOf, type MuscleRoles } from '../utils/muscleRoles';
+import type { WorkoutRequest } from './actions';
+import type { CopilotReadonlyAdapter } from './readonly-adapter';
+
+export interface PlannedItem {
+  exerciseId: string;
+  name: string;
+  sets: number;
+  repsMin: number;
+  repsMax: number;
+  restSec: number;
+  /** Dernière charge enregistrée (`weighted`), sinon `null` (à définir). */
+  weightKg: number | null;
+  /** Dernier lest enregistré (`bodyweight`), sinon `null`. */
+  addedWeightKg: number | null;
+  /** Date de la dernière séance sur cet exercice, `null` s'il n'a jamais été fait. */
+  lastDone: number | null;
+  /** Muscles visés sollicités et leur rôle. */
+  reason: string;
+}
+
+export interface WorkoutPlan {
+  name: string;
+  environment: TemplateEnvironment;
+  items: PlannedItem[];
+  notes: string[];
+}
+
+/** Muscles visés par défaut (« crée-moi une séance » sans précision) : corps entier. */
+export const FULL_BODY: readonly MuscleGroup[] = ['chest', 'lats', 'back_upper', 'quads', 'hamstrings', 'shoulders', 'abs'];
+/** Fatigue au-delà de laquelle un muscle n'est plus chargé en principal. */
+export const FATIGUE_EXCLUDE = 80;
+/** Fatigue au-delà de laquelle on retire une série. */
+export const FATIGUE_REDUCE = 60;
+
+type ExerciseInfo = Readonly<Exercise>;
+const loaded = (roles: MuscleRoles, m: MuscleGroup) => roles[m] === 'primary' || roles[m] === 'secondary';
+
+function sessionName(targets: readonly MuscleGroup[]): string {
+  const labels: string[] = [];
+  const hasBack = targets.includes('lats') && targets.includes('back_upper');
+  for (const m of targets) {
+    if (hasBack && (m === 'lats' || m === 'back_upper')) {
+      if (!labels.includes('Dos')) labels.push('Dos');
+    } else labels.push(MUSCLE_LABELS[m]);
+  }
+  return `Séance ${labels.slice(0, 4).join(' · ')}`;
+}
+
+export async function planWorkout(request: WorkoutRequest, adapter: CopilotReadonlyAdapter, now: number = Date.now()): Promise<WorkoutPlan | null> {
+  const [exercises, fatigue] = await Promise.all([adapter.listExercises(), adapter.getMuscleFatigue(now)]);
+  const targets = request.targetMuscles.length > 0 ? request.targetMuscles : FULL_BODY.filter((m) => !request.avoidMuscles.includes(m));
+  const avoid = request.avoidMuscles;
+  const suggested = request.exerciseIds;
+  const notes: string[] = [];
+
+  const pool = exercises.filter((e) => e.trackingMode !== 'timed' && (!request.environment || e.environment === request.environment));
+  const eligible = pool.filter((e) => {
+    const roles = rolesOf(e);
+    if (!targets.some((t) => loaded(roles, t))) return false;
+    if (avoid.some((m) => loaded(roles, m))) return false;
+    return !Object.keys(roles).some((m) => roles[m as MuscleGroup] === 'primary' && fatigue[m as MuscleGroup].percent >= FATIGUE_EXCLUDE);
+  });
+
+  const score = (e: ExerciseInfo) => {
+    const roles = rolesOf(e);
+    let value = targets.reduce((sum, t) => sum + (roles[t] ? MUSCLE_ROLE_WEIGHTS[roles[t]!] : 0), 0);
+    const idx = suggested.indexOf(e.id);
+    if (idx >= 0) value += 2 - idx * 0.1; // choix de Gemini, dans son ordre
+    value -= avoid.filter((m) => roles[m] === 'tertiary').length * 0.3;
+    for (const m of Object.keys(roles) as MuscleGroup[]) if (roles[m] === 'primary') value -= (fatigue[m].percent / 100) * 0.8;
+    return value;
+  };
+
+  const count = request.exerciseCount ?? Math.min(6, Math.max(4, targets.length + 2));
+  const picked: ExerciseInfo[] = [];
+  // 1. Couverture : un exercice où chaque muscle visé est principal.
+  for (const t of targets) {
+    if (picked.length >= count) break;
+    const best = eligible
+      .filter((e) => !picked.includes(e) && rolesOf(e)[t] === 'primary' && !picked.some((p) => JSON.stringify(Object.entries(rolesOf(p)).sort()) === JSON.stringify(Object.entries(rolesOf(e)).sort())))
+      .sort((a, b) => score(b) - score(a))[0];
+    if (best) picked.push(best);
+    else if (!eligible.some((e) => loaded(rolesOf(e), t))) notes.push(`Aucun exercice disponible pour ${MUSCLE_LABELS[t]} avec ces contraintes.`);
+  }
+  // 2. Complément par pertinence, sans doublon de profil (même répartition des muscles).
+  const profile = (e: ExerciseInfo) => JSON.stringify(Object.entries(rolesOf(e)).sort());
+  for (const e of [...eligible].sort((a, b) => score(b) - score(a))) {
+    if (picked.length >= count) break;
+    if (!picked.includes(e) && !picked.some((p) => profile(p) === profile(e))) picked.push(e);
+  }
+  if (picked.length === 0) return null;
+
+  // Polyarticulaires d'abord.
+  const loadCount = (e: ExerciseInfo) => Object.values(rolesOf(e)).filter((r) => r !== 'tertiary').length;
+  picked.sort((a, b) => loadCount(b) - loadCount(a) || score(b) - score(a));
+
+  const tired = new Set<MuscleGroup>();
+  const items: PlannedItem[] = [];
+  for (const e of picked) {
+    const roles = rolesOf(e);
+    const compound = loadCount(e) >= 3;
+    let sets = compound ? 4 : 3;
+    const tiredPrimary = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary' && fatigue[m].percent >= FATIGUE_REDUCE);
+    if (tiredPrimary.length > 0) {
+      sets = Math.max(2, sets - 1);
+      tiredPrimary.forEach((m) => tired.add(m));
+    }
+    const history = [...(await adapter.getExerciseHistory(e.id))].sort((a, b) => b.workout.startedAt - a.workout.startedAt);
+    const last = history.find((s) => s.sets.some((x) => x.completed));
+    const done = last?.sets.filter((x) => x.completed) ?? [];
+    items.push({
+      exerciseId: e.id,
+      name: e.name,
+      sets,
+      repsMin: compound ? 6 : 10,
+      repsMax: compound ? 10 : 12,
+      restSec: compound ? 120 : 75,
+      weightKg: e.trackingMode === 'weighted' && done.length ? Math.max(...done.map((x) => x.weightKg)) : null,
+      addedWeightKg: e.trackingMode === 'bodyweight' && done.length ? Math.max(...done.map((x) => x.addedWeightKg)) : null,
+      lastDone: last?.workout.startedAt ?? null,
+      reason: targets
+        .filter((t) => roles[t])
+        .map((t) => `${MUSCLE_LABELS[t]} (${MUSCLE_ROLE_LABELS[roles[t]!].toLowerCase()})`)
+        .join(', '),
+    });
+  }
+
+  for (const t of targets) {
+    if (fatigue[t].percent >= FATIGUE_EXCLUDE) notes.push(`${MUSCLE_LABELS[t]} trop fatigués (${fatigue[t].percent} %) : pas d'exercice où ils sont principaux aujourd'hui.`);
+  }
+  for (const m of avoid) notes.push(`${MUSCLE_LABELS[m]} ménagés : jamais principaux ni secondaires, au plus stabilisateurs (22 %).`);
+  for (const m of tired) notes.push(`${MUSCLE_LABELS[m]} encore fatigués (${fatigue[m].percent} %) : une série de moins.`);
+  if (items.some((i) => i.lastDone === null)) notes.push('Charges à définir pour les exercices jamais faits.');
+
+  return {
+    name: sessionName(targets),
+    environment: request.environment ?? (picked.every((e) => e.environment === 'home') ? 'home' : 'gym'),
+    items,
+    notes,
+  };
+}

@@ -144,7 +144,7 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
 
         <label className="section">
           <span className="section-title">Titre</span>
-          <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex. Séance jambes au parc" maxLength={80} />
+          <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Titre de la séance (facultatif)" maxLength={80} />
         </label>
 
         <div className="section">

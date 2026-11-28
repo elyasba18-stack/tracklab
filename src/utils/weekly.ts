@@ -8,6 +8,7 @@ import { MUSCLE_GROUPS, type Exercise, type MuscleGroup, type WorkoutSet } from 
 import { startOfWeek } from './cycle';
 import { effectiveLoadKg } from './metrics';
 import { muscleWeights } from './muscleFatigue';
+import { roleWeights, type MuscleRoles } from './muscleRoles';
 import { estimateOneRepMax } from './progression';
 
 const DAY = 86_400_000;
@@ -34,7 +35,7 @@ export interface WeeklyTraining {
   lagging: { muscle: MuscleGroup; sets: number } | null;
 }
 
-type ExerciseInfo = Pick<Exercise, 'muscles' | 'trackingMode'>;
+type ExerciseInfo = Pick<Exercise, 'muscles' | 'trackingMode'> & { muscleRoles?: MuscleRoles };
 
 const pct = (current: number, previous: number): number | null => (previous > 0 ? Math.round(((current - previous) / previous) * 100) : null);
 
@@ -50,8 +51,8 @@ export function weeklyTraining(
   exercises: ReadonlyMap<string, ExerciseInfo>,
   bodyweightKg: number,
   now: number,
-  /** Muscles ajustés pour la séance d'une série (V8.4). */
-  musclesOf?: (set: WorkoutSet) => readonly MuscleGroup[] | undefined,
+  /** Muscles ajustés pour la séance d'une série (V8.4, rôles V9.1). */
+  musclesOf?: (set: WorkoutSet) => MuscleRoles | undefined,
 ): WeeklyTraining {
   const thisWeek = startOfWeek(now);
   const lastWeek = thisWeek - 7 * DAY;
@@ -70,7 +71,7 @@ export function weeklyTraining(
     const exercise = exercises.get(set.exerciseId);
     if (!exercise) continue;
     const override = musclesOf?.(set);
-    const weights = muscleWeights(override ? { muscles: [...override] } : exercise);
+    const weights = override ? roleWeights(override) : muscleWeights(exercise);
     for (const muscle of weights.keys()) lastWorked.set(muscle, Math.max(lastWorked.get(muscle) ?? 0, at));
 
     if (at >= thisWeek) {

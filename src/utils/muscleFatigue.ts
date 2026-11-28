@@ -1,3 +1,4 @@
+import { MUSCLE_ROLE_WEIGHTS, roleWeights, rolesOf, type MuscleRoles } from './muscleRoles';
 import {
   MUSCLE_GROUPS,
   type Exercise,
@@ -18,15 +19,17 @@ import { setVolume, type LoadInput } from './metrics';
  *
  *   - seules les séries validées des 7 derniers jours (fenêtre glissante) comptent ;
  *   - charge = volume effectif en kg-équivalent (kg × reps, poids du corps, durée) ;
- *   - poids = 1 pour le muscle principal (1er de la liste), 0,5 pour les secondaires ;
+ *   - poids = 1 pour un muscle principal, 0,5 pour un secondaire, 0,22 pour un stabilisateur (V9.1) ;
  *   - résiduel = récupération progressive (courbe en S) : 100 % à 0 h, 0 % à 72 h ;
  *   - capacité = volume qui, réalisé à l'instant, sature le muscle (100 %).
  */
 
 export const FATIGUE_WINDOW_HOURS = 7 * 24;
 export const RECOVERY_HOURS = 72;
-export const PRIMARY_WEIGHT = 1;
-export const SECONDARY_WEIGHT = 0.5;
+export const PRIMARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.primary;
+export const SECONDARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.secondary;
+/** Stabilisateurs / préhension (V9.1) : 22 %. */
+export const TERTIARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.tertiary;
 
 export { DEFAULT_BODYWEIGHT_KG } from './metrics';
 /** Équivalence d'une seconde d'effort chronométré (gainage, cardio), en kg. Fatigue uniquement : jamais compté dans le tonnage. */
@@ -40,7 +43,8 @@ export const MUSCLE_CAPACITY_KG: Readonly<Record<MuscleGroup, number>> = {
   shoulders: 3500,
   biceps: 2000,
   triceps: 2500,
-  forearms: 1500,
+  // V9.1 : avant-bras surtout en stabilisateur (22 %) ; une séance dos / bras complète ≈ 50 %.
+  forearms: 3000,
   abs: 2000,
   quads: 9000,
   hamstrings: 5000,
@@ -85,13 +89,8 @@ export function recoveryResidual(hoursAgo: number): number {
 }
 
 /** Poids de chaque muscle pour un exercice : principal = 1, secondaires = 0,5. */
-export function muscleWeights(exercise: Pick<Exercise, 'muscles'>): Map<MuscleGroup, number> {
-  const weights = new Map<MuscleGroup, number>();
-  exercise.muscles.forEach((muscle, index) => {
-    const weight = index === 0 ? PRIMARY_WEIGHT : SECONDARY_WEIGHT;
-    weights.set(muscle, Math.max(weights.get(muscle) ?? 0, weight));
-  });
-  return weights;
+export function muscleWeights(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): Map<MuscleGroup, number> {
+  return roleWeights(rolesOf(exercise));
 }
 
 /**
@@ -134,8 +133,8 @@ export function fatigueStatus(percent: number): FatigueStatus {
 
 export interface FatigueOptions {
   bodyweightKg?: number;
-  /** Muscles ajustés pour la séance d'une série (V8.4), sinon ceux de l'exercice. */
-  musclesOf?: (set: WorkoutSet) => readonly MuscleGroup[] | undefined;
+  /** Muscles ajustés pour la séance d'une série (V8.4, rôles V9.1), sinon ceux de l'exercice. */
+  musclesOf?: (set: WorkoutSet) => MuscleRoles | undefined;
 }
 
 /**
@@ -162,7 +161,7 @@ export function computeMuscleFatigue(
     const setLoad = effectiveSetLoad(set, exercise.trackingMode, options.bodyweightKg) * recoveryResidual(hoursAgo);
     // Muscles ajustés pour la séance de cette série (V8.4), sinon ceux de l'exercice.
     const override = options.musclesOf?.(set);
-    for (const [muscle, weight] of muscleWeights(override ? { muscles: [...override] } : exercise)) {
+    for (const [muscle, weight] of override ? roleWeights(override) : muscleWeights(exercise)) {
       load.set(muscle, (load.get(muscle) ?? 0) + setLoad * weight);
       const previous = last.get(muscle);
       if (!previous || (previous.completedAt ?? 0) < set.completedAt) last.set(muscle, set);

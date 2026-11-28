@@ -29,7 +29,8 @@ export interface ParsedCommand {
 
 export type ParseResult = { ok: true; command: ParsedCommand } | { ok: false; error: string };
 
-export const NL_EXAMPLE = '3x10 développé couché 75kg';
+/** Format attendu, formulé de façon neutre (V9.1). */
+export const NL_EXAMPLE = 'séries × répétitions, exercice, charge';
 
 export const normalize = (s: string): string =>
   s
@@ -140,7 +141,7 @@ export function parseWorkoutCommand(input: string, exercises: readonly ExerciseI
   const exercise = matchExercise(text, exercises);
   const singleEffort = singleDistance !== null || singleDuration !== null;
   if (sets === null && (!singleEffort || exercise?.trackingMode !== 'timed')) {
-    return { ok: false, error: `Indiquez séries × répétitions, par exemple « ${NL_EXAMPLE} ».` };
+    return { ok: false, error: `Indiquez ${NL_EXAMPLE}.` };
   }
   if (!exercise) {
     const rest = text.replace(/[,]/g, ' ').trim();
@@ -244,7 +245,7 @@ export function interpretLocally(input: string, exercises: readonly ExerciseInfo
     else firstError ??= result.error;
   }
   if (commands.length === 0) {
-    return { source: 'local', model: null, actions: [], notice: null, error: firstError ?? `Exemple : « ${NL_EXAMPLE} ».` };
+    return { source: 'local', model: null, actions: [], notice: null, error: firstError ?? `Format attendu : ${NL_EXAMPLE}.` };
   }
 
   let actions: ParsedWorkoutAction[];

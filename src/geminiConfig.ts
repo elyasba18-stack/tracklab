@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { DEFAULT_GEMINI_MODEL, isGeminiModel, type GeminiModel } from './copilot/gemini-parser';
+import { fetchGeminiModels, isGeminiModelName, type GeminiModel } from './copilot/gemini-parser';
 
 /**
  * Configuration du copilote IA (V7) : clé API Google AI Studio et modèle.
@@ -8,10 +8,16 @@ import { DEFAULT_GEMINI_MODEL, isGeminiModel, type GeminiModel } from './copilot
  */
 const KEY_STORAGE = 'tracklab.gemini.apiKey';
 const MODEL_STORAGE = 'tracklab.gemini.model';
+const MODELS_CACHE = 'tracklab.gemini.models';
+/** Préférence par défaut (V9.1) : le modèle flash le plus récent, détecté sur l'API. */
+export const AUTO_MODEL = 'auto';
+/** Durée de validité de la liste des modèles détectés. */
+export const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const EVENT = 'tracklab:gemini-config';
 
 export interface GeminiConfig {
   apiKey: string | null;
+  /** `auto` (le plus récent) ou un modèle choisi. */
   model: GeminiModel;
 }
 
@@ -20,11 +26,11 @@ let cache: GeminiConfig | null = null;
 function read(): GeminiConfig {
   if (cache) return cache;
   let apiKey: string | null = null;
-  let model: GeminiModel = DEFAULT_GEMINI_MODEL;
+  let model: GeminiModel = AUTO_MODEL;
   try {
     apiKey = localStorage.getItem(KEY_STORAGE)?.trim() || null;
     const stored = localStorage.getItem(MODEL_STORAGE);
-    if (isGeminiModel(stored)) model = stored;
+    if (stored && isGeminiModelName(stored)) model = stored;
   } catch {
     /* stockage indisponible (navigation privée stricte) : pas de clé */
   }
@@ -54,8 +60,82 @@ export function clearGeminiKey(): void {
 }
 
 export function saveGeminiModel(model: GeminiModel): void {
-  localStorage.setItem(MODEL_STORAGE, model);
+  if (model === AUTO_MODEL || !isGeminiModelName(model)) localStorage.removeItem(MODEL_STORAGE);
+  else localStorage.setItem(MODEL_STORAGE, model);
   notify();
+}
+
+// ───────────────────────── Modèles détectés (V9.1) ─────────────────────────
+
+export interface ModelCache {
+  at: number;
+  models: GeminiModel[];
+}
+
+let modelsCache: ModelCache | null | undefined;
+
+export function readModelCache(): ModelCache | null {
+  if (modelsCache !== undefined) return modelsCache;
+  try {
+    const raw = JSON.parse(localStorage.getItem(MODELS_CACHE) ?? 'null') as Partial<ModelCache> | null;
+    modelsCache =
+      raw && typeof raw.at === 'number' && Array.isArray(raw.models) ? { at: raw.at, models: raw.models.filter(isGeminiModelName) } : null;
+  } catch {
+    modelsCache = null;
+  }
+  return modelsCache;
+}
+
+export function saveModelCache(models: readonly GeminiModel[], at: number = Date.now()): void {
+  try {
+    localStorage.setItem(MODELS_CACHE, JSON.stringify({ at, models: models.filter(isGeminiModelName) }));
+  } catch {
+    /* stockage indisponible : détection à chaque usage */
+  }
+  modelsCache = undefined;
+  notify();
+}
+
+/** Ordre d'essai : le modèle choisi (s'il y en a un), puis les modèles détectés du plus récent au plus ancien. */
+export function orderModels(models: readonly GeminiModel[], preferred: GeminiModel): GeminiModel[] {
+  const first = preferred !== AUTO_MODEL && isGeminiModelName(preferred) ? [preferred] : [];
+  return [...new Set([...first, ...models])];
+}
+
+/** Modèle affiché comme actif dans Réglages et dans le copilote. */
+export function activeModel(preferred: GeminiModel, cache: ModelCache | null): GeminiModel | null {
+  return orderModels(cache?.models ?? [], preferred)[0] ?? null;
+}
+
+/**
+ * Modèles à essayer pour une phrase : liste en cache si elle a moins de 24 h, sinon relue
+ * sur l'API (clé dans l'en-tête) ; liste périmée en dernier recours.
+ */
+export async function resolveGeminiModels(options: {
+  apiKey: string | null;
+  online: boolean;
+  preferred: GeminiModel;
+  now?: number;
+  fetchImpl?: Parameters<typeof fetchGeminiModels>[0]['fetchImpl'];
+}): Promise<GeminiModel[]> {
+  const now = options.now ?? Date.now();
+  const cached = readModelCache();
+  if (cached && cached.models.length > 0 && now - cached.at < MODEL_CACHE_TTL_MS) return orderModels(cached.models, options.preferred);
+  if (options.online && options.apiKey?.trim()) {
+    const result = await fetchGeminiModels({ apiKey: options.apiKey, fetchImpl: options.fetchImpl });
+    if (result.ok && result.models.length > 0) {
+      saveModelCache(result.models, now);
+      return orderModels(result.models, options.preferred);
+    }
+  }
+  return orderModels(cached?.models ?? [], options.preferred);
+}
+
+export function useModelCache(): ModelCache | null {
+  return useSyncExternalStore((listener) => {
+    window.addEventListener(EVENT, listener);
+    return () => window.removeEventListener(EVENT, listener);
+  }, readModelCache);
 }
 
 /** Format attendu d'une clé Google AI Studio (avertissement seulement, jamais bloquant). */

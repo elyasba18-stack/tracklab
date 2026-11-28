@@ -28,6 +28,7 @@ import {
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
 import { cleanTrack, type TrackSample } from '../utils/telemetry';
+import { legacyRoles, normalizeRoles, orderedMuscles, rolesOf, sameRoles, type MuscleRoles } from '../utils/muscleRoles';
 import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
@@ -201,6 +202,24 @@ export class TrackLabDB extends Dexie {
             if (!isOneOf(TEMPLATE_ENVIRONMENTS, e.environment)) {
               e.environment = isOneOf(EXERCISE_CATEGORIES, e.category) ? DEFAULT_ENVIRONMENT_BY_CATEGORY[e.category] : 'gym';
             }
+          });
+      });
+    // V9.1 : muscles ajustés par séance en rôles à 3 niveaux (l'ancien format liste est converti).
+    this.version(8)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table('workouts')
+          .toCollection()
+          .modify((w: Record<string, unknown>) => {
+            if (!isRecord(w.muscleOverrides)) return;
+            const next: Record<string, MuscleRoles> = {};
+            for (const [id, value] of Object.entries(w.muscleOverrides)) {
+              const roles = normalizeRoles(value);
+              if (roles) next[id] = roles;
+            }
+            if (Object.keys(next).length) w.muscleOverrides = next;
+            else delete w.muscleOverrides;
           });
       });
   }
@@ -437,10 +456,10 @@ export async function getMuscleFatigue(now: number = Date.now()): Promise<Muscle
  */
 export async function getMuscleOverrideResolver(
   sets: readonly Pick<WorkoutSet, 'workoutId' | 'exerciseId'>[],
-): Promise<(set: Pick<WorkoutSet, 'workoutId' | 'exerciseId'>) => readonly MuscleGroup[] | undefined> {
+): Promise<(set: Pick<WorkoutSet, 'workoutId' | 'exerciseId'>) => MuscleRoles | undefined> {
   const ids = [...new Set(sets.map((s) => s.workoutId))];
   const workouts = await db.workouts.bulkGet(ids);
-  const overrides = new Map<string, Record<string, MuscleGroup[]>>();
+  const overrides = new Map<string, Record<string, MuscleRoles>>();
   workouts.forEach((w) => {
     if (w?.muscleOverrides) overrides.set(w.id, w.muscleOverrides);
   });
@@ -448,9 +467,12 @@ export async function getMuscleOverrideResolver(
 }
 
 export interface ExerciseMuscles {
-  /** Muscles retenus pour cette séance (1er = principal). */
+  /** Rôles retenus pour cette séance (principal, secondaire, stabilisateur). */
+  roles: MuscleRoles;
+  /** Liste ordonnée correspondante (principaux d'abord). */
   muscles: MuscleGroup[];
-  /** Muscles par défaut de l'exercice. */
+  /** Rôles par défaut de l'exercice. */
+  defaultRoles: MuscleRoles;
   defaults: MuscleGroup[];
   /** `true` si cette séance a ses propres muscles. */
   overridden: boolean;
@@ -460,8 +482,15 @@ export interface ExerciseMuscles {
 export async function getWorkoutExerciseMuscles(workoutId: string, exerciseId: string): Promise<ExerciseMuscles | undefined> {
   const [workout, exercise] = await Promise.all([db.workouts.get(workoutId), db.exercises.get(exerciseId)]);
   if (!workout || !exercise) return undefined;
-  const override = workout.muscleOverrides?.[exerciseId];
-  return { muscles: [...(override ?? exercise.muscles)], defaults: [...exercise.muscles], overridden: Boolean(override) };
+  const defaultRoles = rolesOf(exercise);
+  const roles = workout.muscleOverrides?.[exerciseId] ?? defaultRoles;
+  return {
+    roles: { ...roles },
+    muscles: orderedMuscles(roles),
+    defaultRoles: { ...defaultRoles },
+    defaults: orderedMuscles(defaultRoles),
+    overridden: Boolean(workout.muscleOverrides?.[exerciseId]),
+  };
 }
 
 /**
@@ -472,19 +501,23 @@ export async function getWorkoutExerciseMuscles(workoutId: string, exerciseId: s
 export async function setWorkoutExerciseMuscles(
   workoutId: string,
   exerciseId: string,
-  muscles: readonly MuscleGroup[],
+  muscles: readonly MuscleGroup[] | MuscleRoles,
   { remember = false }: { remember?: boolean } = {},
 ): Promise<void> {
-  const clean = normalizeMuscleIds(muscles, true);
-  if (clean.length === 0) throw new Error('Choisissez au moins un muscle.');
+  // Liste (ancien format : 1er principal, suivants secondaires) ou rôles à 3 niveaux (V9.1).
+  const raw: MuscleRoles = Array.isArray(muscles) ? legacyRoles(normalizeMuscleIds(muscles, true)) : (muscles as MuscleRoles);
+  if (Object.keys(raw).length === 0) throw new Error('Choisissez au moins un muscle.');
+  if (!Object.values(raw).includes('primary')) throw new Error('Choisissez au moins un muscle principal.');
+  const clean = normalizeRoles(raw);
+  if (!clean) throw new Error('Choisissez au moins un muscle.');
   await db.transaction('rw', db.workouts, db.exercises, async () => {
     const [workout, exercise] = await Promise.all([db.workouts.get(workoutId), db.exercises.get(exerciseId)]);
     if (!workout) throw new Error('Séance introuvable.');
     if (!exercise) throw new Error('Exercice introuvable.');
-    if (remember) await db.exercises.update(exerciseId, { muscles: clean, musclesCustomized: true });
-    const defaults = remember ? clean : exercise.muscles;
+    if (remember) await db.exercises.update(exerciseId, { muscles: orderedMuscles(clean), muscleRoles: clean, musclesCustomized: true });
+    const defaults = remember ? clean : rolesOf(exercise);
     const next = { ...(workout.muscleOverrides ?? {}) };
-    if (clean.join() === defaults.join()) delete next[exerciseId];
+    if (sameRoles(clean, defaults)) delete next[exerciseId];
     else next[exerciseId] = clean;
     await db.workouts.update(workoutId, { muscleOverrides: Object.keys(next).length ? next : undefined });
   });
@@ -541,7 +574,7 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         added++;
       } else if (
         !current.isCustom &&
-        ((!current.musclesCustomized && current.muscles.join() !== seed.muscles.join()) ||
+        ((!current.musclesCustomized && (current.muscles.join() !== seed.muscles.join() || !sameRoles(rolesOf(current), rolesOf(seed)) || !current.muscleRoles)) ||
           current.trackingMode !== seed.trackingMode ||
           current.tracksDistance !== seed.tracksDistance ||
           current.environment !== seed.environment)
@@ -549,6 +582,7 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         await db.exercises.update(seed.id, {
           // Muscles réglés par l'utilisateur (V8.4) : jamais écrasés par la bibliothèque.
           muscles: current.musclesCustomized ? current.muscles : [...seed.muscles],
+          muscleRoles: current.musclesCustomized ? rolesOf(current) : { ...rolesOf(seed) },
           trackingMode: seed.trackingMode,
           tracksDistance: seed.tracksDistance,
           environment: seed.environment,
@@ -1065,9 +1099,11 @@ export async function applySessionReview(workoutId: string, input: SessionReview
         const exercise = await db.exercises.get(exerciseId);
         if (!exercise) continue;
         musclesTargets++;
-        const current = overrides[exerciseId] ?? exercise.muscles;
-        const next = [...current, ...extra.filter((m) => !current.includes(m))];
-        if (next.length !== current.length) {
+        // Douleur ou crampe : le muscle compte au moins comme secondaire (50 %).
+        const current = overrides[exerciseId] ?? rolesOf(exercise);
+        const next: MuscleRoles = { ...current };
+        for (const m of extra) if (!next[m] || next[m] === 'tertiary') next[m] = 'secondary';
+        if (!sameRoles(next, current)) {
           overrides[exerciseId] = next;
           musclesUpdated++;
         }
@@ -1281,6 +1317,7 @@ function parseExercise(v: unknown, i: number): Exercise {
     isCustom: isCustom === true,
     createdAt: isNumber(createdAt) ? createdAt : 0,
     ...(v.musclesCustomized === true ? { musclesCustomized: true } : {}),
+    ...rolesFromImport(v.muscleRoles),
   };
 }
 
@@ -1301,12 +1338,20 @@ function parseWorkout(v: unknown, i: number): Workout {
   };
 }
 
+/** Rôles d'un exercice importé (format 12), cohérents avec sa liste de muscles. */
+function rolesFromImport(value: unknown): Pick<Exercise, 'muscleRoles' | 'muscles'> | Record<string, never> {
+  const roles = normalizeRoles(value);
+  return roles ? { muscleRoles: roles, muscles: orderedMuscles(roles) } : {};
+}
+
 function parseMuscleOverrides(value: unknown): Pick<Workout, 'muscleOverrides'> {
   if (!isRecord(value)) return {};
-  const entries = Object.entries(value)
-    .filter(([id, list]) => isNonEmptyString(id) && Array.isArray(list))
-    .map(([id, list]) => [id, normalizeMuscleIds(list as unknown[])] as const)
-    .filter(([, list]) => list.length > 0);
+  // Format 10-11 : listes (1er principal) ; format 12 : rôles à 3 niveaux.
+  const entries: Array<[string, MuscleRoles]> = [];
+  for (const [id, raw] of Object.entries(value)) {
+    const roles = isNonEmptyString(id) ? normalizeRoles(Array.isArray(raw) ? normalizeMuscleIds(raw) : raw) : null;
+    if (roles) entries.push([id, roles]);
+  }
   return entries.length ? { muscleOverrides: Object.fromEntries(entries) } : {};
 }
 
@@ -1406,7 +1451,7 @@ function parseExercisePref(v: unknown, i: number): ExercisePref {
   };
 }
 
-/** Valide un JSON importé (formats V1 à V11) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
+/** Valide un JSON importé (formats V1 à V12) et le convertit en `ExportPayload`. Lève une erreur lisible sinon. */
 export function parseExportPayload(raw: unknown): ExportPayload {
   if (!isRecord(raw)) fail("le fichier n'est pas un objet JSON");
   if (raw.app !== 'TrackLab') fail('ce fichier ne provient pas de TrackLab');

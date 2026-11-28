@@ -9,13 +9,18 @@ import type { Exercise } from '../types/workout';
 import { hasReview, type InterpretResult } from './actions';
 import { interpretLocally } from './nlParser';
 import { detectQuestion } from './questions';
+import { detectWorkoutRequest } from './workoutRequest';
 import { parseSensations, stripSensationClauses } from './sensations';
 
 type ExerciseInfo = Pick<Exercise, 'id' | 'name' | 'trackingMode' | 'tracksDistance'>;
 
 export function interpretLocalFull(text: string, exercises: readonly ExerciseInfo[], now: number = Date.now()): InterpretResult {
   const question = detectQuestion(text, exercises);
-  if (question) return { source: 'local', model: null, actions: [], notice: null, error: null, review: null, question };
+  if (question) return { source: 'local', model: null, actions: [], notice: null, error: null, review: null, question, workoutRequest: null };
+
+  // Demande de séance sur mesure (V9.1) : préparée ensuite sur l'appareil (planner.ts).
+  const workoutRequest = detectWorkoutRequest(text);
+  if (workoutRequest) return { source: 'local', model: null, actions: [], notice: null, error: null, review: null, question: null, workoutRequest };
 
   const review = parseSensations(text, exercises);
   const rest = hasReview(review) ? stripSensationClauses(text) : text;
@@ -25,7 +30,7 @@ export function interpretLocalFull(text: string, exercises: readonly ExerciseInf
 
   if (hasReview(review)) {
     // Un bilan seul est une réponse valide : pas d'erreur « séries manquantes ».
-    return { ...parsed, error: null, notice: parsed.actions.length > 0 ? parsed.notice : null, review, question: null };
+    return { ...parsed, error: null, notice: parsed.actions.length > 0 ? parsed.notice : null, review, question: null, workoutRequest: null };
   }
-  return { ...parsed, review: null, question: null };
+  return { ...parsed, review: null, question: null, workoutRequest: null };
 }

@@ -14,7 +14,7 @@
  *  - aucune lecture ni écriture de la base : ne renvoie que des propositions
  *    (`ParsedWorkoutAction[]`), enregistrées seulement après « Valider et enregistrer ».
  */
-import { MUSCLE_GROUPS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
+import { MUSCLE_GROUPS, MUSCLE_LABELS, TEMPLATE_ENVIRONMENTS, type Exercise, type MuscleGroup } from '../types/workout';
 import { synonymsOf } from './synonyms';
 import { interpretLocalFull } from './understand';
 import { MAX_EXERCISE_NOTE_LENGTH, MAX_NOTE_LENGTH } from './sensations';
@@ -27,22 +27,52 @@ import {
   type InterpretResult,
   type ParsedWorkoutAction,
   type SessionReview,
+  type WorkoutRequest,
 } from './actions';
 
 export const GEMINI_HOST = 'generativelanguage.googleapis.com';
-export const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
-export type GeminiModel = (typeof GEMINI_MODELS)[number];
-export const DEFAULT_GEMINI_MODEL: GeminiModel = 'gemini-2.5-flash';
-export const GEMINI_MODEL_LABELS: Readonly<Record<GeminiModel, string>> = {
-  'gemini-2.5-flash': 'Gemini 2.5 Flash (recommandé)',
-  'gemini-2.5-flash-lite': 'Gemini 2.5 Flash-Lite (rapide, économe en quota)',
-};
+/**
+ * Nom de modèle Gemini (V9.1) : aucun nom figé dans le code. La liste des modèles « flash »
+ * compatibles `generateContent` est lue sur l'API (`fetchGeminiModels`), du plus récent au
+ * plus ancien, avec repli sur le suivant en cas d'indisponibilité ou de quota.
+ */
+export type GeminiModel = string;
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Nombre de modèles essayés au plus pour une même phrase. */
+export const MAX_MODEL_ATTEMPTS = 3;
 
 type ExerciseInfo = Pick<Exercise, 'id' | 'name' | 'trackingMode' | 'tracksDistance'>;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 type FetchLike = (input: string, init: RequestInit) => Promise<Pick<Response, 'ok' | 'status' | 'json'>>;
 
-export const isGeminiModel = (v: unknown): v is GeminiModel => typeof v === 'string' && (GEMINI_MODELS as readonly string[]).includes(v);
+export const isGeminiModelName = (v: unknown): v is GeminiModel => typeof v === 'string' && /^gemini-[a-z0-9][a-z0-9.-]*$/i.test(v);
+
+/** Variantes spécialisées écartées (image, voix, temps réel, embeddings…). */
+const SPECIALIZED = /(image|tts|audio|live|embedding|vision|native|thinking|computer|robotics|-8b)/i;
+const versionOf = (name: string) => {
+  const m = /^gemini-(\d+(?:\.\d+)?)/i.exec(name);
+  return m ? Number.parseFloat(m[1]!) : 0;
+};
+
+/**
+ * Modèles « flash » compatibles `generateContent`, du plus récent au plus ancien : version
+ * la plus haute d'abord, puis stable avant préversion, puis flash avant flash-lite.
+ */
+export function pickFlashModels(response: unknown): GeminiModel[] {
+  const list = isRecord(response) && Array.isArray(response.models) ? response.models : [];
+  const names = list
+    .filter(isRecord)
+    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+    .map((m) => (typeof m.name === 'string' ? m.name.replace(/^models\//, '') : ''))
+    .filter((n) => isGeminiModelName(n) && /flash/i.test(n) && !SPECIALIZED.test(n));
+  const key = (n: string) => [versionOf(n), /preview|exp/i.test(n) ? 0 : 1, /lite/i.test(n) ? 0 : 1, /latest/i.test(n) ? 0 : 1];
+  return [...new Set(names)].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return kb[i]! - ka[i]!;
+    return a.length - b.length || a.localeCompare(b);
+  });
+}
 
 const endpoint = (model: GeminiModel, method: string) => `https://${GEMINI_HOST}/v1beta/models/${model}${method}`;
 
@@ -98,7 +128,18 @@ export const GEMINI_RESPONSE_SCHEMA = {
       },
     },
     error: { type: 'STRING', nullable: true },
-    mode: { type: 'STRING', enum: ['log', 'question'] },
+    mode: { type: 'STRING', enum: ['log', 'question', 'create_workout'] },
+    workoutRequest: {
+      type: 'OBJECT',
+      nullable: true,
+      properties: {
+        targetMuscles: { type: 'ARRAY', items: { type: 'STRING', enum: [...MUSCLE_GROUPS] } },
+        avoidMuscles: { type: 'ARRAY', items: { type: 'STRING', enum: [...MUSCLE_GROUPS] } },
+        exerciseIds: { type: 'ARRAY', items: { type: 'STRING' } },
+        environment: { type: 'STRING', nullable: true, enum: [...TEMPLATE_ENVIRONMENTS] },
+        exerciseCount: { type: 'INTEGER', nullable: true },
+      },
+    },
     review: {
       type: 'OBJECT',
       nullable: true,
@@ -149,11 +190,13 @@ export function buildSystemInstruction(exercises: readonly ExerciseInfo[], now: 
     '- Modalités : weighted = weightKg + reps ; bodyweight = reps + addedWeightKg (lest, 0 si aucun) ; timed = durationSec (secondes) et distanceMeters si une distance est donnée.',
     '- "4x10" ou "4 séries de 10" = 4 entrées identiques dans sets. RPE seulement s\'il est dit.',
     '- Sensations (V9) : si la phrase exprime un ressenti (fatigue, cuit, mort, crampe, douleur, poigne, congestion, facile, en forme…), remplis "review" EN PLUS des actions éventuelles :',
-    '  · sessionNote : bilan clair et structuré en français (1 à 3 phrases courtes, sans inventer), ex. « Séance très difficile. Crampes aux avant-bras, prise qui lâche au curl marteau. » ;',
+    '  · sessionNote : bilan clair et structuré en français (1 à 3 phrases courtes reprenant uniquement ce qui est dit, sans rien inventer) ;',
     '  · suggestedRpe : difficulté globale 1-10 seulement si elle est exprimée (mort / impossible de tenir → 9, dur → 8, fatigué → 7, correct → 6, facile / bonne énergie → 5) ;',
     '  · extraFatiguedMuscles : muscles cités avec une douleur, une brûlure ou une crampe (identifiants ci-dessous) ;',
     '  · exerciseNotes : sensation liée à un exercice précis (exerciseId de la liste + note de 80 caractères au plus).',
     '- Question (V9) : si la phrase est une question sur les données de l\'utilisateur, mode "question", actions: [], question: { intent, exerciseId, muscle }. Intentions : fatigue (muscles encore fatigués, muscle facultatif), sessions-week (nombre de séances cette semaine), last-performance (dernière charge ou dernières séries sur un exercice), personal-record (records d\'un exercice), last-session (dernière séance), weekly-summary (séries, progression, muscle à travailler), bodyweight (poids de corps), unknown. Ne réponds JAMAIS toi-même : l\'app calcule la réponse sur l\'appareil.',
+    '- Une phrase qui commence par « ressenti », « ressentis », « bilan », « sensations », « je me suis senti » ou « je me sens » est TOUJOURS un bilan : remplis review.sessionNote (et le reste si possible), même sans exercice ni chiffre.',
+    '- Séance sur mesure : si l\'utilisateur demande de créer, proposer ou préparer une séance, mode "create_workout", actions: [], workoutRequest : targetMuscles (muscles à travailler ; « dos » = lats et back_upper ; « arrière d\'épaule » = shoulders), avoidMuscles (muscles à ménager ou à épargner), exerciseIds : 4 à 6 exercices de la liste, des polyarticulaires vers l\'isolation, qui sollicitent les muscles visés sans charger les muscles à ménager, environment (gym, home ou outdoor s\'il est précisé), exerciseCount s\'il est précisé. N\'invente ni charge ni historique : l\'app ajuste la séance sur l\'appareil avec la fatigue et les charges enregistrées.',
     '- Sinon mode "log".',
     '- Si rien n\'est compréhensible, renvoie actions: [] et error: une courte explication en français.',
     `Muscles (id | nom) : ${MUSCLE_GROUPS.map((m) => `${m} | ${MUSCLE_LABELS[m]}`).join(' ; ')}`,
@@ -192,7 +235,25 @@ export function buildGeminiRequest(
 
 // ───────────────────────────── Réponse ─────────────────────────────
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/**
+ * JSON d'une réponse de modèle, tolérant aux blocs Markdown (```json … ```) et au texte
+ * autour : on garde le premier objet `{ … }` complet. `null` si rien d'exploitable.
+ */
+export function extractJson(text: string): unknown {
+  const unfenced = text.replace(/```(?:json)?/gi, '').trim();
+  try {
+    return JSON.parse(unfenced);
+  } catch {
+    const start = unfenced.indexOf('{');
+    const end = unfenced.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      return JSON.parse(unfenced.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+}
 
 /** Texte JSON renvoyé par le modèle, ou erreur lisible (blocage, réponse vide). */
 export function extractGeminiText(response: unknown): { text: string } | { error: string } {
@@ -227,11 +288,18 @@ export function parseGeminiActions(
   json: unknown,
   exercises: readonly ExerciseInfo[],
   now: number,
-): { actions: ParsedWorkoutAction[]; warnings: string[]; error: string | null; review: SessionReview | null; question: CopilotQuestion | null } {
+): {
+  actions: ParsedWorkoutAction[];
+  warnings: string[];
+  error: string | null;
+  review: SessionReview | null;
+  question: CopilotQuestion | null;
+  workoutRequest: WorkoutRequest | null;
+} {
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const warnings: string[] = [];
   if (!isRecord(json) || !Array.isArray(json.actions)) {
-    return { actions: [], warnings, error: 'Réponse Gemini au mauvais format.', review: null, question: null };
+    return { actions: [], warnings, error: 'Réponse Gemini au mauvais format.', review: null, question: null, workoutRequest: null };
   }
 
   const setsFor = (raw: unknown, exerciseId: unknown): { exerciseId: string; sets: ReturnType<typeof sanitizeDraft>[] } | null => {
@@ -282,9 +350,23 @@ export function parseGeminiActions(
   }
   const review = parseGeminiReview(json.review, byId, warnings);
   const question = parseGeminiQuestion(json.mode, json.question, byId);
-  const understood = actions.length > 0 || hasReview(review) || question !== null;
+  const workoutRequest = question ? null : parseGeminiWorkoutRequest(json.mode, json.workoutRequest, byId);
+  const understood = actions.length > 0 || hasReview(review) || question !== null || workoutRequest !== null;
   const error = understood ? null : typeof json.error === 'string' && json.error.trim() ? json.error.trim() : 'Aucune action reconnue.';
-  return { actions: question ? [] : actions, warnings, error, review: question ? null : review, question };
+  const special = question !== null || workoutRequest !== null;
+  return { actions: special ? [] : actions, warnings, error, review: special ? null : review, question, workoutRequest };
+}
+
+/** Demande de séance validée (V9.1) : muscles de la liste fermée, exercices connus, 2 à 8 exercices. */
+function parseGeminiWorkoutRequest(mode: unknown, raw: unknown, byId: ReadonlyMap<string, ExerciseInfo>): WorkoutRequest | null {
+  if (mode !== 'create_workout' || !isRecord(raw)) return null;
+  const muscles = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).filter(isMuscle))];
+  const avoidMuscles = muscles(raw.avoidMuscles);
+  const targetMuscles = muscles(raw.targetMuscles).filter((m) => !avoidMuscles.includes(m));
+  const exerciseIds = [...new Set((Array.isArray(raw.exerciseIds) ? raw.exerciseIds : []).filter((id): id is string => typeof id === 'string' && byId.has(id)))];
+  const count = typeof raw.exerciseCount === 'number' && Number.isFinite(raw.exerciseCount) ? Math.min(8, Math.max(2, Math.round(raw.exerciseCount))) : null;
+  const environment = (TEMPLATE_ENVIRONMENTS as readonly string[]).includes(String(raw.environment)) ? (raw.environment as WorkoutRequest['environment']) : null;
+  return { targetMuscles, avoidMuscles, exerciseIds: exerciseIds.slice(0, 8), environment, exerciseCount: count };
 }
 
 const isMuscle = (v: unknown): v is MuscleGroup => typeof v === 'string' && (MUSCLE_GROUPS as readonly string[]).includes(v);
@@ -342,33 +424,48 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise
 
 export type ConnectionStatus = 'connected' | 'missing-key' | 'invalid-key' | 'offline' | 'error';
 
-/** « Tester la connexion » : lecture des métadonnées du modèle avec la clé fournie. */
-export async function testGeminiConnection(options: {
+/**
+ * Liste des modèles (V9.1) : `GET /v1beta/models`, la clé dans l'en-tête (jamais dans
+ * l'URL). Renvoie les modèles « flash » utilisables, du plus récent au plus ancien.
+ */
+export async function fetchGeminiModels(options: {
   apiKey: string;
-  model: GeminiModel;
-  online?: boolean;
   fetchImpl?: FetchLike;
-}): Promise<{ status: ConnectionStatus; message: string }> {
-  if (!options.apiKey.trim()) return { status: 'missing-key', message: 'Clé non configurée.' };
-  if (options.online === false) return { status: 'offline', message: 'Hors ligne.' };
+}): Promise<{ ok: true; models: GeminiModel[] } | { ok: false; status: number | null; message: string }> {
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch as FetchLike);
   try {
     const response = await withTimeout((signal) =>
-      fetchImpl(endpoint(options.model, ''), { method: 'GET', headers: { 'x-goog-api-key': options.apiKey.trim() }, signal }),
+      fetchImpl(`https://${GEMINI_HOST}/v1beta/models?pageSize=1000`, { method: 'GET', headers: { 'x-goog-api-key': options.apiKey.trim() }, signal }),
     );
-    if (response.ok) return { status: 'connected', message: 'Connecté.' };
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
-      return { status: 'invalid-key', message: httpError(response.status) };
-    }
-    return { status: 'error', message: httpError(response.status) };
+    if (!response.ok) return { ok: false, status: response.status, message: httpError(response.status) };
+    return { ok: true, models: pickFlashModels(await response.json()) };
   } catch {
-    return { status: 'offline', message: 'Erreur réseau ou hors ligne.' };
+    return { ok: false, status: null, message: 'Erreur réseau ou hors ligne.' };
   }
+}
+
+/** « Tester la connexion » : liste des modèles avec la clé fournie ; renvoie les modèles flash trouvés. */
+export async function testGeminiConnection(options: {
+  apiKey: string;
+  online?: boolean;
+  fetchImpl?: FetchLike;
+}): Promise<{ status: ConnectionStatus; message: string; models: GeminiModel[] }> {
+  if (!options.apiKey.trim()) return { status: 'missing-key', message: 'Clé non configurée.', models: [] };
+  if (options.online === false) return { status: 'offline', message: 'Hors ligne.', models: [] };
+  const result = await fetchGeminiModels(options);
+  if (result.ok) {
+    return result.models.length > 0
+      ? { status: 'connected', message: `Connecté · ${result.models[0]}`, models: result.models }
+      : { status: 'error', message: 'Aucun modèle flash disponible pour cette clé.', models: [] };
+  }
+  if (result.status === 400 || result.status === 401 || result.status === 403) return { status: 'invalid-key', message: result.message, models: [] };
+  return { status: result.status === null ? 'offline' : 'error', message: result.message, models: [] };
 }
 
 export interface InterpretOptions {
   apiKey: string | null;
-  model: GeminiModel;
+  /** Modèles à essayer dans l'ordre (le plus récent d'abord, cf. `fetchGeminiModels`). */
+  models: readonly GeminiModel[];
   online: boolean;
   exercises: readonly ExerciseInfo[];
   now?: number;
@@ -389,38 +486,52 @@ export async function interpretCommand(text: string, options: InterpretOptions):
   if (!options.online) return local('Hors ligne : analyse locale.');
   if (!options.apiKey?.trim()) return local('Clé API non configurée : analyse locale.');
 
+  if (options.models.length === 0) return local('Aucun modèle Gemini disponible : analyse locale.');
+
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch as FetchLike);
-  try {
-    const request = buildGeminiRequest(text, { apiKey: options.apiKey.trim(), model: options.model, exercises: options.exercises, now });
-    const response = await withTimeout((signal) => fetchImpl(request.url, { ...request.init, signal }));
-    if (!response.ok) return local(`${httpError(response.status)} Analyse locale.`);
-    const extracted = extractGeminiText(await response.json());
-    if ('error' in extracted) return local(`${extracted.error} Analyse locale.`);
-    let json: unknown;
+  let lastProblem = 'Gemini injoignable.';
+  for (const model of options.models.slice(0, MAX_MODEL_ATTEMPTS)) {
+    let response: Awaited<ReturnType<FetchLike>>;
     try {
-      json = JSON.parse(extracted.text);
+      const request = buildGeminiRequest(text, { apiKey: options.apiKey.trim(), model, exercises: options.exercises, now });
+      response = await withTimeout((signal) => fetchImpl(request.url, { ...request.init, signal }));
     } catch {
-      return local('Réponse Gemini invalide : analyse locale.');
+      return local('Gemini injoignable : analyse locale.');
     }
+    if (!response.ok) {
+      // Clé refusée : inutile d'essayer un autre modèle. Indisponible / quota : modèle suivant.
+      if (response.status === 400 || response.status === 401 || response.status === 403) return local(`${httpError(response.status)} Analyse locale.`);
+      lastProblem = httpError(response.status);
+      continue;
+    }
+    let extracted: { text: string } | { error: string };
+    try {
+      extracted = extractGeminiText(await response.json());
+    } catch {
+      return local('Réponse Gemini illisible : analyse locale.');
+    }
+    if ('error' in extracted) return local(`${extracted.error} Analyse locale.`);
+    const json = extractJson(extracted.text);
+    if (json === null) return local('Réponse Gemini invalide : analyse locale.');
     const parsed = parseGeminiActions(json, options.exercises, now);
     if (parsed.error) {
       // Gemini n'a rien compris : l'analyse locale tente sa chance avant d'abandonner.
       const fallback = interpretLocalFull(text, options.exercises, now);
-      const understood = fallback.actions.length > 0 || hasReview(fallback.review) || Boolean(fallback.question);
+      const understood = fallback.actions.length > 0 || hasReview(fallback.review) || Boolean(fallback.question) || Boolean(fallback.workoutRequest);
       return understood
         ? { ...fallback, notice: 'Gemini n\'a rien reconnu : analyse locale.' }
-        : { source: 'gemini', model: options.model, actions: [], notice: null, error: parsed.error, review: null, question: null };
+        : { source: 'gemini', model, actions: [], notice: null, error: parsed.error, review: null, question: null, workoutRequest: null };
     }
     return {
       source: 'gemini',
-      model: options.model,
+      model,
       actions: parsed.actions,
       notice: parsed.warnings.length > 0 ? parsed.warnings.join(' ') : null,
       error: null,
       review: parsed.review,
       question: parsed.question,
+      workoutRequest: parsed.workoutRequest,
     };
-  } catch {
-    return local('Gemini injoignable : analyse locale.');
   }
+  return local(`${lastProblem} Analyse locale.`);
 }

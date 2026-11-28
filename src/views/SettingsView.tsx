@@ -18,13 +18,21 @@ import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { version } from '../../package.json';
 import { COPILOT_ENGINE } from '../copilot/analyzer';
 import {
-  GEMINI_MODEL_LABELS,
-  GEMINI_MODELS,
-  isGeminiModel,
   testGeminiConnection,
   type ConnectionStatus,
 } from '../copilot/gemini-parser';
-import { clearGeminiKey, looksLikeGeminiKey, saveGeminiKey, saveGeminiModel, useGeminiConfig, useOnline } from '../geminiConfig';
+import {
+  activeModel,
+  AUTO_MODEL,
+  clearGeminiKey,
+  looksLikeGeminiKey,
+  saveGeminiKey,
+  saveGeminiModel,
+  saveModelCache,
+  useGeminiConfig,
+  useModelCache,
+  useOnline,
+} from '../geminiConfig';
 import { clearCartoKey, looksLikeCartoKey, saveCartoKey, useCartoKey } from '../mapConfig';
 import {
   backupFileName,
@@ -170,13 +178,17 @@ function GeminiSection() {
   const [visible, setVisible] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ status: ConnectionStatus; message: string } | null>(null);
+  const modelCache = useModelCache();
+  const current = activeModel(config.model, modelCache);
 
   const status: ConnectionStatus | 'untested' = !config.apiKey ? 'missing-key' : (result?.status ?? 'untested');
   const masked = config.apiKey ? `${config.apiKey.slice(0, 4)}••••${config.apiKey.slice(-4)}` : null;
 
   async function runTest() {
     setTesting(true);
-    setResult(await testGeminiConnection({ apiKey: config.apiKey ?? '', model: config.model, online }));
+    const test = await testGeminiConnection({ apiKey: config.apiKey ?? '', online });
+    if (test.models.length > 0) saveModelCache(test.models);
+    setResult(test);
     setTesting(false);
   }
 
@@ -248,22 +260,28 @@ function GeminiSection() {
               className="select"
               value={config.model}
               onChange={(e) => {
-                if (isGeminiModel(e.target.value)) saveGeminiModel(e.target.value);
+                saveGeminiModel(e.target.value);
                 setResult(null);
               }}
             >
-              {GEMINI_MODELS.map((model) => (
+              <option value={AUTO_MODEL}>Automatique (flash le plus récent)</option>
+              {(modelCache?.models ?? []).map((model) => (
                 <option key={model} value={model}>
-                  {GEMINI_MODEL_LABELS[model]}
+                  {model}
                 </option>
               ))}
+              {config.model !== AUTO_MODEL && !(modelCache?.models ?? []).includes(config.model) && <option value={config.model}>{config.model}</option>}
             </select>
           </label>
+          <p className="section-note num">
+            Modèle actif : {current ?? 'détecté au premier usage (ou « Tester la connexion »)'}
+            {modelCache ? ` · liste mise à jour le ${new Date(modelCache.at).toLocaleDateString('fr-FR')}` : ''}
+          </p>
           <button type="button" className="btn btn-ghost btn-block" onClick={() => void runTest()} disabled={testing || !config.apiKey}>
             <Wifi size={18} aria-hidden="true" />
             {testing ? 'Test en cours…' : 'Tester la connexion'}
           </button>
-          {result && result.status !== 'connected' && <p className="section-note error">{result.message}</p>}
+          {result && <p className={`section-note${result.status === 'connected' ? ' copilot-feedback' : ' error'}`}>{result.message}</p>}
         </div>
       </div>
       <p className="section-note">

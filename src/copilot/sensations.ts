@@ -36,7 +36,7 @@ const PAIN_WORDS = [
   'crampe', 'crampes', 'douleur', 'douleurs', 'douloureux', 'douloureuse', 'douloureuses', 'mal', 'brule', 'brulent',
   'brulait', 'brulaient', 'brulant', 'brulante', 'brulure', 'brulures', 'tirent', 'tiraient', 'lachent', 'courbature',
   'courbatures', 'tetanise', 'tetanises', 'congestion', 'congestionne', 'congestionnes', 'tire', 'tiraille',
-  'lache', 'lachait', 'sensible', 'raide', 'contracture',
+  'lache', 'lachait', 'sensible', 'sensibles', 'raide', 'raides', 'contracture', 'contractures',
 ];
 
 /** Difficulté → RPE estimé (la plus forte gagne). Expressions normalisées. */
@@ -105,11 +105,29 @@ export function isSensationClause(clause: string): boolean {
   return isPain(n) || estimateRpe(clause) !== null || (musclesIn(clause).length > 0 && /\b(?:senti|sens|ressenti|travaille|bosse)\b/.test(n));
 }
 
+/**
+ * Bilan explicite (V9.1) : une phrase qui commence par « ressenti », « bilan »,
+ * « sensations »… est toujours un bilan, même sans mot-clé d'effort, d'exercice ni chiffre.
+ * L'étiquette (« Ressenti sur la séance : ») est retirée ; « je me suis senti… » est gardé.
+ */
+const REVIEW_LABEL =
+  /^\s*(?:mon |ma |mes )?(?:ressentis?|bilan|sensations?|feedback|retour)\b(?:\s+(?:sur|de|du|pour|apr[eè]s)\s+(?:la |ma |cette |l['’]\s*)?(?:s[ée]ance|entra[iî]nement|course|journ[ée]e|sortie))?\s*[:,.\-–—]?\s*/i;
+const REVIEW_FEELING = /^\s*(?:je me suis (?:senti|sentie|sentis)|je me sens|je me sentais|j['’]ai senti|j['’]ai ressenti)\b/i;
+
+export function isExplicitReview(text: string): boolean {
+  return REVIEW_LABEL.test(text) || REVIEW_FEELING.test(text);
+}
+
+/** Texte du bilan explicite, sans l'étiquette d'en-tête. */
+export function reviewBody(text: string): string {
+  return text.replace(REVIEW_LABEL, '').trim();
+}
+
 /** Retire d'une phrase les clauses de sensation (pour l'analyse des séries). */
 export function stripSensationClauses(text: string): string {
-  return splitSensationClauses(text)
-    .filter((c) => !isSensationClause(c))
-    .join(', ');
+  const clauses = splitSensationClauses(isExplicitReview(text) ? reviewBody(text) : text);
+  // Bilan explicite : seules les clauses décrivant des séries restent à analyser.
+  return clauses.filter((c) => (isExplicitReview(text) ? SET_PATTERN.test(c) : !isSensationClause(c))).join(', ');
 }
 
 const capitalize = (s: string) => (s ? s[0]!.toLocaleUpperCase('fr-FR') + s.slice(1) : s);
@@ -124,7 +142,10 @@ const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, ma
  * estimé, muscles douloureux, notes techniques par exercice. `null` sans sensation.
  */
 export function parseSensations(text: string, exercises: readonly ExerciseInfo[]): SessionReview | null {
-  const clauses = splitSensationClauses(text).filter(isSensationClause);
+  const explicit = isExplicitReview(text);
+  const clauses = explicit
+    ? splitSensationClauses(reviewBody(text)).filter((c) => !SET_PATTERN.test(c))
+    : splitSensationClauses(text).filter(isSensationClause);
   if (clauses.length === 0) return null;
 
   const extraMuscles: MuscleGroup[] = [];

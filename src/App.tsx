@@ -133,6 +133,7 @@ export default function App() {
           setPastDraft(draft);
           selectTab('journal');
         }}
+        onOpenWorkout={() => selectTab('workout')}
       />
 
       <div className="scroll-edge" aria-hidden="true" />

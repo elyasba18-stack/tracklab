@@ -3,11 +3,23 @@ import { createPortal } from 'react-dom';
 import { Equal, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getWorkoutExerciseMuscles, setWorkoutExerciseMuscles } from '../db/database';
-import { MUSCLE_GROUPS, MUSCLE_LABELS, type MuscleGroup } from '../types/workout';
+import { MUSCLE_GROUPS, MUSCLE_LABELS } from '../types/workout';
+import {
+  MUSCLE_ROLE_LABELS,
+  MUSCLE_ROLE_WEIGHTS,
+  MUSCLE_ROLES,
+  musclesWithRole,
+  nextRole,
+  sameRoles,
+  type MuscleRole,
+  type MuscleRoles,
+} from '../utils/muscleRoles';
 
 /**
- * Réglage anatomique d'un exercice (V8.4) : muscles réellement sollicités sur cette
- * séance. « Appliquer à cette séance » met à jour la fatigue 72 h aussitôt ; l'option
+ * Réglage anatomique d'un exercice (V8.4, 3 niveaux en V9.1) : muscles réellement
+ * sollicités sur cette séance. Un toucher fait passer un muscle de « non sollicité » à
+ * stabilisateur (22 %), secondaire (50 %), principal (100 %), puis de nouveau non sollicité.
+ * « Appliquer à cette séance » met à jour la fatigue 72 h aussitôt ; l'option
  * « Mémoriser » en fait aussi le réglage par défaut de l'exercice (IndexedDB).
  */
 
@@ -20,6 +32,13 @@ export function MuscleButton({ exerciseName, onOpen }: { exerciseName: string; o
   );
 }
 
+const SECTION_LABELS: Readonly<Record<MuscleRole, string>> = {
+  primary: 'Principaux',
+  secondary: 'Secondaires',
+  tertiary: 'Stabilisateurs',
+};
+const percent = (role: MuscleRole) => `${Math.round(MUSCLE_ROLE_WEIGHTS[role] * 100)} %`;
+
 interface MuscleSheetProps {
   workoutId: string;
   exerciseId: string;
@@ -29,8 +48,7 @@ interface MuscleSheetProps {
 
 export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: MuscleSheetProps) {
   const data = useLiveQuery(() => getWorkoutExerciseMuscles(workoutId, exerciseId), [workoutId, exerciseId]);
-  const [primary, setPrimary] = useState<MuscleGroup | null>(null);
-  const [secondary, setSecondary] = useState<MuscleGroup[]>([]);
+  const [roles, setRoles] = useState<MuscleRoles>({});
   const [remember, setRemember] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,8 +56,7 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
 
   useEffect(() => {
     if (!data || loaded) return;
-    setPrimary(data.muscles[0] ?? null);
-    setSecondary(data.muscles.slice(1));
+    setRoles(data.roles);
     setLoaded(true);
   }, [data, loaded]);
 
@@ -52,16 +69,15 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const selection = primary ? [primary, ...secondary.filter((m) => m !== primary)] : secondary;
-  const isDefault = data ? selection.join() === data.defaults.join() : true;
+  const isDefault = data ? sameRoles(roles, data.defaultRoles) : true;
 
   async function apply() {
-    if (!primary) {
-      setError('Choisissez le muscle principal.');
+    if (!Object.values(roles).includes('primary')) {
+      setError('Choisissez au moins un muscle principal.');
       return;
     }
     try {
-      await setWorkoutExerciseMuscles(workoutId, exerciseId, selection, { remember });
+      await setWorkoutExerciseMuscles(workoutId, exerciseId, roles, { remember });
       onClose(remember ? `Muscles de « ${exerciseName} » appliqués et mémorisés.` : `Muscles de « ${exerciseName} » appliqués à cette séance.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Réglage non enregistré.');
@@ -85,43 +101,50 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
         </div>
 
         <div className="muscle-sheet-body">
-          <div className="section">
-            <span className="section-title">Muscle principal</span>
-            <div className="chip-grid" role="group" aria-label="Muscle principal">
-              {MUSCLE_GROUPS.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className="chip"
-                  aria-pressed={primary === m}
-                  onClick={() => {
-                    setPrimary(m);
-                    setSecondary((list) => list.filter((x) => x !== m));
-                    setError(null);
-                  }}
-                >
-                  {MUSCLE_LABELS[m]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <dl className="role-summary">
+            {MUSCLE_ROLES.map((role) => {
+              const muscles = musclesWithRole(roles, role);
+              return (
+                <div key={role} className={`role-summary-row role-summary-row--${role}`}>
+                  <dt>
+                    {SECTION_LABELS[role]} <span className="num">· {percent(role)}</span>
+                  </dt>
+                  <dd>{muscles.length ? muscles.map((m) => MUSCLE_LABELS[m]).join(', ') : '—'}</dd>
+                </div>
+              );
+            })}
+          </dl>
 
           <div className="section">
-            <span className="section-title">Muscles secondaires / ressentis</span>
-            <div className="chip-grid" role="group" aria-label="Muscles secondaires ou ressentis">
-              {MUSCLE_GROUPS.filter((m) => m !== primary).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className="chip chip--secondary"
-                  aria-pressed={secondary.includes(m)}
-                  onClick={() => setSecondary((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
-                >
-                  {MUSCLE_LABELS[m]}
-                </button>
-              ))}
+            <span className="section-title">Touchez un muscle pour changer son niveau</span>
+            <div className="chip-grid" role="group" aria-label="Muscles sollicités">
+              {MUSCLE_GROUPS.map((m) => {
+                const role = roles[m];
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    className="chip chip--role"
+                    data-role={role ?? 'none'}
+                    aria-label={`${MUSCLE_LABELS[m]} : ${role ? `${MUSCLE_ROLE_LABELS[role]} (${percent(role)})` : 'non sollicité'}. Toucher pour changer.`}
+                    onClick={() => {
+                      setError(null);
+                      setRoles((current) => {
+                        const next = { ...current };
+                        const value = nextRole(current[m]);
+                        if (value) next[m] = value;
+                        else delete next[m];
+                        return next;
+                      });
+                    }}
+                  >
+                    {MUSCLE_LABELS[m]}
+                    {role && <span className="chip-role num"> {percent(role)}</span>}
+                  </button>
+                );
+              })}
             </div>
-            <p className="section-note">Touchez un muscle pour l’ajouter ou le retirer. Principal = charge complète, secondaire = moitié, dans la fatigue 72 h.</p>
+            <p className="section-note">Non sollicité → stabilisateur (22 %) → secondaire (50 %) → principal (100 %) → non sollicité, dans la fatigue 72 h.</p>
           </div>
 
           <button type="button" role="switch" aria-checked={remember} className="circuit-toggle" onClick={() => setRemember((v) => !v)}>
@@ -130,14 +153,7 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
           </button>
 
           {data && !isDefault && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-block"
-              onClick={() => {
-                setPrimary(data.defaults[0] ?? null);
-                setSecondary(data.defaults.slice(1));
-              }}
-            >
+            <button type="button" className="btn btn-ghost btn-block" onClick={() => setRoles(data.defaultRoles)}>
               Revenir aux muscles par défaut
             </button>
           )}

@@ -1,0 +1,85 @@
+/**
+ * Hiérarchie musculaire à 3 niveaux (V9.1) : principal (100 %), secondaire (50 %),
+ * stabilisateur / préhension (22 %). Fonctions pures, testées.
+ */
+import { MUSCLE_GROUPS, type Exercise, type MuscleGroup } from '../types/workout';
+
+export const MUSCLE_ROLES = ['primary', 'secondary', 'tertiary'] as const;
+export type MuscleRole = (typeof MUSCLE_ROLES)[number];
+/** Rôle de chaque muscle sollicité ; un muscle absent n'est pas sollicité. */
+export type MuscleRoles = Partial<Record<MuscleGroup, MuscleRole>>;
+
+/** Pondération de la fatigue 72 h par rôle. */
+export const MUSCLE_ROLE_WEIGHTS: Readonly<Record<MuscleRole, number>> = { primary: 1, secondary: 0.5, tertiary: 0.22 };
+
+export const MUSCLE_ROLE_LABELS: Readonly<Record<MuscleRole, string>> = {
+  primary: 'Principal',
+  secondary: 'Secondaire',
+  tertiary: 'Stabilisateur',
+};
+
+const isMuscle = (v: unknown): v is MuscleGroup => typeof v === 'string' && (MUSCLE_GROUPS as readonly string[]).includes(v);
+const isRole = (v: unknown): v is MuscleRole => typeof v === 'string' && (MUSCLE_ROLES as readonly string[]).includes(v);
+
+/** Ancien format (liste) : le 1er muscle est principal, les suivants secondaires. */
+export function legacyRoles(muscles: readonly MuscleGroup[]): MuscleRoles {
+  const roles: MuscleRoles = {};
+  muscles.forEach((m, i) => {
+    if (!roles[m]) roles[m] = i === 0 ? 'primary' : 'secondary';
+  });
+  return roles;
+}
+
+/** Valide des rôles venant d'un import ou d'un ancien format ; `null` sans muscle valide. */
+export function normalizeRoles(value: unknown): MuscleRoles | null {
+  let roles: MuscleRoles = {};
+  if (Array.isArray(value)) roles = legacyRoles(value.filter(isMuscle));
+  else if (typeof value === 'object' && value !== null) {
+    for (const [muscle, role] of Object.entries(value)) if (isMuscle(muscle) && isRole(role)) roles[muscle] = role;
+  }
+  if (Object.keys(roles).length === 0) return null;
+  // Toujours au moins un principal : à défaut, le premier muscle du niveau le plus haut.
+  if (!Object.values(roles).includes('primary')) {
+    const promote = (Object.keys(roles) as MuscleGroup[]).sort((a, b) => rank(roles[a]) - rank(roles[b]))[0]!;
+    roles = { ...roles, [promote]: 'primary' };
+  }
+  return roles;
+}
+
+const rank = (role: MuscleRole | undefined) => (role ? MUSCLE_ROLES.indexOf(role) : 3);
+
+/** Rôles d'un exercice : rôles explicites (V9.1), sinon déduits de la liste. */
+export function rolesOf(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): MuscleRoles {
+  return (exercise.muscleRoles && normalizeRoles(exercise.muscleRoles)) || legacyRoles(exercise.muscles);
+}
+
+/** Liste ordonnée (principaux, secondaires, stabilisateurs) : le 1er reste le principal. */
+export function orderedMuscles(roles: MuscleRoles): MuscleGroup[] {
+  const muscles = Object.keys(roles) as MuscleGroup[];
+  return MUSCLE_ROLES.flatMap((role) => muscles.filter((m) => roles[m] === role));
+}
+
+export function musclesWithRole(roles: MuscleRoles, role: MuscleRole): MuscleGroup[] {
+  return orderedMuscles(roles).filter((m) => roles[m] === role);
+}
+
+/** Pondération de chaque muscle (fatigue 72 h, séries par muscle). */
+export function roleWeights(roles: MuscleRoles): Map<MuscleGroup, number> {
+  const weights = new Map<MuscleGroup, number>();
+  for (const muscle of orderedMuscles(roles)) weights.set(muscle, MUSCLE_ROLE_WEIGHTS[roles[muscle]!]);
+  return weights;
+}
+
+/** Toucher un muscle : non sollicité → stabilisateur → secondaire → principal → non sollicité. */
+export function nextRole(role: MuscleRole | undefined): MuscleRole | undefined {
+  if (!role) return 'tertiary';
+  if (role === 'tertiary') return 'secondary';
+  if (role === 'secondary') return 'primary';
+  return undefined;
+}
+
+export function sameRoles(a: MuscleRoles, b: MuscleRoles): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<MuscleGroup>;
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
+}

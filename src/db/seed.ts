@@ -1,3 +1,4 @@
+import { legacyRoles, orderedMuscles, type MuscleRoles } from '../utils/muscleRoles';
 import type {
   Exercise,
   ExerciseCategory,
@@ -33,6 +34,32 @@ export const DEFAULT_ENVIRONMENT_BY_CATEGORY: Readonly<Record<ExerciseCategory, 
 /** Exercices de la bibliothèque pratiqués dehors. */
 const OUTDOOR = new Set(['sprint', 'jump-rope', 'run']);
 
+/**
+ * Rôles explicites (V9.1) : principaux, secondaires, stabilisateurs / préhension (22 %).
+ * Les autres exercices : 1er muscle principal, suivants secondaires.
+ */
+const P = 'primary' as const;
+const S = 'secondary' as const;
+const T = 'tertiary' as const;
+const SEED_ROLES: Readonly<Record<string, MuscleRoles>> = {
+  'barbell-row': { lats: P, back_upper: S, biceps: S, shoulders: S, forearms: T },
+  'lat-pulldown': { lats: P, back_upper: S, biceps: S, forearms: T },
+  'seated-row': { back_upper: P, lats: S, biceps: S, shoulders: S, forearms: T },
+  'cable-row': { back_upper: P, lats: S, biceps: S, shoulders: S, forearms: T },
+  'pull-up': { lats: P, back_upper: S, biceps: S, forearms: T },
+  deadlift: { hamstrings: P, glutes: P, back_upper: S, quads: S, forearms: T },
+  'romanian-deadlift': { hamstrings: P, glutes: S, back_upper: S, forearms: T },
+  shrug: { back_upper: P, forearms: T },
+  'db-curl': { biceps: P, forearms: T },
+  'barbell-curl': { biceps: P, forearms: T },
+  'cable-curl': { biceps: P, forearms: T },
+  // Curl marteau : le long supinateur (avant-bras) travaille fortement, il reste secondaire.
+  'hammer-curl': { biceps: P, forearms: S },
+  'hanging-leg-raise': { abs: P, forearms: T },
+  rower: { back_upper: P, lats: S, quads: S, hamstrings: S, biceps: T, forearms: T },
+  'wrist-curl': { forearms: P },
+};
+
 function ex(
   slug: string,
   name: string,
@@ -41,11 +68,13 @@ function ex(
   trackingMode: TrackingMode = DEFAULT_MODE_BY_CATEGORY[category],
   tracksDistance = false,
 ): Exercise {
+  const muscleRoles = SEED_ROLES[slug] ?? legacyRoles(muscles);
   return {
     id: `seed-${slug}`,
     name,
     category,
-    muscles,
+    muscles: orderedMuscles(muscleRoles),
+    muscleRoles,
     trackingMode,
     tracksDistance,
     environment: OUTDOOR.has(slug) ? 'outdoor' : DEFAULT_ENVIRONMENT_BY_CATEGORY[category],

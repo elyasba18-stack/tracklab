@@ -11,6 +11,7 @@ import {
   getFinishedWorkouts,
   getSetsForWorkout,
   logPastWorkout,
+  saveTemplate,
   startWorkout,
   toDayKey,
   updateSet,
@@ -25,11 +26,11 @@ import {
   summarizeFatigueWarnings,
   type CopilotSuggestion,
 } from '../copilot/analyzer';
-import { NL_EXAMPLE } from '../copilot/nlParser';
 import { interpretCommand } from '../copilot/gemini-parser';
 import { countSets, hasReview, type InterpretResult, type ParsedWorkoutAction, type SessionReview } from '../copilot/actions';
 import { answerQuestion, type CopilotAnswer } from '../copilot/answers';
-import { useGeminiConfig, useOnline } from '../geminiConfig';
+import { planWorkout, type WorkoutPlan } from '../copilot/planner';
+import { activeModel, resolveGeminiModels, useGeminiConfig, useModelCache, useOnline } from '../geminiConfig';
 import { formatKg } from '../utils/metrics';
 
 /**
@@ -144,9 +145,11 @@ interface CopilotDockProps {
   tab: string;
   /** Ouvre le formulaire du Carnet pré-rempli avec une séance passée proposée. */
   onEditPastSession: (draft: PastWorkoutDraft) => void;
+  /** Affiche l'onglet Séance (séance sur mesure démarrée, V9.1). */
+  onOpenWorkout?: () => void;
 }
 
-export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps) {
+export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: CopilotDockProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const fabRef = useRef<HTMLButtonElement>(null);
@@ -188,6 +191,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
   const [noteToggles, setNoteToggles] = useState<Record<string, boolean>>({});
   const [noSessionChoice, setNoSessionChoice] = useState<'latest' | 'new'>('latest');
   const [answer, setAnswer] = useState<CopilotAnswer | null>(null);
+  const [plan, setPlan] = useState<WorkoutPlan | null>(null);
   const recent = useLiveQuery(async () => {
     const finished = await getFinishedWorkouts();
     const today = toDayKey(Date.now());
@@ -201,6 +205,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
     () => setFocusTick((n) => n + 1), // repli silencieux : saisie au clavier
   );
   const usesGemini = Boolean(gemini.apiKey) && online;
+  const modelCache = useModelCache();
 
   useEffect(() => setOpen(false), [tab]);
   // Fermeture : l'écoute s'arrête avec la barre.
@@ -249,7 +254,8 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
     if (!text.trim() || busy) return;
     setBusy(true);
     setFeedback(null);
-    const interpreted = await interpretCommand(text, { apiKey: gemini.apiKey, model: gemini.model, online, exercises: exercises ?? [] });
+    const models = await resolveGeminiModels({ apiKey: gemini.apiKey, online, preferred: gemini.model });
+    const interpreted = await interpretCommand(text, { apiKey: gemini.apiKey, models, online, exercises: exercises ?? [] });
     setResult(interpreted);
     setActions(interpreted.actions);
     const nextReview = hasReview(interpreted.review) ? interpreted.review : null;
@@ -259,6 +265,10 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
     setNoSessionChoice('latest');
     // Question : réponse calculée sur l'appareil, en lecture seule (aucun enregistrement).
     setAnswer(interpreted.question ? await answerQuestion(interpreted.question, copilotReadonlyAdapter) : null);
+    // Séance sur mesure : préparée sur l'appareil (fatigue 72 h, charges du Carnet), rien n'est écrit.
+    const nextPlan = interpreted.workoutRequest ? await planWorkout(interpreted.workoutRequest, copilotReadonlyAdapter) : null;
+    setPlan(nextPlan);
+    if (interpreted.workoutRequest && !nextPlan) setFeedback({ kind: 'error', text: 'Aucun exercice de la bibliothèque ne correspond à cette demande.' });
     if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
     setBusy(false);
   }
@@ -269,6 +279,53 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
     setReview(null);
     setReviewMuscles([]);
     setAnswer(null);
+    setPlan(null);
+  }
+
+  /** « Démarrer cette séance » : séries pré-remplies dans la séance en cours (ou une nouvelle). */
+  async function startPlan(current: WorkoutPlan) {
+    const active = await getActiveWorkout();
+    const target = active ?? (await startWorkout());
+    let count = 0;
+    for (const item of current.items) {
+      for (let i = 0; i < item.sets; i++) {
+        await addSet(target.id, item.exerciseId, { weightKg: item.weightKg ?? 0, addedWeightKg: item.addedWeightKg ?? 0, reps: item.repsMax });
+        count++;
+      }
+    }
+    setFeedback({
+      kind: 'ok',
+      text: `${active ? 'Ajouté à la séance en cours' : 'Séance démarrée'} : ${current.items.length} exercices, ${count} séries à valider.`,
+    });
+    reset();
+    setText('');
+    onOpenWorkout?.();
+  }
+
+  /** « Enregistrer dans mes modèles » : modèle personnel (Séance › Modèles). */
+  async function savePlan(current: WorkoutPlan) {
+    try {
+      const minutes = current.items.reduce((sum, i) => sum + i.sets * (45 + i.restSec), 0) / 60;
+      await saveTemplate({
+        name: current.name,
+        environment: current.environment,
+        estimatedMinutes: Math.max(10, Math.round(minutes / 5) * 5),
+        items: current.items.map((i) => ({
+          exerciseId: i.exerciseId,
+          sets: i.sets,
+          repsMin: i.repsMin,
+          repsMax: i.repsMax,
+          durationSec: null,
+          distanceMeters: null,
+          restSec: i.restSec,
+        })),
+      });
+      setFeedback({ kind: 'ok', text: `Modèle « ${current.name} » enregistré dans Séance › Modèles.` });
+      reset();
+      setText('');
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Modèle non enregistré.' });
+    }
   }
 
   /** Séance qui recevra le bilan : la séance du jour, sinon au choix (dernière séance ou nouvelle). */
@@ -398,7 +455,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
                   setText(e.target.value);
                   reset();
                 }}
-                placeholder={dictation.listening ? 'Je vous écoute…' : NL_EXAMPLE}
+                placeholder={dictation.listening ? 'Je vous écoute…' : 'Séries, ressenti ou question…'}
                 aria-label="Décrire des séries en langage naturel (dictée possible)"
                 enterKeyHint="send"
                 autoComplete="off"
@@ -423,7 +480,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
             </form>
           <div className="copilot-card-top">
             <p className="copilot-status">
-              {usesGemini ? `Gemini · ${gemini.model} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}
+              {usesGemini ? `Gemini · ${activeModel(gemini.model, modelCache) ?? 'détection du modèle'} · validation obligatoire` : online ? 'Analyse locale · clé non configurée' : 'Hors ligne · analyse locale'}
             </p>
             {busy && <p className="copilot-empty">{usesGemini ? 'Gemini analyse la phrase…' : 'Analyse…'}</p>}
             {answer && (
@@ -435,6 +492,48 @@ export function CopilotDock({ tucked, tab, onEditPastSession }: CopilotDockProps
                   ))}
                 </ul>
                 <p className="copilot-source">Réponse calculée sur l’appareil · lecture seule, rien n’est modifié</p>
+              </div>
+            )}
+            {plan && (
+              <div className="copilot-plan">
+                <p className="copilot-answer-title">{plan.name}</p>
+                <ol className="plan-items">
+                  {plan.items.map((item) => (
+                    <li key={item.exerciseId}>
+                      <span className="plan-item-name">{item.name}</span>
+                      <span className="plan-item-detail num">
+                        {item.sets} × {item.repsMin}–{item.repsMax}
+                        {' · '}
+                        {item.weightKg !== null
+                          ? `${formatKg(item.weightKg)} kg (dernier poids)`
+                          : item.addedWeightKg !== null
+                            ? item.addedWeightKg > 0
+                              ? `PDC +${formatKg(item.addedWeightKg)} kg`
+                              : 'poids du corps'
+                            : exerciseById.get(item.exerciseId)?.trackingMode === 'bodyweight'
+                              ? 'poids du corps'
+                              : 'charge à définir'}
+                      </span>
+                      {item.reason && <span className="plan-item-reason">{item.reason}</span>}
+                    </li>
+                  ))}
+                </ol>
+                {plan.notes.length > 0 && (
+                  <ul className="plan-notes">
+                    {plan.notes.map((n) => (
+                      <li key={n}>{n}</li>
+                    ))}
+                  </ul>
+                )}
+                <div className="copilot-actions">
+                  <button type="button" className="btn btn-primary btn-compact" onClick={() => void startPlan(plan)}>
+                    Démarrer cette séance
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-compact" onClick={() => void savePlan(plan)}>
+                    Enregistrer dans mes modèles
+                  </button>
+                </div>
+                <p className="copilot-source">Préparée sur l’appareil avec la fatigue 72 h et les charges du Carnet · rien n’est enregistré sans validation</p>
               </div>
             )}
             {result && (actions.length > 0 || review) && (

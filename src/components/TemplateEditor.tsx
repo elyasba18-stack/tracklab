@@ -96,7 +96,7 @@ export function TemplateEditor({ initial, exercises, defaultRestSec, onClose }: 
       <div className="sheet-body">
         <label className="section">
           <span className="section-title">Nom</span>
-          <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex. Haut du corps maison" maxLength={60} />
+          <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du modèle" maxLength={60} />
         </label>
 
         <div className="section">

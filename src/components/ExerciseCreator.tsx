@@ -67,7 +67,7 @@ export function ExerciseCreator({ initialName = '', onCreated, onCancel }: Exerc
     <div className="creator">
       <label className="section">
         <span className="section-title">Nom</span>
-        <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex. Fentes bulgares" maxLength={60} />
+        <input className="text-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom de l'exercice" maxLength={60} />
       </label>
 
       <div className="section">
