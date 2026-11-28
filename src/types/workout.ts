@@ -234,6 +234,8 @@ export interface AppSettings {
   lastBackupAt: number | null;
   /** Cycle d'entraînement suivi (V8), `null` si aucun. */
   cycle: TrainingCycle | null;
+  /** Lancer le repos dès qu'une série est cochée (V10.1, mode classique). */
+  autoRest: boolean;
 }
 
 export interface SettingsEntry {

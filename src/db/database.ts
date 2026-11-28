@@ -33,6 +33,7 @@ import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
+import { computePersonalRecords, type PersonalRecord, type RecordKind } from '../utils/progression';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -273,6 +274,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   keepScreenOn: true,
   lastBackupAt: null,
   cycle: null,
+  autoRest: true,
 });
 
 const newId = (): string => crypto.randomUUID();
@@ -298,6 +300,7 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
     lastBackupAt:
       typeof value?.lastBackupAt === 'number' && Number.isFinite(value.lastBackupAt) ? value.lastBackupAt : null,
     cycle: sanitizeCycle(value?.cycle),
+    autoRest: typeof value?.autoRest === 'boolean' ? value.autoRest : DEFAULT_SETTINGS.autoRest,
   };
 }
 
@@ -521,6 +524,58 @@ export async function setWorkoutExerciseMuscles(
     else next[exerciseId] = clean;
     await db.workouts.update(workoutId, { muscleOverrides: Object.keys(next).length ? next : undefined });
   });
+}
+
+// ───────────────────────── Charges de référence (V10.1) ─────────────────────────
+
+export interface ExerciseReference {
+  exerciseId: string;
+  /** Série la plus lourde de la dernière séance sur cet exercice, `null` : jamais fait. */
+  last: (Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> & { at: number }) | null;
+  /** Record principal de l'exercice selon sa modalité, `null` : aucune donnée. */
+  record: { kind: RecordKind; value: number; distanceMeters: number | null } | null;
+  /** Nombre de séances où l'exercice a été fait. */
+  sessions: number;
+}
+
+/** Record retenu pour l'affichage : charge (ou lest), sinon reps, chrono ou durée. */
+function headlineRecord(records: readonly PersonalRecord[], mode: TrackingMode): ExerciseReference['record'] {
+  const order: RecordKind[] =
+    mode === 'weighted' ? ['maxWeight', 'oneRepMax'] : mode === 'bodyweight' ? ['maxWeight', 'maxReps'] : ['bestTime', 'maxDuration'];
+  for (const kind of order) {
+    const r = records.find((x) => x.kind === kind && x.value > 0);
+    if (r) return { kind: r.kind, value: r.value, distanceMeters: r.distanceMeters };
+  }
+  return null;
+}
+
+/**
+ * Dernière charge et record de chaque exercice déjà fait (Anatomie, V10.1), en une lecture
+ * du Carnet : séances terminées, séries validées.
+ */
+export async function getExerciseReferences(): Promise<Map<string, ExerciseReference>> {
+  const [workouts, exercises, bodyweightKg] = await Promise.all([getFinishedWorkouts(), db.exercises.toArray(), getEffectiveBodyweight()]);
+  const startedAt = new Map(workouts.map((w) => [w.id, w.startedAt]));
+  const sets = (await getSetsForWorkouts(workouts.map((w) => w.id))).filter((s) => s.completed);
+  const byExercise = new Map<string, WorkoutSet[]>();
+  for (const s of sets) byExercise.set(s.exerciseId, [...(byExercise.get(s.exerciseId) ?? []), s]);
+  const modeOf = new Map(exercises.map((e) => [e.id, e.trackingMode]));
+  const result = new Map<string, ExerciseReference>();
+  for (const [exerciseId, list] of byExercise) {
+    const mode = modeOf.get(exerciseId) ?? 'weighted';
+    const lastAt = Math.max(...list.map((s) => startedAt.get(s.workoutId) ?? 0));
+    const lastSets = list.filter((s) => (startedAt.get(s.workoutId) ?? 0) === lastAt);
+    const top = [...lastSets].sort((a, b) =>
+      mode === 'timed' ? b.durationSec - a.durationSec : (mode === 'weighted' ? b.weightKg - a.weightKg : b.addedWeightKg - a.addedWeightKg) || b.reps - a.reps,
+    )[0]!;
+    result.set(exerciseId, {
+      exerciseId,
+      last: { weightKg: top.weightKg, addedWeightKg: top.addedWeightKg, reps: top.reps, durationSec: top.durationSec, distanceMeters: top.distanceMeters, at: lastAt },
+      record: headlineRecord(computePersonalRecords(list, mode, bodyweightKg), mode),
+      sessions: new Set(list.map((s) => s.workoutId)).size,
+    });
+  }
+  return result;
 }
 
 export interface DataStats {

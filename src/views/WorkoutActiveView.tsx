@@ -42,15 +42,12 @@ import {
   defaultSetValues,
   formatDistance,
   formatDuration,
-  formatKg,
   formatSetSummary,
   groupSetsByExercise,
-  tonnageByExercise,
-  totalVolume,
-  type VolumeContext,
 } from '../utils/metrics';
 import { markRecordSets, type RecordKind } from '../utils/progression';
 import { effectiveRestSec } from '../utils/cycle';
+import { decideAfterSet } from '../utils/restFlow';
 import type { ExercisePref } from '../types/workout';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
@@ -302,11 +299,14 @@ function ExerciseExtras({
   pref,
   restSec,
   circuit,
+  onStartRest,
 }: {
   exerciseId: string;
   pref: ExercisePref | undefined;
   restSec: number;
   circuit: boolean;
+  /** Repos manuel, présent quand le déclenchement automatique est coupé. */
+  onStartRest?: () => void;
 }) {
   const [note, setNote] = useState(pref?.note ?? '');
   const [restOpen, setRestOpen] = useState(false);
@@ -330,6 +330,11 @@ function ExerciseExtras({
           aria-label="Note technique de l'exercice, gardée pour les prochaines séances"
           enterKeyHint="done"
         />
+        {!circuit && onStartRest && (
+          <button type="button" className="icon-btn icon-btn--plain rest-play" onClick={onStartRest} aria-label={`Lancer le repos (${formatDuration(restSec)})`}>
+            <Play size={18} />
+          </button>
+        )}
         {!circuit && (
           <button
             type="button"
@@ -404,9 +409,10 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         exerciseById.get(exerciseId)?.trackingMode ?? 'weighted',
     [exerciseById],
   );
-  const volumeCtx: VolumeContext = useMemo(() => ({ modeOf, bodyweightKg }), [modeOf, bodyweightKg]);
   const groups = useMemo(() => groupSetsByExercise(sets), [sets]);
-  const tonnage = useMemo(() => tonnageByExercise(sets, volumeCtx), [sets, volumeCtx]);
+  const [focused, setFocused] = useState<string | null>(null);
+  // Hooks AVANT tout retour anticipé (règle des hooks) : feuille des muscles (V8.4).
+  const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
   const groupKey = groups.map((g) => g.exerciseId).join('|');
 
   const previous = useLiveQuery(async () => {
@@ -436,7 +442,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   if (workout === null) return <StartScreen defaultRestSec={settings.restSeconds} />;
 
   const workoutId = workout.id;
-  const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
   const itemFor = (exerciseId: string): TemplateItem | undefined =>
     template?.items.find((item) => item.exerciseId === exerciseId);
   // Repos : réglage de l'exercice > modèle > réglage global (V8).
@@ -468,11 +473,23 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     const completed = !set.completed;
     await updateSet(set.id, { ...patch, completed });
     if (!completed) return;
-    // Circuit : pas de repos entre deux exercices enchaînés, seulement en fin de tour.
-    if (!itemFor(set.exerciseId)?.circuit) startRestTimer(restFor(set.exerciseId));
+    // V10.1 : repos lancé dès la coche (classique, si activé) ; circuit : exercice suivant du tour,
+    // repos complet seulement à la fin du tour.
+    const next = decideAfterSet({ exerciseId: set.exerciseId, items: template?.items ?? null, restSec: restFor(set.exerciseId), autoRest: settings.autoRest });
+    if (next.restSec !== null) startRestTimer(next.restSec);
+    if (next.focusExerciseId) focusExercise(next.focusExerciseId);
     // Retour haptique : bref à la validation, double si la série bat un record.
     const marks = markRecordSets(await getCompletedSetsForExercise(set.exerciseId), modeOf(set.exerciseId), bodyweightKg);
     haptic(settings.vibration, marks.has(set.id) ? [12, 60, 12] : 10);
+  }
+
+  /** Amène à l'écran l'exercice suivant du circuit (s'il reste des séries) et le met en évidence. */
+  function focusExercise(exerciseId: string) {
+    const target = document.getElementById(`exercise-${exerciseId}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+    setFocused(exerciseId);
+    window.setTimeout(() => setFocused((current) => (current === exerciseId ? null : current)), 1600);
   }
 
   async function handleFinish() {
@@ -511,20 +528,30 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
             </button>
           </div>
         )}
-        <span className="session-clock num">{formatDuration(elapsedSec)}</span>
+        {/* V10.1 : indicateurs utiles en séance (plus de tonnage cumulé). */}
         <div className="stats">
-          <div>
-            <div className="stat-value num">{formatKg(totalVolume(sets, volumeCtx))} kg</div>
-            <div className="stat-label">Volume total</div>
-          </div>
           <div>
             <div className="stat-value num">
               {completedSetCount(sets)}
-              <span className="muted"> / {sets.length}</span>
+              <span className="muted"> / {sets.length} séries</span>
             </div>
             <div className="stat-label">Séries validées</div>
           </div>
+          <div>
+            <div className="stat-value num">{formatDuration(elapsedSec)}</div>
+            <div className="stat-label">Durée</div>
+          </div>
         </div>
+        <span
+          className="session-progress"
+          role="progressbar"
+          aria-label="Progression de la séance"
+          aria-valuemin={0}
+          aria-valuemax={sets.length}
+          aria-valuenow={completedSetCount(sets)}
+        >
+          <span style={{ transform: `scaleX(${sets.length ? completedSetCount(sets) / sets.length : 0})` }} />
+        </span>
         <button
           type="button"
           role="switch"
@@ -546,15 +573,13 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         const exercise = exerciseById.get(group.exerciseId);
         const mode = modeOf(group.exerciseId);
         const prev = previous?.get(group.exerciseId) ?? [];
-        const exTonnage = tonnage.get(group.exerciseId) ?? 0;
         const item = itemFor(group.exerciseId);
         const nextId = group.sets.find((s) => !s.completed)?.id;
         return (
-          <article key={group.exerciseId} className="panel">
+          <article key={group.exerciseId} id={`exercise-${group.exerciseId}`} className={`panel${focused === group.exerciseId ? ' exercise-card--focus' : ''}`}>
             <header className="exercise-head">
               <h2 className="exercise-name">{exercise?.name ?? 'Exercice inconnu'}</h2>
               <span className="exercise-head-end">
-                {exTonnage > 0 && <span className="muted num">{formatKg(exTonnage)} kg</span>}
                 {exercise && <MuscleButton exerciseName={exercise.name} onOpen={() => setMuscleSheet({ exerciseId: exercise.id, name: exercise.name })} />}
               </span>
             </header>
@@ -564,6 +589,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               pref={prefs?.get(group.exerciseId)}
               restSec={restFor(group.exerciseId)}
               circuit={Boolean(item?.circuit)}
+              onStartRest={settings.autoRest ? undefined : () => startRestTimer(restFor(group.exerciseId))}
             />
             <p className="exercise-prev num">
               {prev.length > 0

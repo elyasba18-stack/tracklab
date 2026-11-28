@@ -553,6 +553,15 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
           </div>
           <ul className="list list--bordered">
             <li>
+              <button type="button" role="switch" aria-checked={settings.autoRest} className="list-row" onClick={() => update({ autoRest: !settings.autoRest })}>
+                <span className="list-row-main">
+                  <span className="list-row-title">Déclenchement auto du repos</span>
+                  <span className="list-row-sub">Le repos démarre dès qu’une série est cochée (circuits : en fin de tour)</span>
+                </span>
+                <span className="switch" aria-hidden="true" />
+              </button>
+            </li>
+            <li>
               <button type="button" role="switch" aria-checked={settings.vibration} className="list-row" onClick={() => update({ vibration: !settings.vibration })}>
                 <span className="list-row-main">
                   <span className="list-row-title">Vibration</span>

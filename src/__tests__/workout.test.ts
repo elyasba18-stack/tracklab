@@ -68,6 +68,9 @@ import { FAST_THINKING } from '../copilot/gemini-parser';
 import { addExchange, clearConversation, CONVERSATION_IDLE_MS, exchangeCount, getConversation, MAX_MESSAGES } from '../copilot/conversation';
 import { buildCompactContext } from '../copilot/context';
 import { refineWorkoutRequest } from '../copilot/workoutRequest';
+import { DEFAULT_SETTINGS, getExerciseReferences } from '../db/database';
+import { decideAfterSet } from '../utils/restFlow';
+import { lastLoadText, recordText } from '../views/AnatomyView';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import {
@@ -304,7 +307,7 @@ describe('persistance IndexedDB', () => {
   it('enregistre les réglages en bornant les valeurs', async () => {
     expect((await getSettings()).restSeconds).toBe(90);
     await saveSettings({ restSeconds: 5000, vibration: false, sound: true });
-    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null });
+    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true });
   });
 });
 
@@ -331,7 +334,7 @@ describe('export / import JSON', () => {
     expect(sortById(restored.exercises)).toEqual(sortById(exported.exercises));
     expect(sortById(restored.workouts)).toEqual(sortById(exported.workouts));
     expect(sortById(restored.sets)).toEqual(sortById(exported.sets));
-    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null });
+    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true });
   });
 
   it('le mode « replace » efface les données absentes du fichier', async () => {
@@ -2657,5 +2660,109 @@ describe('copilote V10 : réflexion minimale et mémoire de discussion', () => {
       expect(code, file).not.toMatch(/par exemple « /);
       expect(code, file).not.toMatch(/crampes aux avant-bras|curl marteau\. »|banc cran/i);
     }
+  });
+});
+
+// ───────────────────────────── V10.1 : séance, repos automatique, charges de référence ─────────────────────────────
+
+describe('séance et Anatomie (v10.1)', () => {
+  const draftSet = (o: Partial<{ weightKg: number; reps: number; addedWeightKg: number; durationSec: number; distanceMeters: number | null }>) => ({
+    weightKg: 0,
+    addedWeightKg: 0,
+    reps: 0,
+    durationSec: 0,
+    distanceMeters: null,
+    rpe: null,
+    ...o,
+  });
+
+  it('retrouve les exercices d’un muscle avec leur dernière charge et leur PR', async () => {
+    await syncSeedExercises();
+    await logPastWorkout({
+      startedAt: new Date(2026, 10, 10, 18).getTime(),
+      title: null,
+      templateId: null,
+      entries: [{ exerciseId: 'seed-barbell-row', sets: [draftSet({ weightKg: 75, reps: 5 }), draftSet({ weightKg: 60, reps: 10 })] }],
+    });
+    await logPastWorkout({
+      startedAt: new Date(2026, 10, 20, 18).getTime(),
+      title: null,
+      templateId: null,
+      entries: [
+        { exerciseId: 'seed-barbell-row', sets: [draftSet({ weightKg: 65, reps: 10 }), draftSet({ weightKg: 70, reps: 10 })] },
+        { exerciseId: 'seed-pull-up', sets: [draftSet({ addedWeightKg: 10, reps: 6 }), draftSet({ reps: 10 })] },
+      ],
+    });
+    const refs = await getExerciseReferences();
+    const exercises = await db.exercises.toArray();
+    const byId = new Map(exercises.map((e) => [e.id, e]));
+    const row = refs.get('seed-barbell-row')!;
+    expect(row.last).toMatchObject({ weightKg: 70, reps: 10, at: new Date(2026, 10, 20, 18).getTime() });
+    expect(row.record).toMatchObject({ kind: 'maxWeight', value: 75 });
+    expect(row.sessions).toBe(2);
+    expect(lastLoadText(row, byId.get('seed-barbell-row')!)).toBe('70 kg × 10');
+    expect(recordText(row, byId.get('seed-barbell-row')!)).toBe('75 kg');
+    const pullUp = refs.get('seed-pull-up')!;
+    expect(lastLoadText(pullUp, byId.get('seed-pull-up')!)).toBe('PDC +10 kg × 6');
+    expect(recordText(pullUp, byId.get('seed-pull-up')!)).toBe('lest +10 kg');
+    // Exercice jamais fait : aucune donnée.
+    expect(refs.get('seed-lat-pulldown')).toBeUndefined();
+    expect(lastLoadText(undefined, byId.get('seed-lat-pulldown')!)).toBeNull();
+    // Association au muscle : avant-bras en stabilisateur sur le rowing, dorsaux en principal.
+    expect(rolesOf(byId.get('seed-barbell-row')!).forearms).toBe('tertiary');
+    expect(rolesOf(byId.get('seed-barbell-row')!).lats).toBe('primary');
+    const view = (await import('../views/AnatomyView.tsx?raw')).default as string;
+    expect(view).toContain("'Aucune donnée'");
+    expect(view).toContain('PR : {record}');
+    expect(view).toContain('Rechercher un exercice ou un muscle');
+  });
+
+  it('mode classique : la coche lance le repos tout de suite (si activé)', () => {
+    expect(decideAfterSet({ exerciseId: 'a', items: null, restSec: 90, autoRest: true })).toEqual({ restSec: 90, focusExerciseId: null, endOfRound: false });
+    expect(decideAfterSet({ exerciseId: 'a', items: null, restSec: 90, autoRest: false })).toEqual({ restSec: null, focusExerciseId: null, endOfRound: false });
+    const items = [{ exerciseId: 'a' }, { exerciseId: 'b' }];
+    expect(decideAfterSet({ exerciseId: 'b', items, restSec: 120, autoRest: true }).restSec).toBe(120);
+  });
+
+  it('mode circuit : exercice suivant sans repos, repos complet seulement en fin de tour', () => {
+    const items = [{ exerciseId: 'warm' }, { exerciseId: 'a', circuit: true }, { exerciseId: 'b', circuit: true }, { exerciseId: 'c' }, { exerciseId: 'after' }];
+    expect(decideAfterSet({ exerciseId: 'a', items, restSec: 75, autoRest: true })).toEqual({ restSec: null, focusExerciseId: 'b', endOfRound: false });
+    expect(decideAfterSet({ exerciseId: 'b', items, restSec: 75, autoRest: true })).toEqual({ restSec: null, focusExerciseId: 'c', endOfRound: false });
+    // Dernier exercice du circuit : repos complet et retour au premier exercice du tour.
+    expect(decideAfterSet({ exerciseId: 'c', items, restSec: 90, autoRest: true })).toEqual({ restSec: 90, focusExerciseId: 'a', endOfRound: true });
+    // Même sans déclenchement auto, la fin de tour lance le repos du circuit.
+    expect(decideAfterSet({ exerciseId: 'c', items, restSec: 90, autoRest: false }).restSec).toBe(90);
+    // Hors circuit, le réglage s'applique.
+    expect(decideAfterSet({ exerciseId: 'after', items, restSec: 60, autoRest: false }).restSec).toBeNull();
+  });
+
+  it('active le déclenchement auto du repos par défaut, réglable dans Réglages', async () => {
+    expect(DEFAULT_SETTINGS.autoRest).toBe(true);
+    await saveSettings({ ...(await getSettings()), autoRest: false });
+    expect((await getSettings()).autoRest).toBe(false);
+    const view = (await import('../views/SettingsView.tsx?raw')).default as string;
+    const training = view.slice(view.indexOf("{tab === 'training' && ("), view.indexOf("{tab === 'system' && ("));
+    expect(training).toContain('Déclenchement auto du repos');
+  });
+
+  it('séance : séries validées et durée à la place du tonnage ; minuteur avec ±15 s et Passer', async () => {
+    const session = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
+    expect(session).not.toMatch(/Volume total|totalVolume|tonnageByExercise/);
+    expect(session).toContain('séries</span>');
+    expect(session).toContain('<div className="stat-label">Durée</div>');
+    expect(session).toMatch(/decideAfterSet\(\{ exerciseId: set\.exerciseId/);
+    const timer = (await import('../components/RestTimer.tsx?raw')).default as string;
+    expect(timer).toContain('Passer');
+    expect(timer).toContain('adjust(15)');
+    expect(timer).toContain('adjust(-15)');
+    expect(timer).toContain('navigator.vibrate(REST_DONE_VIBRATION)');
+    expect(timer).toMatch(/endsAt: Date\.now\(\) \+ seconds \* 1000/); // exact même écran verrouillé
+  });
+
+  it('règle des hooks : aucun hook après un retour anticipé dans la séance (régression v8.4)', async () => {
+    const session = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
+    const body = session.slice(session.indexOf('export function WorkoutActiveView'));
+    const afterReturns = body.slice(body.indexOf('if (workout === undefined) return'));
+    expect(afterReturns).not.toMatch(/use(State|Memo|Effect|LiveQuery|Ref|Callback)\(/);
   });
 });

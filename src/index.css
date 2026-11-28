@@ -3445,3 +3445,101 @@ button.list-row:active {
 .gps-prefs {
   margin-top: 8px;
 }
+
+/* ───────────── V10.1 : séance (progression, focus circuit) et minuteur ───────────── */
+.session-progress {
+  display: block;
+  height: 3px;
+  margin-top: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.session-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--green);
+  transform-origin: left center;
+  transition: transform var(--dur) var(--ease);
+}
+
+.exercise-card--focus {
+  box-shadow: 0 0 0 2px var(--accent);
+  transition: box-shadow 150ms var(--ease);
+}
+
+.rest-timer.glass {
+  border-radius: var(--radius-pill);
+  border-color: rgba(255, 149, 0, 0.45);
+}
+
+.rest-timer.glass.rest-timer--done {
+  border-color: rgba(52, 199, 89, 0.55);
+}
+
+.rest-skip {
+  min-height: var(--touch);
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+}
+
+.rest-play {
+  color: var(--orange);
+}
+
+/* ───────────── V10.1 : Anatomie, charges de référence ───────────── */
+.ref-group {
+  padding: 0 0 4px;
+}
+
+.ref-group-title {
+  padding: 10px var(--gutter) 4px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.ref-row {
+  gap: 10px;
+}
+
+.ref-pr {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--green);
+}
+
+.anatomy-search,
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch);
+  padding: 0 4px 0 14px;
+  margin-bottom: 8px;
+  border: var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch);
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.search-field input:focus {
+  outline: none;
+}

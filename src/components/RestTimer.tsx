@@ -11,6 +11,8 @@ import { formatDuration } from '../utils/metrics';
 const STORAGE_KEY = 'tracklab.rest';
 const CHANGE_EVENT = 'tracklab:rest-change';
 const DONE_DISPLAY_MS = 4000;
+/** Vibration courte à 00:00 (V10.1). */
+export const REST_DONE_VIBRATION = 120;
 
 interface RestState {
   endsAt: number;
@@ -32,12 +34,13 @@ function primeAudio(): void {
 function beep(): void {
   if (!audioCtx) return;
   const start = audioCtx.currentTime;
-  for (const offset of [0, 0.22, 0.44]) {
+  // Bip discret (V10.1) : deux notes brèves et douces.
+  for (const offset of [0, 0.18]) {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.frequency.value = 880;
     gain.gain.setValueAtTime(0.0001, start + offset);
-    gain.gain.exponentialRampToValueAtTime(0.35, start + offset + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.18, start + offset + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.16);
     osc.connect(gain).connect(audioCtx.destination);
     osc.start(start + offset);
@@ -118,7 +121,7 @@ export function RestTimer({ vibration, sound }: RestTimerProps) {
       alertedFor.current = endsAt;
       // Pas d'alerte si l'échéance est passée depuis longtemps (ex. rechargement tardif).
       if (Date.now() - endsAt < DONE_DISPLAY_MS) {
-        if (vibration && 'vibrate' in navigator) navigator.vibrate([200, 100, 200]);
+        if (vibration && 'vibrate' in navigator) navigator.vibrate(REST_DONE_VIBRATION);
         if (sound) beep();
       }
     }
@@ -137,7 +140,7 @@ export function RestTimer({ vibration, sound }: RestTimerProps) {
   const progress = done ? 0 : Math.min(1, remainingMs / (state.total * 1000));
 
   return (
-    <aside className={`rest-timer${done ? ' rest-timer--done' : ''}`} aria-live="polite">
+    <aside className={`rest-timer glass${done ? ' rest-timer--done' : ''}`} aria-live="polite">
       <div className="rest-main">
         <span className="rest-label">{done ? 'Repos terminé' : 'Repos'}</span>
         <span className="rest-time num">{done ? 'Go' : formatDuration(Math.ceil(remainingMs / 1000))}</span>
@@ -152,9 +155,15 @@ export function RestTimer({ vibration, sound }: RestTimerProps) {
           </button>
         </>
       )}
-      <button type="button" className="icon-btn icon-btn--plain" onClick={stopRestTimer} aria-label="Arrêter le minuteur">
-        <X size={22} />
-      </button>
+      {done ? (
+        <button type="button" className="icon-btn icon-btn--plain" onClick={stopRestTimer} aria-label="Fermer le minuteur">
+          <X size={22} />
+        </button>
+      ) : (
+        <button type="button" className="btn btn-primary btn-compact rest-skip" onClick={stopRestTimer} aria-label="Passer le repos">
+          Passer
+        </button>
+      )}
       <span className="rest-progress" style={{ transform: `scaleX(${progress})` }} />
     </aside>
   );

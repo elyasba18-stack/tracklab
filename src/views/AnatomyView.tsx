@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { X } from 'lucide-react';
-import { getExercises } from '../db/database';
-import { CATEGORY_LABELS, MUSCLE_LABELS, type MuscleGroup } from '../types/workout';
-import { FATIGUE_STATUS_LABELS, exercisesForMuscle, fatigueColor } from '../utils/muscleFatigue';
+import { Search, X } from 'lucide-react';
+import { getExerciseReferences, getExercises, type ExerciseReference } from '../db/database';
+import { MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
+import { FATIGUE_STATUS_LABELS, fatigueColor } from '../utils/muscleFatigue';
+import { MUSCLE_ROLE_LABELS, MUSCLE_ROLES, rolesOf, type MuscleRole } from '../utils/muscleRoles';
+import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { FatigueLegend, MuscleList, MuscleMapSVG, useMuscleFatigue } from '../components/MuscleMapSVG';
 
 const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
@@ -13,17 +15,89 @@ const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
   hour: '2-digit',
   minute: '2-digit',
 });
+const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
+const normalize = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+
+/** « Dernière : 70 kg × 10 » (série la plus lourde de la dernière séance). */
+export function lastLoadText(ref: ExerciseReference | undefined, exercise: Exercise): string | null {
+  return ref?.last ? formatSetSummary(ref.last, exercise.trackingMode) : null;
+}
+
+/** « PR : 75 kg » selon la modalité (charge, lest, reps, chrono, durée). */
+export function recordText(ref: ExerciseReference | undefined, exercise: Exercise): string | null {
+  const r = ref?.record;
+  if (!r) return null;
+  switch (r.kind) {
+    case 'maxWeight':
+      return exercise.trackingMode === 'bodyweight' ? `lest +${formatKg(r.value)} kg` : `${formatKg(r.value)} kg`;
+    case 'oneRepMax':
+      return `${formatKg(Math.round(r.value * 10) / 10)} kg (1RM est.)`;
+    case 'maxReps':
+      return `${r.value} reps`;
+    case 'bestTime':
+      return `${formatChrono(r.value)}${r.distanceMeters ? ` sur ${formatDistance(r.distanceMeters)}` : ''}`;
+    case 'maxDuration':
+      return formatDuration(r.value);
+    default:
+      return null;
+  }
+}
+
+function ExerciseRefRow({ exercise, reference, role }: { exercise: Exercise; reference: ExerciseReference | undefined; role?: MuscleRole }) {
+  const last = lastLoadText(reference, exercise);
+  const record = recordText(reference, exercise);
+  return (
+    <li className="list-row list-row--static ref-row">
+      <span className="list-row-main">
+        <span className="list-row-title">{exercise.name}</span>
+        <span className="list-row-sub num">
+          {role ? `${MUSCLE_ROLE_LABELS[role]} · ` : ''}
+          {last ? `Dernière : ${last}${reference?.last ? ` (${shortDate.format(reference.last.at)})` : ''}` : 'Aucune donnée'}
+        </span>
+      </span>
+      {record && <span className="ref-pr num">PR : {record}</span>}
+    </li>
+  );
+}
 
 export function AnatomyView() {
   const [selected, setSelected] = useState<MuscleGroup | null>(null);
+  const [query, setQuery] = useState('');
   const fatigue = useMuscleFatigue();
   const exercises = useLiveQuery(getExercises, []);
+  const references = useLiveQuery(getExerciseReferences, []);
 
   const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
-  const matching = useMemo(
-    () => (selected && exercises ? exercisesForMuscle(exercises, selected) : []),
-    [exercises, selected],
-  );
+  // Exercices du muscle choisi, par rôle (principal, secondaire, stabilisateur), puis par nom.
+  const byRole = useMemo(() => {
+    const groups: Record<MuscleRole, Exercise[]> = { primary: [], secondary: [], tertiary: [] };
+    if (!selected || !exercises) return groups;
+    for (const e of exercises) {
+      const role = rolesOf(e)[selected];
+      if (role) groups[role].push(e);
+    }
+    for (const role of MUSCLE_ROLES) groups[role].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    return groups;
+  }, [exercises, selected]);
+  const matchingCount = MUSCLE_ROLES.reduce((n, r) => n + byRole[r].length, 0);
+
+  // Charges de référence : recherche par nom d'exercice ou de muscle ; sans recherche, les exercices déjà faits.
+  const searchResults = useMemo(() => {
+    if (!exercises) return [];
+    const q = normalize(query.trim());
+    const list = exercises.filter((e) => {
+      if (!q) return references?.has(e.id);
+      const muscleNames = e.muscles.map((m) => normalize(MUSCLE_LABELS[m])).join(' ');
+      return normalize(e.name).includes(q) || muscleNames.includes(q);
+    });
+    return list.sort(
+      (a, b) => (references?.get(b.id)?.last?.at ?? 0) - (references?.get(a.id)?.last?.at ?? 0) || a.name.localeCompare(b.name, 'fr'),
+    );
+  }, [exercises, references, query]);
 
   const entry = selected ? fatigue?.[selected] : undefined;
   const toggle = (m: MuscleGroup) => setSelected((current) => (current === m ? null : m));
@@ -59,38 +133,63 @@ export function AnatomyView() {
           <p className="muscle-card-last">
             {entry?.lastWorkedAt
               ? `Dernière sollicitation : ${dateFormatter.format(entry.lastWorkedAt)}${
-                  entry.lastExerciseId && exerciseById.get(entry.lastExerciseId)
-                    ? ` · ${exerciseById.get(entry.lastExerciseId)?.name}`
-                    : ''
+                  entry.lastExerciseId && exerciseById.get(entry.lastExerciseId) ? ` · ${exerciseById.get(entry.lastExerciseId)?.name}` : ''
                 }`
               : 'Aucune séance ces 7 derniers jours.'}
           </p>
 
           <h3 className="section-title muscle-card-subtitle">
-            Exercices <span className="num">({matching.length})</span>
+            Exercices <span className="num">({matchingCount})</span>
           </h3>
-          <ul className="list list--bordered">
-            {matching.map((e) => (
-              <li key={e.id} className="list-row list-row--static">
-                <span className="list-row-main">
-                  <span className="list-row-title">{e.name}</span>
-                  <span className="list-row-sub">
-                    {e.muscles[0] === selected ? 'Principal' : 'Secondaire'} · {CATEGORY_LABELS[e.category]}
-                  </span>
-                </span>
-              </li>
-            ))}
-            {matching.length === 0 && <li className="list-empty muted">Aucun exercice associé.</li>}
-          </ul>
+          {matchingCount === 0 && <p className="list-empty muted">Aucun exercice associé.</p>}
+          {MUSCLE_ROLES.filter((role) => byRole[role].length > 0).map((role) => (
+            <div key={role} className="ref-group">
+              <p className="ref-group-title">
+                {role === 'primary' ? 'Principal' : role === 'secondary' ? 'Secondaire' : 'Stabilisateur'}
+                <span className="num"> · {byRole[role].length}</span>
+              </p>
+              <ul className="list list--bordered">
+                {byRole[role].map((e) => (
+                  <ExerciseRefRow key={e.id} exercise={e} reference={references?.get(e.id)} />
+                ))}
+              </ul>
+            </div>
+          ))}
         </article>
       )}
 
       <div className="section">
+        <h2 className="section-title">Charges de référence</h2>
+        <label className="search-field">
+          <Search size={18} aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Rechercher un exercice ou un muscle"
+            aria-label="Rechercher un exercice ou un muscle"
+            enterKeyHint="search"
+          />
+          {query && (
+            <button type="button" className="icon-btn icon-btn--plain" onClick={() => setQuery('')} aria-label="Effacer la recherche">
+              <X size={18} />
+            </button>
+          )}
+        </label>
+        <ul className="panel list">
+          {searchResults.slice(0, 40).map((e) => (
+            <ExerciseRefRow key={e.id} exercise={e} reference={references?.get(e.id)} />
+          ))}
+          {searchResults.length === 0 && (
+            <li className="list-empty muted">{query ? 'Aucun exercice trouvé.' : 'Vos dernières charges et records apparaîtront ici après vos premières séances.'}</li>
+          )}
+        </ul>
+      </div>
+
+      <div className="section">
         <h2 className="section-title">Tous les muscles</h2>
         <MuscleList fatigue={fatigue} selected={selected} onSelect={toggle} />
-        <p className="section-note">
-          Calcul local : volume des séries validées sur 7 jours, récupération progressive sur 72 h.
-        </p>
+        <p className="section-note">Calcul local : volume des séries validées sur 7 jours, récupération progressive sur 72 h.</p>
       </div>
     </section>
   );
