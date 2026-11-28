@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initPwa } from './pwa';
 import App from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
 // Service Worker (Workbox, generateSW) : précache de l'app shell pour le mode hors ligne.
@@ -16,6 +17,9 @@ if (!root) throw new Error('Élément #root introuvable.');
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {/* Dernier filet (V10.1.1) : même une erreur hors des écrans affiche la fiche de récupération. */}
+    <ErrorBoundary label="application">
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

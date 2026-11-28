@@ -2,19 +2,22 @@ import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } 
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Activity, BookOpen, Dumbbell, Map as MapIcon, Settings as SettingsIcon, TrendingUp, X, type LucideIcon } from 'lucide-react';
 import type { PastWorkoutDraft } from './types/workout';
-import { DEFAULT_SETTINGS, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
+import { DEFAULT_SETTINGS, discardStaleEmptyWorkout, syncSeedExercises, syncSeedTemplates, getActiveWorkout, getSettings } from './db/database';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { RestTimer } from './components/RestTimer';
 import { CopilotDock } from './components/CopilotDock';
 import { UpdatePill } from './components/UpdatePill';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
-import { AnatomyView } from './views/AnatomyView';
-import { ProgressionView } from './views/ProgressionView';
-import { SettingsView } from './views/SettingsView';
 import { useRun } from './runTracker';
 
 // Parcours + Leaflet chargés à la demande (chunk séparé, précaché pour le hors-ligne).
 const RouteView = lazy(() => import('./views/RouteView').then((m) => ({ default: m.RouteView })));
+// V10.1.1 : écrans secondaires chargés à la demande (bundle principal < 500 Ko, tous précachés).
+const AnatomyView = lazy(() => import('./views/AnatomyView').then((m) => ({ default: m.AnatomyView })));
+const ProgressionView = lazy(() => import('./views/ProgressionView').then((m) => ({ default: m.ProgressionView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
+const loading = (label: string) => <section className="view" aria-busy="true" aria-label={`Chargement : ${label}`} />;
 
 /** Onglets de la pilule (V8). Réglages vit à part, en haut à gauche. */
 type Tab = 'workout' | 'route' | 'anatomy' | 'progression' | 'journal';
@@ -76,6 +79,7 @@ export default function App() {
 
   useEffect(() => {
     void syncSeedExercises().then(() => syncSeedTemplates());
+    void discardStaleEmptyWorkout().catch(() => false);
   }, []);
 
   const selectTab = (next: Tab) => {
@@ -98,22 +102,41 @@ export default function App() {
   return (
     <div className={`app${minimized ? ' app--nav-minimized' : ''}`}>
       <main className="app-main">
+        {/* V10.1.1 : chaque écran est isolé ; une erreur n'affiche qu'une fiche de récupération. */}
+        <ErrorBoundary label={screen} resetKey={screen}>
         {show('workout') && <WorkoutActiveView settings={settings} />}
         {show('route') && (
           <Suspense fallback={<section className="view" aria-busy="true" aria-label="Chargement du Parcours" />}>
             <RouteView />
           </Suspense>
         )}
-        {show('anatomy') && <AnatomyView />}
-        {show('progression') && <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />}
+        {show('anatomy') && (
+          <Suspense fallback={loading('Anatomie')}>
+            <AnatomyView />
+          </Suspense>
+        )}
+        {show('progression') && (
+          <Suspense fallback={loading('Progression')}>
+            <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />
+          </Suspense>
+        )}
         {show('journal') && (
           <HistoryView onStartWorkout={() => selectTab('workout')} pastDraft={pastDraft} onPastDraftConsumed={clearPastDraft} />
         )}
-        {inSettings && <SettingsView settings={settings} />}
+        {inSettings && (
+          <Suspense fallback={loading('Réglages')}>
+            <SettingsView settings={settings} />
+          </Suspense>
+        )}
+        </ErrorBoundary>
       </main>
 
-      <RestTimer vibration={settings.vibration} sound={settings.sound} />
-      <UpdatePill />
+      <ErrorBoundary label="minuteur" silent>
+        <RestTimer vibration={settings.vibration} sound={settings.sound} />
+      </ErrorBoundary>
+      <ErrorBoundary label="mise à jour" silent>
+        <UpdatePill />
+      </ErrorBoundary>
 
       {/* Réglages : bouton discret en haut à gauche, hors de la pilule (V8). */}
       <button
@@ -126,6 +149,7 @@ export default function App() {
         {inSettings ? <X size={20} aria-hidden="true" /> : <SettingsIcon size={20} aria-hidden="true" />}
       </button>
 
+      <ErrorBoundary label="copilote" silent resetKey={screen}>
       <CopilotDock
         tucked={minimized}
         tab={screen}
@@ -135,6 +159,7 @@ export default function App() {
         }}
         onOpenWorkout={() => selectTab('workout')}
       />
+      </ErrorBoundary>
 
       <div className="scroll-edge" aria-hidden="true" />
 

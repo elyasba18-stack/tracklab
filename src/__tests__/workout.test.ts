@@ -70,6 +70,7 @@ import { buildCompactContext } from '../copilot/context';
 import { refineWorkoutRequest } from '../copilot/workoutRequest';
 import { DEFAULT_SETTINGS, getExerciseReferences } from '../db/database';
 import { decideAfterSet } from '../utils/restFlow';
+import { discardStaleEmptyWorkout, recoverActiveWorkout } from '../db/database';
 import { lastLoadText, recordText } from '../views/AnatomyView';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
@@ -2764,5 +2765,60 @@ describe('séance et Anatomie (v10.1)', () => {
     const body = session.slice(session.indexOf('export function WorkoutActiveView'));
     const afterReturns = body.slice(body.indexOf('if (workout === undefined) return'));
     expect(afterReturns).not.toMatch(/use(State|Memo|Effect|LiveQuery|Ref|Callback)\(/);
+  });
+});
+
+// ───────────────────────────── V10.1.1 : une séance active ne bloque plus jamais l'écran ─────────────────────────────
+
+describe('stabilité : séance active et filets de sécurité (v10.1.1)', () => {
+  it('abandonne au démarrage une séance vide restée ouverte plus de 6 h, jamais une séance utile', async () => {
+    await syncSeedExercises();
+    const now = Date.now();
+    const empty = await startWorkout();
+    await db.workouts.update(empty.id, { startedAt: now - 7 * 3_600_000 });
+    expect(await discardStaleEmptyWorkout(now)).toBe(true);
+    expect(await getActiveWorkout()).toBeUndefined();
+
+    const recent = await startWorkout();
+    expect(await discardStaleEmptyWorkout(now)).toBe(false); // trop récente
+    await db.workouts.update(recent.id, { startedAt: now - 7 * 3_600_000 });
+    await addSet(recent.id, 'seed-bench-press', { weightKg: 60, reps: 10 });
+    expect(await discardStaleEmptyWorkout(now)).toBe(false); // contient une série
+    expect((await getActiveWorkout())?.id).toBe(recent.id);
+    await db.sets.where('workoutId').equals(recent.id).delete();
+    await db.workouts.update(recent.id, { sessionNote: 'Bilan' });
+    expect(await discardStaleEmptyWorkout(now)).toBe(false); // porte un bilan
+  });
+
+  it('« Terminer la séance en cours » récupère sans rien perdre', async () => {
+    await syncSeedExercises();
+    expect(await recoverActiveWorkout()).toBe('none');
+    const w = await startWorkout();
+    const set = await addSet(w.id, 'seed-bench-press', { weightKg: 60, reps: 10 });
+    await updateSet(set.id, { completed: true });
+    await addSet(w.id, 'seed-bench-press', { weightKg: 60, reps: 10 }); // non validée
+    expect(await recoverActiveWorkout()).toBe('saved');
+    expect(await getActiveWorkout()).toBeUndefined();
+    expect((await getSetsForWorkout(w.id)).map((s) => s.completed)).toEqual([true]);
+    await startWorkout();
+    expect(await recoverActiveWorkout()).toBe('discarded'); // séance vide
+  });
+
+  it('chaque écran, le copilote, le minuteur et l’application entière sont isolés par un filet', async () => {
+    const app = (await import('../App.tsx?raw')).default as string;
+    expect(app).toMatch(/<ErrorBoundary label=\{screen\} resetKey=\{screen\}>[\s\S]*<WorkoutActiveView[\s\S]*<\/ErrorBoundary>\s*<\/main>/);
+    expect(app).toMatch(/<ErrorBoundary label="minuteur" silent>/);
+    expect(app).toMatch(/<ErrorBoundary label="copilote" silent/);
+    expect(app).toContain('discardStaleEmptyWorkout()');
+    const main = (await import('../main.tsx?raw')).default as string;
+    expect(main).toMatch(/<ErrorBoundary label="application">\s*<App \/>/);
+    const boundary = (await import('../components/ErrorBoundary.tsx?raw')).default as string;
+    for (const label of ['Réessayer', 'Terminer la séance en cours', 'Rechercher une mise à jour', 'Recharger l’application']) expect(boundary).toContain(label);
+  });
+
+  it('copilote : fermer la barre annule la dictée sans envoi ; une erreur ne le bloque jamais', async () => {
+    const dock = (await import('../components/CopilotDock.tsx?raw')).default as string;
+    expect(dock).toContain('if (!open) dictation.cancel();');
+    expect(dock).toMatch(/\} finally \{\s*busyRef\.current = false;\s*setBusy\(false\);/);
   });
 });

@@ -240,7 +240,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
   useEffect(() => setOpen(false), [tab]);
   // Fermeture : l'écoute s'arrête avec la barre.
   useEffect(() => {
-    if (!open) dictation.stop();
+    if (!open) dictation.cancel(); // fermer la barre annule la dictée, sans envoi (V10.1.1)
   }, [open]); // seule la fermeture compte
   useEffect(() => {
     if (open && focusTick > 0) inputRef.current?.focus();
@@ -291,35 +291,42 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
     setBusy(true);
     setFeedback(null);
     setText(input);
-    const memory = getConversation();
-    const models = await resolveGeminiModels({ apiKey: gemini.apiKey, online, preferred: gemini.model });
-    const context = gemini.shareContext && gemini.apiKey && online ? await buildCompactContext(copilotReadonlyAdapter) : null;
-    const interpreted = await interpretCommand(input, {
-      apiKey: gemini.apiKey,
-      models,
-      online,
-      exercises: exercises ?? [],
-      history: memory.turns,
-      previousRequest: memory.lastRequest,
-      context,
-    });
-    addExchange(input, summarizeForMemory(interpreted), interpreted.workoutRequest ?? null);
-    setResult(interpreted);
-    setActions(interpreted.actions);
-    const nextReview = hasReview(interpreted.review) ? interpreted.review : null;
-    setReview(nextReview);
-    setReviewMuscles(nextReview?.extraMuscles ?? []);
-    setNoteToggles(Object.fromEntries((nextReview?.exerciseNotes ?? []).map((n) => [n.exerciseId, true])));
-    setNoSessionChoice('latest');
-    // Question : réponse calculée sur l'appareil, en lecture seule (aucun enregistrement).
-    setAnswer(interpreted.question ? await answerQuestion(interpreted.question, copilotReadonlyAdapter) : null);
-    // Séance sur mesure : préparée sur l'appareil (fatigue 72 h, charges du Carnet), rien n'est écrit.
-    const nextPlan = interpreted.workoutRequest ? await planWorkout(interpreted.workoutRequest, copilotReadonlyAdapter) : null;
-    setPlan(nextPlan);
-    if (interpreted.workoutRequest && !nextPlan) setFeedback({ kind: 'error', text: 'Aucun exercice de la bibliothèque ne correspond à cette demande.' });
-    if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
-    busyRef.current = false;
-    setBusy(false);
+    try {
+      const memory = getConversation();
+      const models = await resolveGeminiModels({ apiKey: gemini.apiKey, online, preferred: gemini.model });
+      const context = gemini.shareContext && gemini.apiKey && online ? await buildCompactContext(copilotReadonlyAdapter) : null;
+      const interpreted = await interpretCommand(input, {
+        apiKey: gemini.apiKey,
+        models,
+        online,
+        exercises: exercises ?? [],
+        history: memory.turns,
+        previousRequest: memory.lastRequest,
+        context,
+      });
+      addExchange(input, summarizeForMemory(interpreted), interpreted.workoutRequest ?? null);
+      setResult(interpreted);
+      setActions(interpreted.actions);
+      const nextReview = hasReview(interpreted.review) ? interpreted.review : null;
+      setReview(nextReview);
+      setReviewMuscles(nextReview?.extraMuscles ?? []);
+      setNoteToggles(Object.fromEntries((nextReview?.exerciseNotes ?? []).map((n) => [n.exerciseId, true])));
+      setNoSessionChoice('latest');
+      // Question : réponse calculée sur l'appareil, en lecture seule (aucun enregistrement).
+      setAnswer(interpreted.question ? await answerQuestion(interpreted.question, copilotReadonlyAdapter) : null);
+      // Séance sur mesure : préparée sur l'appareil (fatigue 72 h, charges du Carnet), rien n'est écrit.
+      const nextPlan = interpreted.workoutRequest ? await planWorkout(interpreted.workoutRequest, copilotReadonlyAdapter) : null;
+      setPlan(nextPlan);
+      if (interpreted.workoutRequest && !nextPlan) setFeedback({ kind: 'error', text: 'Aucun exercice de la bibliothèque ne correspond à cette demande.' });
+      if (interpreted.error) setFeedback({ kind: 'error', text: interpreted.error });
+    } catch (err) {
+      // Jamais de copilote bloqué : l'erreur est affichée, la barre reste utilisable.
+      console.error('[TrackLab] Copilote', err);
+      setFeedback({ kind: 'error', text: 'Analyse impossible pour le moment. Réessayez.' });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   function reset() {

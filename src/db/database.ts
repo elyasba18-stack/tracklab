@@ -742,6 +742,32 @@ export async function startWorkoutFromTemplate(templateId: string): Promise<Work
  * Termine une séance : les séries non validées sont supprimées.
  * Une séance sans aucune série validée est abandonnée (supprimée).
  */
+/** Séance vide (aucune série, aucun bilan) laissée ouverte plus longtemps que ceci : abandonnée au démarrage. */
+export const STALE_EMPTY_WORKOUT_MS = 6 * 3_600_000;
+
+/**
+ * Hygiène au démarrage (V10.1.1) : une séance « en cours » sans aucune série ni bilan,
+ * ouverte depuis plus de 6 h, est abandonnée (elle ne contient aucune donnée).
+ */
+export async function discardStaleEmptyWorkout(now: number = Date.now()): Promise<boolean> {
+  return db.transaction('rw', db.workouts, db.sets, async () => {
+    const active = await getActiveWorkout();
+    if (!active || now - active.startedAt < STALE_EMPTY_WORKOUT_MS || active.sessionNote) return false;
+    if ((await db.sets.where('workoutId').equals(active.id).count()) > 0) return false;
+    await db.workouts.delete(active.id);
+    return true;
+  });
+}
+
+/**
+ * Récupération (V10.1.1, fiche d'erreur) : termine la séance en cours sans rien perdre
+ * (séries validées gardées, séries non validées et séance vide abandonnées).
+ */
+export async function recoverActiveWorkout(): Promise<'saved' | 'discarded' | 'none'> {
+  const active = await getActiveWorkout();
+  return active ? finishWorkout(active.id) : 'none';
+}
+
 export async function finishWorkout(workoutId: string, sessionRpe: number | null = null): Promise<'saved' | 'discarded'> {
   return db.transaction('rw', db.workouts, db.sets, async () => {
     const sets = await db.sets.where('workoutId').equals(workoutId).toArray();
