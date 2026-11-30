@@ -180,4 +180,4 @@ On ne commence une version qu'une fois la précédente stable et testée.
 - **V11.5 :** sélecteur d'exercices : recherche multi-mots sans accents, par muscle et par matériel, puces de groupe musculaire.
 - **V11.5.1 :** audit : note de la pesée du jour conservée, échauffement exclu de Progression et du copilote et gardé dans les CSV / PDF, « Créer « X » » réparé, exercices sans muscle réparés (`src/__tests__/audit.test.ts`).
 
-**État :** V1 à V11.5.1 livrées (v11.5.1). Reste à valider sur un vrai téléphone Android en HTTPS : installation, hors ligne, Wake Lock, vibration, bip, chronomètre écran éteint.
+**État :** V1 à V11.5.1 livrées (v11.5.1). Validé sur un vrai téléphone Android, en PWA installée (30/11/2026) : tout fonctionne. Reste à retester sur le téléphone les exports (Séances (CSV), Biométrie (CSV), Bilan complet (PDF), partage natif), corrigés depuis l'erreur des CSV à 0 octet.
