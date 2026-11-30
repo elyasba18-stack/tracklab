@@ -61,10 +61,10 @@ describe('séries d’échauffement « W » (v11.3)', () => {
       entries: [{ exerciseId: 'seed-bench-press', sets: [set({ weightKg: 40, reps: 10 }), set({ weightKg: 40, reps: 10 })] }],
     });
     const sets = await getSetsForWorkout(w.id);
-    const before = (await getMuscleFatigue(now)).chest.percent;
+    const before = (await getMuscleFatigue(now)).chest_mid.percent;
     expect(before).toBeGreaterThan(0);
     for (const s of sets) await updateSet(s.id, { isWarmup: true });
-    expect((await getMuscleFatigue(now)).chest.percent).toBe(0);
+    expect((await getMuscleFatigue(now)).chest_mid.percent).toBe(0);
     const exercises = new Map((await db.exercises.toArray()).map((e) => [e.id, e]));
     expect(weeklyTraining(await getSetsForWorkout(w.id), exercises, 75, now).sets).toBe(0);
   });
@@ -76,7 +76,7 @@ describe('séries d’échauffement « W » (v11.3)', () => {
     await updateSet(s.id, { completed: true });
     expect((await db.sets.get(s.id))).toMatchObject({ isWarmup: true, completed: true });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     const json = JSON.parse(JSON.stringify(exported));
     await db.sets.clear();
     await importAll(parseExportPayload(json));
@@ -193,7 +193,7 @@ describe('exercices personnalisés : muscle principal obligatoire (v11.3)', () =
     expect(guessMusclesFromName('Tirage unilatéral à la poulie', 'weighted', known)).toEqual(['lats']);
     expect(guessMusclesFromName('Curl araignée', 'weighted', known)).toEqual(['biceps']);
     expect(guessMusclesFromName('Mollets à la Smith', 'weighted', known)).toEqual(['calves']);
-    expect(guessMusclesFromName('Développé haltères neutre', 'weighted', known)).toEqual(['chest']);
+    expect(guessMusclesFromName('Développé haltères neutre', 'weighted', known)).toEqual(['chest_mid']);
     expect(guessMusclesFromName('Burpees boxe', 'bodyweight', known)).toEqual(['quads']); // « burpees » : exercice connu
     expect(guessMusclesFromName('Zumba', 'timed', known)).toEqual(['quads']);
     const r = await importCsvSessions([

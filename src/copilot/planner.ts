@@ -8,7 +8,7 @@
  * ne quittent jamais l'appareil. Rien n'est écrit : « Démarrer » ou « Enregistrer » se
  * valident dans l'UI.
  */
-import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateEnvironment } from '../types/workout';
+import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateEnvironment, MUSCLE_PARENTS, parentOf } from '../types/workout';
 import { MUSCLE_ROLE_LABELS, MUSCLE_ROLE_WEIGHTS, rolesOf, type MuscleRoles } from '../utils/muscleRoles';
 import type { WorkoutRequest } from './actions';
 import type { CopilotReadonlyAdapter } from './readonly-adapter';
@@ -40,7 +40,7 @@ export interface WorkoutPlan {
 const ENV_LABELS: Readonly<Record<TemplateEnvironment, string>> = { gym: 'en salle', home: 'à la maison', outdoor: 'en extérieur' };
 
 /** Muscles visés par défaut (« crée-moi une séance » sans précision) : corps entier. */
-export const FULL_BODY: readonly MuscleGroup[] = ['chest', 'lats', 'back_upper', 'quads', 'hamstrings', 'shoulders', 'abs'];
+export const FULL_BODY: readonly MuscleGroup[] = ['chest_mid', 'lats', 'traps_mid_rhomboids', 'quads', 'hamstrings', 'deltoid_anterior', 'abs_rectus'];
 /** Fatigue au-delà de laquelle un muscle n'est plus chargé en principal. */
 export const FATIGUE_EXCLUDE = 80;
 /** Fatigue au-delà de laquelle on retire une série. */
@@ -49,13 +49,14 @@ export const FATIGUE_REDUCE = 60;
 type ExerciseInfo = Readonly<Exercise>;
 const loaded = (roles: MuscleRoles, m: MuscleGroup) => roles[m] === 'primary' || roles[m] === 'secondary';
 
+/** « Séance Dos · Épaules · Biceps & brachial » : un groupe parent couvert par plusieurs faisceaux est nommé une fois. */
 function sessionName(targets: readonly MuscleGroup[]): string {
   const labels: string[] = [];
-  const hasBack = targets.includes('lats') && targets.includes('back_upper');
   for (const m of targets) {
-    if (hasBack && (m === 'lats' || m === 'back_upper')) {
-      if (!labels.includes('Dos')) labels.push('Dos');
-    } else labels.push(MUSCLE_LABELS[m]);
+    const parent = MUSCLE_PARENTS.find((p) => p.id === parentOf(m))!;
+    const siblings = targets.filter((t) => parentOf(t) === parent.id);
+    const label = siblings.length > 1 ? parent.label : MUSCLE_LABELS[m];
+    if (!labels.includes(label)) labels.push(label);
   }
   return `Séance ${labels.slice(0, 4).join(' · ')}`;
 }

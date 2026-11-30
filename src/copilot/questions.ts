@@ -18,7 +18,8 @@ const QUESTION_NOISE =
   /\b(?:quel|quels|quelle|quelles|etait|est|sont|mon|ma|mes|dernier|derniere|derniers|poids|charge|charges|record|records|pr|meilleur|meilleure|max|perf|performance|fois|sur|au|a|la|le|les|de|du|des|en|combien|j|ai|fait|faite|souleve|pousse|tire|qu|est ce|dis|moi|donne|rappelle)\b/g;
 
 function muscleOf(n: string): MuscleGroup | null {
-  for (const [muscle, words] of MUSCLE_WORDS) if (words.some((w) => new RegExp(`(?:^| )${w}(?: |$)`).test(n))) return muscle;
+  // V12 : le premier faisceau désigné ; la réponse détaille tout son groupe.
+  for (const [muscles, list] of MUSCLE_WORDS) if (list.some((w) => new RegExp(`(?:^| )${w}(?: |$)`).test(n))) return muscles[0] ?? null;
   return null;
 }
 

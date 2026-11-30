@@ -37,16 +37,17 @@ describe('onglet Corps (v11.2)', () => {
   it('« Anatomie » devient « Corps » dans la barre et le titre ; identifiant interne conservé', async () => {
     const app = (await import('../App.tsx?raw')).default as string;
     expect(app).toContain("{ id: 'anatomy', label: 'Corps', Icon: Activity }");
-    expect(app).toContain('<AnatomyView settings={settings} />');
+    expect(app).toContain("<AnatomyView settings={settings} onOpenWorkout={() => selectTab('workout')} />");
     const view = (await import('../views/AnatomyView.tsx?raw')).default as string;
     expect(view).toContain('<h1 className="title">Corps</h1>');
   });
 
   it('carte biométrique juste sous la silhouette et sa légende, au-dessus des muscles et des records', async () => {
     const view = (await import('../views/AnatomyView.tsx?raw')).default as string;
-    expect(view).toMatch(/<FatigueLegend \/>\s*<\/div>\s*\{\/\*[^*]*\*\/\}\s*<BiometricsCard settings=\{settings\} \/>/);
+    // V12 : le panneau du groupe touché s'intercale entre la légende et la biométrie.
+    expect(view).toMatch(/<FatigueLegend \/>\s*<\/div>\s*\{\/\*[^*]*\*\/\}\s*\{selected && \(\s*<MuscleGroupPanel[\s\S]*?\/>\s*\)\}\s*\{\/\*[^*]*\*\/\}\s*<BiometricsCard settings=\{settings\} \/>/);
     const card = view.indexOf('<BiometricsCard');
-    for (const later of ['className="panel muscle-card"', '<h2 className="section-title">Charges de référence', '<h2 className="section-title">Tous les muscles']) expect(view.indexOf(later), later).toBeGreaterThan(card);
+    for (const later of ['<h2 className="section-title">Charges de référence', '<h2 className="section-title">Tous les muscles']) expect(view.indexOf(later), later).toBeGreaterThan(card);
   });
 
   it('Progression ne contient plus la carte biométrique', async () => {

@@ -244,11 +244,11 @@ describe('création d’exercice terrain', () => {
     expect(fatigue.glutes.percent).toBeGreaterThan(0);
     expect(fatigue.glutes.percent).toBeGreaterThanOrEqual(fatigue.quads.percent);
     expect(fatigue.glutes.lastExerciseId).toBe(custom.id);
-    expect(fatigue.chest.percent).toBe(0);
+    expect(fatigue.chest_mid.percent).toBe(0);
   });
 
   it('prend le lieu par défaut de la catégorie et refuse un nom vide', async () => {
-    const pdc = await addExercise({ name: 'Pompes diamant', category: 'bodyweight', muscles: ['triceps'], trackingMode: 'bodyweight' });
+    const pdc = await addExercise({ name: 'Pompes diamant', category: 'bodyweight', muscles: ['triceps_lateral'], trackingMode: 'bodyweight' });
     expect(pdc.environment).toBe('home');
     await expect(addExercise({ name: '   ', category: 'bodyweight', muscles: [], trackingMode: 'bodyweight' })).rejects.toThrow();
   });
@@ -331,11 +331,11 @@ describe('édition du Carnet', () => {
       templateId: null,
       entries: [{ exerciseId: 'seed-bench-press', sets: [sd({ weightKg: 90, reps: 5 })] }],
     });
-    expect((await getMuscleFatigue(now)).chest.percent).toBeGreaterThan(0);
+    expect((await getMuscleFatigue(now)).chest_mid.percent).toBeGreaterThan(0);
     await deleteWorkout(logged.id);
     expect(await getSetsForWorkout(logged.id)).toEqual([]);
     expect(computePersonalRecords(await getCompletedSetsForExercise('seed-bench-press'), 'weighted')).toEqual([]);
-    expect((await getMuscleFatigue(now)).chest.percent).toBe(0);
+    expect((await getMuscleFatigue(now)).chest_mid.percent).toBe(0);
   });
 });
 
@@ -357,7 +357,7 @@ describe('sauvegarde format 8', () => {
       entries: [{ exerciseId: 'seed-back-squat', sets: [sd({ weightKg: 100, reps: 5 })] }],
     });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     expect(exported.routes).toHaveLength(1);
     expect(exported.exercisePrefs).toHaveLength(1);
     const json = JSON.stringify(exported);

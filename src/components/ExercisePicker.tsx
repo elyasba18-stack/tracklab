@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
-import { CATEGORY_LABELS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
-import { exercisesForMuscle, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { CATEGORY_LABELS, MUSCLE_PARENTS, type Exercise, type MuscleParent } from '../types/workout';
+import { exercisesForParent, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { musclesSummary } from '../utils/muscleRoles';
 import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
 import { MuscleMapSVG } from './MuscleMapSVG';
 import { ExerciseCreator } from './ExerciseCreator';
 
+
+const parentLabel = (id: MuscleParent) => MUSCLE_PARENTS.find((p) => p.id === id)!.label;
 
 interface ExercisePickerProps {
   exercises: readonly Exercise[];
@@ -20,12 +23,13 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
   const [query, setQuery] = useState('');
   // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
   const [group, setGroup] = useState<MuscleFilter | null>(null);
-  const [muscle, setMuscle] = useState<MuscleGroup | null>(null);
+  // V12 : groupe touché sur le schéma (ses faisceaux en principal ou secondaire).
+  const [muscle, setMuscle] = useState<MuscleParent | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
-    const pool = muscle ? exercisesForMuscle(exercises, muscle) : exercises;
+    const pool = muscle ? exercisesForParent(exercises, muscle) : exercises;
     return searchExercises(pool, query, group);
   }, [exercises, query, group, muscle]);
 
@@ -81,8 +85,8 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
           </div>
         )}
         {muscle && (
-          <button type="button" className="chip chip--filter" aria-pressed="true" onClick={() => setMuscle(null)} aria-label={`Retirer le filtre ${MUSCLE_LABELS[muscle]}`}>
-            {MUSCLE_LABELS[muscle]}
+          <button type="button" className="chip chip--filter" aria-pressed="true" onClick={() => setMuscle(null)} aria-label={`Retirer le filtre ${parentLabel(muscle)}`}>
+            {parentLabel(muscle)}
             <X size={16} aria-hidden="true" />
           </button>
         )}
@@ -107,7 +111,7 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
                 <span className="list-row-main">
                   <span className="list-row-title">{e.name}</span>
                   <span className="list-row-sub">
-                    {e.muscles.length > 0 ? e.muscles.map((m) => MUSCLE_LABELS[m]).join(' · ') : CATEGORY_LABELS[e.category]}
+                    {e.muscles.length > 0 ? musclesSummary(e) : CATEGORY_LABELS[e.category]}
                   </span>
                 </span>
               </button>

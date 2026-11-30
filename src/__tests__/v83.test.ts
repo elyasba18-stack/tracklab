@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Exercise, WorkoutSet } from '../types/workout';
+import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import { formatChange, weeklyTraining } from '../utils/weekly';
 
 const NOW = new Date(2026, 10, 27, 12).getTime(); // vendredi ; semaine du lundi 23
 const day = (d: number, h = 18) => new Date(2026, 10, d, h).getTime();
 
 const EXERCISES = new Map<string, Pick<Exercise, 'muscles' | 'trackingMode'>>([
-  ['bench', { muscles: ['chest', 'triceps', 'shoulders'], trackingMode: 'weighted' }],
+  ['bench', { muscles: ['chest_mid', 'triceps_lateral', 'deltoid_anterior'], trackingMode: 'weighted' }],
   ['pull', { muscles: ['lats', 'biceps'], trackingMode: 'bodyweight' }],
-  ['plank', { muscles: ['abs'], trackingMode: 'timed' }],
+  ['plank', { muscles: ['abs_rectus'], trackingMode: 'timed' }],
   ['squat', { muscles: ['quads', 'glutes'], trackingMode: 'weighted' }],
 ]);
 
@@ -64,21 +64,23 @@ describe('bilan de la semaine (v8.3)', () => {
 
   it('répartit les séries par muscle (principal 1, secondaire 0,5)', () => {
     const w = weeklyTraining(HISTORY, EXERCISES, 80, NOW);
-    expect(w.setsByMuscle).toMatchObject({ chest: 3, triceps: 1.5, shoulders: 1.5, lats: 2, biceps: 1, abs: 1, quads: 0 });
+    expect(w.setsByMuscle).toMatchObject({ chest_mid: 3, triceps_lateral: 1.5, deltoid_anterior: 1.5, lats: 2, biceps: 1, abs_rectus: 1, quads: 0 });
   });
 
   it('désigne le muscle à travailler : le moins de séries, puis le plus ancien', () => {
     const w = weeklyTraining(HISTORY, EXERCISES, 80, NOW);
     // Plusieurs muscles à 0 : on prend un muscle jamais travaillé avant les quadriceps (travaillés le 1er nov.).
-    expect(w.lagging).toEqual({ muscle: 'back_upper', sets: 0 });
+    expect(w.lagging).toEqual({ muscle: 'deltoid_lateral', sets: 0 });
 
     // Tous les muscles couverts sauf un : c'est lui.
     const all = new Map(EXERCISES);
-    all.set('full', { muscles: ['back_upper', 'forearms', 'hamstrings', 'calves', 'quads', 'glutes'], trackingMode: 'weighted' });
+    // V12 : « full » couvre tous les faisceaux restants (21 faisceaux), trapèzes moyens en principal.
+    const rest = MUSCLE_GROUPS.filter((m) => !['chest_mid', 'triceps_lateral', 'deltoid_anterior', 'lats', 'biceps', 'abs_rectus', 'traps_mid_rhomboids'].includes(m));
+    all.set('full', { muscles: ['traps_mid_rhomboids', ...rest], trackingMode: 'weighted' });
     const covered = weeklyTraining([...HISTORY, set('full', day(25), { weightKg: 50, reps: 10 }), set('full', day(25), { weightKg: 50, reps: 10 })], all, 80, NOW);
-    // Avant-bras, ischios, mollets, quadriceps, fessiers, biceps et abdos sont à 1 série ;
+    // Les faisceaux secondaires de « full », biceps et abdos sont à 1 série ;
     // biceps et abdos ont été travaillés plus récemment (26) : le premier des plus anciens (25) l'emporte.
-    expect(covered.lagging).toEqual({ muscle: 'forearms', sets: 1 });
+    expect(covered.lagging).toEqual({ muscle: 'deltoid_lateral', sets: 1 });
   });
 
   it('reste neutre sans séance cette semaine', () => {

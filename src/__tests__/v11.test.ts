@@ -69,7 +69,7 @@ describe('taille (heightCm) dans les réglages, la sauvegarde JSON et le bilan P
   it('sauvegarde JSON (format 13) : exportée, restaurée ; un format 12 sans taille reste importable', async () => {
     await saveSettings({ ...(await getSettings()), heightCm: 178 });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     expect(exported.settings.heightCm).toBe(178);
     const json = JSON.parse(JSON.stringify(exported)) as Record<string, unknown>;
     await db.settings.clear();

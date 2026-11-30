@@ -13,26 +13,24 @@ const AVOID =
   /\b(?:en menageant|menageant|menager|en epargnant|epargnant|epargner|sans|en evitant|evitant|eviter|pas de|pas les|en soulageant|soulager|soulageant|repos pour|en preservant|preserver|preservant)\b/;
 
 const GROUP_WORDS: ReadonlyArray<readonly [RegExp, readonly MuscleGroup[]]> = [
-  [/\b(?:full body|corps entier|tout le corps|corps complet)\b/, ['chest', 'lats', 'back_upper', 'quads', 'hamstrings', 'shoulders', 'abs']],
-  [/\bhaut du corps\b/, ['chest', 'lats', 'back_upper', 'shoulders', 'biceps', 'triceps']],
+  [/\b(?:full body|corps entier|tout le corps|corps complet)\b/, ['chest_mid', 'lats', 'traps_mid_rhomboids', 'quads', 'hamstrings', 'deltoid_anterior', 'abs_rectus']],
+  [/\bhaut du corps\b/, ['chest_mid', 'lats', 'traps_mid_rhomboids', 'deltoid_anterior', 'biceps', 'triceps_lateral']],
   [/\bbas du corps\b/, ['quads', 'hamstrings', 'glutes', 'calves']],
   [/\bjambes?\b/, ['quads', 'hamstrings', 'glutes']],
-  [/\bbras\b/, ['biceps', 'triceps']],
-  [/\b(?:core|gainage|tronc)\b/, ['abs']],
+  [/\bbras\b/, ['biceps', 'triceps_lateral', 'triceps_long']],
+  [/\b(?:core|gainage|tronc)\b/, ['abs_rectus', 'abs_obliques']],
 ];
 
 function musclesOfPart(part: string): MuscleGroup[] {
   const found = musclesIn(part);
-  // « dos » seul = haut du dos + dorsaux.
-  if (/(?:^| )dos(?: |$)/.test(part) && !/haut du dos/.test(part) && !found.includes('lats')) found.push('lats');
   const withoutForearms = part.replace(/avant bras/g, 'avantbras');
   for (const [pattern, muscles] of GROUP_WORDS) {
     if (pattern.test(withoutForearms)) for (const m of muscles) if (!found.includes(m)) found.push(m);
   }
   // Ordre de la demande (« dos, épaules et biceps » → Dos, Épaules, Biceps).
   const position = (m: MuscleGroup) => {
-    const words = MUSCLE_WORDS.find(([muscle]) => muscle === m)?.[1] ?? [];
-    const hits = [...words, ...(m === 'lats' || m === 'back_upper' ? ['dos'] : [])].map((w) => part.search(new RegExp(`(?:^| )${w}(?: |$)`))).filter((i) => i >= 0);
+    const list = MUSCLE_WORDS.filter(([muscles]) => muscles.includes(m)).flatMap(([, w]) => w);
+    const hits = list.map((w) => part.search(new RegExp(`(?:^| )${w}(?: |$)`))).filter((i) => i >= 0);
     return hits.length ? Math.min(...hits) : Number.MAX_SAFE_INTEGER;
   };
   return found.sort((a, b) => position(a) - position(b));

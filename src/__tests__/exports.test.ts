@@ -54,7 +54,7 @@ describe('exports de Réglages (v10.3.1) : les données saisies sont bien dans l
     expect(text(sets).length).toBeGreaterThan(200);
     const lines = dataLines(text(sets));
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toMatch(/^2026-11-27 18:3\d;Haut du corps;Développé couché \(barre\);Poids libres;Pectoraux;1;80;;8;/);
+    expect(lines[0]).toMatch(/^2026-11-27 18:3\d;Haut du corps;Développé couché \(barre\);Poids libres;Pectoraux · faisceau sternal;1;80;;8;/);
     expect(lines[2]).toContain('Tractions');
     expect(sets.summary).toBe('Exporté : 1 séance, 3 séries.');
 

@@ -1,22 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Search, X } from 'lucide-react';
-import { getExerciseReferences, getExercises, type ExerciseReference } from '../db/database';
-import { MUSCLE_GROUPS, MUSCLE_LABELS, type AppSettings, type Exercise, type MuscleGroup } from '../types/workout';
-import { FATIGUE_STATUS_LABELS, fatigueColor } from '../utils/muscleFatigue';
-import { MUSCLE_ROLE_LABELS, MUSCLE_ROLES, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
-import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
+import { Check, Plus, Search, X } from 'lucide-react';
+import { addSet, getEffectiveSets, getExerciseReferences, getExercises, getLastPerformance, startWorkout, type ExerciseReference } from '../db/database';
+import { MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MuscleGroup, type MuscleParent } from '../types/workout';
+import { FATIGUE_STATUS_LABELS, fatigueColor, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { MUSCLE_ROLE_LABELS, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
+import { defaultSetValues, formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { Disclosure } from '../components/Disclosure';
 import { BiometricsCard } from '../components/BiometricsCard';
 import { FatigueLegend, MuscleList, MuscleMapSVG, useMuscleFatigue } from '../components/MuscleMapSVG';
 
-const dateFormatter = new Intl.DateTimeFormat('fr-FR', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-});
 const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const normalize = (s: string) =>
   s
@@ -75,26 +68,137 @@ function ExerciseRefRow({ exercise, reference, role }: { exercise: Exercise; ref
   );
 }
 
-export function AnatomyView({ settings }: { settings: AppSettings }) {
-  const [selected, setSelected] = useState<MuscleGroup | null>(null);
+/** Exercices qui ciblent un faisceau : en principal (badge), puis en secondaire ; par nom. */
+export function exercisesForHead(exercises: readonly Exercise[], muscle: MuscleGroup): { exercise: Exercise; role: 'primary' | 'secondary' }[] {
+  const pick = (role: 'primary' | 'secondary') =>
+    exercises
+      .filter((e) => rolesOf(e)[muscle] === role)
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      .map((exercise) => ({ exercise, role }));
+  return [...pick('primary'), ...pick('secondary')];
+}
+
+const formatSets = (n: number) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} série${n > 1 ? 's' : ''} effective${n > 1 ? 's' : ''}`;
+
+/**
+ * Panneau d'un groupe touché sur le schéma (V12) : chaque faisceau avec sa fatigue, ses séries
+ * effectives sur 7 jours et ses exercices ciblés, ajoutables à la séance en un toucher.
+ */
+function MuscleGroupPanel({
+  parent,
+  fatigue,
+  effectiveSets,
+  exercises,
+  references,
+  onClose,
+  onOpenWorkout,
+}: {
+  parent: MuscleParent;
+  fatigue: MuscleFatigueMap | undefined;
+  effectiveSets: Record<MuscleGroup, number> | undefined;
+  exercises: readonly Exercise[];
+  references: Map<string, ExerciseReference> | undefined;
+  onClose: () => void;
+  onOpenWorkout?: (() => void) | undefined;
+}) {
+  const group = MUSCLE_PARENTS.find((p) => p.id === parent)!;
+  const [added, setAdded] = useState<string | null>(null);
+
+  async function addToWorkout(exercise: Exercise) {
+    // Séance en cours, sinon nouvelle séance ; série reprise de la dernière fois (à valider).
+    const workout = await startWorkout();
+    const last = await getLastPerformance(exercise.id, workout.id);
+    await addSet(workout.id, exercise.id, last[0] ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
+    setAdded(exercise.id);
+  }
+
+  return (
+    <article className="panel muscle-card" aria-live="polite">
+      <header className="muscle-card-head">
+        <div className="muscle-card-title">
+          <span className="eyebrow">Faisceaux · fatigue sur 7 jours</span>
+          <h2 className="exercise-name">{group.label}</h2>
+        </div>
+        <button type="button" className="icon-btn icon-btn--plain" onClick={onClose} aria-label="Fermer la fiche">
+          <X size={22} />
+        </button>
+      </header>
+      {added && (
+        <div className="muscle-added" role="status">
+          <Check size={18} aria-hidden="true" />
+          <span>Ajouté à la séance</span>
+          {onOpenWorkout && (
+            <button type="button" className="btn btn-ghost btn-compact" onClick={onOpenWorkout}>
+              Voir la séance
+            </button>
+          )}
+        </div>
+      )}
+      <ul className="head-list">
+        {group.muscles.map((m) => {
+          const entry = fatigue?.[m];
+          const percent = entry?.percent ?? 0;
+          const targeted = exercisesForHead(exercises, m);
+          const primaryCount = targeted.filter((t) => t.role === 'primary').length;
+          return (
+            <li key={m} className="head-item">
+              <div className="head-line">
+                <span className="fatigue-dot" style={{ background: fatigueColor(percent) }} aria-hidden="true" />
+                <span className="head-main">
+                  <span className="head-name">{MUSCLE_LABELS[m]}</span>
+                  <span className="head-sub">
+                    {MUSCLE_HINTS[m]} · {entry ? FATIGUE_STATUS_LABELS[entry.status] : '—'} · {formatSets(effectiveSets?.[m] ?? 0)}
+                  </span>
+                </span>
+                <span className="head-percent num">{percent} %</span>
+              </div>
+              <Disclosure title="Exercices ciblés" meta={`${primaryCount} en principal`} level={3} flush className="head-exercises">
+                {targeted.length === 0 ? (
+                  <p className="list-empty muted">Aucun exercice ne cible ce faisceau.</p>
+                ) : (
+                  <ul className="list">
+                    {targeted.map(({ exercise, role }) => {
+                      const last = lastLoadText(references?.get(exercise.id), exercise);
+                      return (
+                        <li key={exercise.id} className="list-row list-row--static head-exercise">
+                          <span className="list-row-main">
+                            <span className="list-row-title">{exercise.name}</span>
+                            {/* Badge sous le nom : jamais coupé par les points de suspension d'un nom long. */}
+                            <span className="list-row-sub num">
+                              {role === 'primary' ? <span className="role-badge">Principal</span> : 'Secondaire · '}
+                              {last ? `Dernière : ${last}` : 'Aucune donnée'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => void addToWorkout(exercise)}
+                            aria-label={`Ajouter ${exercise.name} à la séance`}
+                          >
+                            {added === exercise.id ? <Check size={20} /> : <Plus size={20} />}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </Disclosure>
+            </li>
+          );
+        })}
+      </ul>
+    </article>
+  );
+}
+
+export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings; onOpenWorkout?: () => void }) {
+  // V12 : groupe parent touché sur le schéma (Épaules, Pectoraux…).
+  const [selected, setSelected] = useState<MuscleParent | null>(null);
+  const effectiveSets = useLiveQuery(() => getEffectiveSets(Date.now()), []);
   const [query, setQuery] = useState('');
   const fatigue = useMuscleFatigue();
   const exercises = useLiveQuery(getExercises, []);
   const references = useLiveQuery(getExerciseReferences, []);
-
-  const exerciseById = useMemo(() => new Map((exercises ?? []).map((e) => [e.id, e])), [exercises]);
-  // Exercices du muscle choisi, par rôle (principal, secondaire, stabilisateur), puis par nom.
-  const byRole = useMemo(() => {
-    const groups: Record<MuscleRole, Exercise[]> = { primary: [], secondary: [], tertiary: [] };
-    if (!selected || !exercises) return groups;
-    for (const e of exercises) {
-      const role = rolesOf(e)[selected];
-      if (role) groups[role].push(e);
-    }
-    for (const role of MUSCLE_ROLES) groups[role].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-    return groups;
-  }, [exercises, selected]);
-  const matchingCount = MUSCLE_ROLES.reduce((n, r) => n + byRole[r].length, 0);
 
   // Charges de référence : recherche par nom d'exercice ou de muscle ; sans recherche, les exercices déjà faits.
   const searchResults = useMemo(() => {
@@ -110,21 +214,21 @@ export function AnatomyView({ settings }: { settings: AppSettings }) {
     );
   }, [exercises, references, query]);
 
-  // V10.2 : une pilule par muscle principal, dans l'ordre de la carte.
+  // V10.2, V12 : une pilule par groupe (celui du faisceau principal), dans l'ordre de la carte.
   const searchGroups = useMemo(() => {
-    const groups = new Map<MuscleGroup, Exercise[]>();
+    const groups = new Map<MuscleParent, Exercise[]>();
     for (const e of searchResults) {
       const roles = rolesOf(e);
       const muscle = musclesWithRole(roles, 'primary')[0] ?? orderedMuscles(roles)[0] ?? e.muscles[0];
       if (!muscle) continue;
-      groups.set(muscle, [...(groups.get(muscle) ?? []), e]);
+      const parent = parentOf(muscle);
+      groups.set(parent, [...(groups.get(parent) ?? []), e]);
     }
-    return MUSCLE_GROUPS.filter((m) => groups.has(m)).map((m) => ({ muscle: m, exercises: groups.get(m)! }));
+    return MUSCLE_PARENTS.filter((p) => groups.has(p.id)).map((p) => ({ parent: p, exercises: groups.get(p.id)! }));
   }, [searchResults]);
   const searching = query.trim() !== '';
 
-  const entry = selected ? fatigue?.[selected] : undefined;
-  const toggle = (m: MuscleGroup) => setSelected((current) => (current === m ? null : m));
+  const toggle = (parent: MuscleParent) => setSelected((current) => (current === parent ? null : parent));
 
   return (
     <section className="view">
@@ -137,53 +241,22 @@ export function AnatomyView({ settings }: { settings: AppSettings }) {
         <FatigueLegend />
       </div>
 
+      {/* V12 : groupe touché → ses faisceaux juste sous le schéma. */}
+      {selected && (
+        <MuscleGroupPanel
+          parent={selected}
+          fatigue={fatigue}
+          effectiveSets={effectiveSets}
+          exercises={exercises ?? []}
+          references={references}
+          onClose={() => setSelected(null)}
+          onOpenWorkout={onOpenWorkout}
+        />
+      )}
+
       {/* V11.2 : biométrie et composition corporelle, juste sous la silhouette et sa légende. */}
       <BiometricsCard settings={settings} />
 
-      {selected && (
-        <article className="panel muscle-card" aria-live="polite">
-          <header className="muscle-card-head">
-            <div className="muscle-card-title">
-              <span className="eyebrow">Fatigue sur 7 jours</span>
-              <h2 className="exercise-name">{MUSCLE_LABELS[selected]}</h2>
-            </div>
-            <button type="button" className="icon-btn icon-btn--plain" onClick={() => setSelected(null)} aria-label="Fermer la fiche">
-              <X size={22} />
-            </button>
-          </header>
-          <div className="muscle-card-metric">
-            <span className="muscle-card-percent num" style={{ color: fatigueColor(Math.max(entry?.percent ?? 0, 35)) }}>
-              {entry?.percent ?? 0} %
-            </span>
-            <span className="muted">{entry ? FATIGUE_STATUS_LABELS[entry.status] : '—'}</span>
-          </div>
-          <p className="muscle-card-last">
-            {entry?.lastWorkedAt
-              ? `Dernière sollicitation : ${dateFormatter.format(entry.lastWorkedAt)}${
-                  entry.lastExerciseId && exerciseById.get(entry.lastExerciseId) ? ` · ${exerciseById.get(entry.lastExerciseId)?.name}` : ''
-                }`
-              : 'Aucune séance ces 7 derniers jours.'}
-          </p>
-
-          <h3 className="section-title muscle-card-subtitle">
-            Exercices <span className="num">({matchingCount})</span>
-          </h3>
-          {matchingCount === 0 && <p className="list-empty muted">Aucun exercice associé.</p>}
-          {MUSCLE_ROLES.filter((role) => byRole[role].length > 0).map((role) => (
-            <div key={role} className="ref-group">
-              <p className="ref-group-title">
-                {role === 'primary' ? 'Principal' : role === 'secondary' ? 'Secondaire' : 'Stabilisateur'}
-                <span className="num"> · {byRole[role].length}</span>
-              </p>
-              <ul className="list list--bordered">
-                {byRole[role].map((e) => (
-                  <ExerciseRefRow key={e.id} exercise={e} reference={references?.get(e.id)} />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </article>
-      )}
 
       <div className="section">
         <h2 className="section-title">Charges de référence</h2>
@@ -209,12 +282,12 @@ export function AnatomyView({ settings }: { settings: AppSettings }) {
           </p>
         ) : (
           <div className="disclosure-stack ref-stack">
-            {searchGroups.map(({ muscle, exercises: list }) => {
+            {searchGroups.map(({ parent, exercises: list }) => {
               const recorded = list.filter((e) => references?.has(e.id)).length;
               return (
                 <Disclosure
-                  key={muscle}
-                  title={MUSCLE_LABELS[muscle]}
+                  key={parent.id}
+                  title={parent.label}
                   meta={`${searching ? list.length : recorded} exercice${(searching ? list.length : recorded) > 1 ? 's' : ''}`}
                   forceOpen={searching && searchGroups.length <= 3}
                   flush

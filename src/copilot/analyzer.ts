@@ -69,7 +69,10 @@ const ISOLATION_IDS: ReadonlySet<string> = new Set(
   ].map((slug) => `seed-${slug}`),
 );
 /** Muscles principaux typiques des exercices d'isolation (exercices personnels). */
-const ISOLATION_PRIMARY: ReadonlySet<MuscleGroup> = new Set(['biceps', 'triceps', 'forearms', 'calves', 'abs']);
+const ISOLATION_PRIMARY: ReadonlySet<MuscleGroup> = new Set<MuscleGroup>([
+  'biceps', 'triceps_lateral', 'triceps_long', 'forearms', 'calves', 'abs_rectus', 'abs_obliques',
+  'deltoid_lateral', 'deltoid_posterior', 'adductors',
+]);
 
 export interface RepRange {
   min: number;
@@ -318,12 +321,12 @@ export function analyzeTemplateFatigue(
   templates: readonly TemplateInfo[] = [],
 ): CopilotSuggestion | null {
   const overloaded = primaryMuscles(template, exercisesById)
-    .map((muscle) => ({ muscle, percent: fatigue[muscle].percent }))
+    .map((muscle) => ({ muscle, percent: fatigue[muscle]?.percent ?? 0 }))
     .filter((m) => m.percent > FATIGUE_ALERT_PERCENT)
     .sort((a, b) => b.percent - a.percent);
   if (overloaded.length === 0) return null;
 
-  const worstOf = (t: TemplateInfo) => Math.max(0, ...primaryMuscles(t, exercisesById).map((m) => fatigue[m].percent));
+  const worstOf = (t: TemplateInfo) => Math.max(0, ...primaryMuscles(t, exercisesById).map((m) => fatigue[m]?.percent ?? 0));
   const alternative = templates
     .filter((t) => t.id !== template.id && t.items.length > 0 && worstOf(t) <= FATIGUE_ALERT_PERCENT)
     .sort((a, b) => worstOf(a) - worstOf(b))[0];

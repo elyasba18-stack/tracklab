@@ -239,7 +239,7 @@ describe('persistance IndexedDB', () => {
 
   it('synchronise la bibliothèque sans rien détruire', async () => {
     await syncSeedExercises();
-    await db.exercises.update('seed-leg-press', { muscles: ['chest'] }); // muscles périmés
+    await db.exercises.update('seed-leg-press', { muscles: ['chest_mid'] }); // muscles périmés
     await db.exercises.delete('seed-crunch'); // exercice manquant
     const custom = await addExercise({ name: 'Curl Zottman', category: 'free-weight', muscles: ['forearms'], trackingMode: 'weighted' });
     const workout = await logWorkout('seed-leg-press', 100, 10);
@@ -462,9 +462,9 @@ describe('migration Dexie v1 → dernière version', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(8);
-      expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
-      expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs'] });
+      expect(upgraded.verno).toBe(9);
+      expect((await upgraded.exercises.get('seed-pull-up'))?.muscles).toEqual(['traps_mid_rhomboids', 'lats', 'biceps']);
+      expect(await upgraded.exercises.get('custom-1')).toMatchObject({ name: 'Gainage lesté', isCustom: true, muscles: ['abs_rectus'] });
       expect(await upgraded.workouts.get('w1')).toEqual({ ...v1Workout, templateId: null, title: null, sessionRpe: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...v1Set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect((await upgraded.settings.get('app'))?.value).toEqual({ restSeconds: 120, vibration: false, sound: true });
@@ -478,7 +478,7 @@ describe('migration Dexie v1 → dernière version', () => {
   });
 
   it('normalise les identifiants V1 / V2 sans doublon, muscle principal en tête', () => {
-    expect(normalizeMuscleIds(['back', 'lats', 'core', 'abs'])).toEqual(['back_upper', 'lats', 'abs']);
+    expect(normalizeMuscleIds(['back', 'lats', 'core', 'abs'])).toEqual(['traps_mid_rhomboids', 'lats', 'abs_rectus']);
     expect(normalizeMuscleIds(['full-body'])).toEqual([]);
     expect(normalizeMuscleIds(['wings'])).toEqual([]);
     expect(() => normalizeMuscleIds(['wings'], true)).toThrow(/inconnu/);
@@ -492,8 +492,8 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(15);
-    expect(payload.exercises[0]?.muscles).toEqual(['back_upper', 'lats', 'biceps']);
+    expect(payload.schemaVersion).toBe(16);
+    expect(payload.exercises[0]?.muscles).toEqual(['traps_mid_rhomboids', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
         app: 'TrackLab',
@@ -524,8 +524,8 @@ describe('fatigue musculaire', () => {
   const NOW = Date.UTC(2026, 10, 26, 12);
   const exercises = new Map<string, Pick<Exercise, 'muscles' | 'trackingMode'>>([
     ['press', { muscles: ['quads', 'glutes', 'hamstrings'], trackingMode: 'weighted' }],
-    ['dips', { muscles: ['chest', 'triceps'], trackingMode: 'bodyweight' }],
-    ['plank', { muscles: ['abs'], trackingMode: 'timed' }],
+    ['dips', { muscles: ['chest_lower', 'triceps_lateral'], trackingMode: 'bodyweight' }],
+    ['plank', { muscles: ['abs_rectus'], trackingMode: 'timed' }],
   ]);
   const done = (exerciseId: string, weightKg: number, reps: number, hoursAgo: number, extra: Partial<WorkoutSet> = {}) =>
     makeSet({ exerciseId, weightKg, reps, completed: true, completedAt: NOW - hoursAgo * HOUR, ...extra });
@@ -567,7 +567,7 @@ describe('fatigue musculaire', () => {
     expect(fatigue.quads.percent).toBe(Math.round((1800 / MUSCLE_CAPACITY_KG.quads) * 100)); // 20
     expect(fatigue.glutes.percent).toBe(Math.round((900 / MUSCLE_CAPACITY_KG.glutes) * 100)); // 11
     expect(fatigue.hamstrings.percent).toBe(Math.round((900 / MUSCLE_CAPACITY_KG.hamstrings) * 100)); // 18
-    expect(fatigue.chest.percent).toBe(0);
+    expect(fatigue.chest_mid.percent).toBe(0);
     expect(fatigue.quads.status).toBe('fresh');
     expect(fatigue.quads.lastExerciseId).toBe('press');
   });
@@ -594,15 +594,15 @@ describe('fatigue musculaire', () => {
     const fatigue = computeMuscleFatigue(sets, exercises, NOW);
     expect(fatigue.quads.percent).toBe(100);
     expect(fatigue.quads.status).toBe('high');
-    expect(fatigue.chest.percent).toBe(0);
-    expect(fatigue.chest.lastWorkedAt).toBeNull();
+    expect(fatigue.chest_mid.percent).toBe(0);
+    expect(fatigue.chest_mid.lastWorkedAt).toBeNull();
   });
 
   it('conserve la dernière séance ayant sollicité chaque muscle', () => {
     const sets = [done('dips', 0, 12, 50, { workoutId: 'older' }), done('dips', 0, 12, 3, { workoutId: 'recent' })];
     const fatigue = computeMuscleFatigue(sets, exercises, NOW);
-    expect(fatigue.triceps.lastWorkoutId).toBe('recent');
-    expect(fatigue.triceps.lastWorkedAt).toBe(NOW - 3 * HOUR);
+    expect(fatigue.triceps_lateral.lastWorkoutId).toBe('recent');
+    expect(fatigue.triceps_lateral.lastWorkedAt).toBe(NOW - 3 * HOUR);
   });
 
   it('classe en 4 états selon les seuils 20 / 55 / 80 %', () => {
@@ -786,9 +786,9 @@ describe('biométrie en base', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(8);
+      expect(upgraded.verno).toBe(9);
       const { tracking: _legacy, ...rest } = exercise;
-      expect(await upgraded.exercises.get('seed-dip')).toEqual({ ...rest, trackingMode: 'bodyweight', tracksDistance: false, environment: 'home' });
+      expect(await upgraded.exercises.get('seed-dip')).toEqual({ ...rest, muscles: ['chest_mid', 'triceps_lateral'], muscleRoles: { chest_mid: 'primary', triceps_lateral: 'secondary' }, trackingMode: 'bodyweight', tracksDistance: false, environment: 'home' });
       expect(await upgraded.workouts.get('w1')).toEqual({ ...workout, templateId: null, title: null, sessionRpe: null });
       expect(await upgraded.sets.get('s1')).toEqual({ ...set, addedWeightKg: 0, distanceMeters: null, bodyweightKg: null, rpe: null });
       expect(await upgraded.bodyMetrics.count()).toBe(0);
@@ -859,16 +859,16 @@ describe('biométrie en base', () => {
     const workout = await startWorkout();
     const first = await addSet(workout.id, 'seed-dip', { reps: 20 });
     await updateSet(first.id, { completed: true });
-    const before = (await getMuscleFatigue()).chest.percent;
+    const before = (await getMuscleFatigue()).chest_lower.percent;
     expect((await getSetsForWorkout(workout.id))[0]?.bodyweightKg).toBe(70); // réglage par défaut
 
     await saveBodyMetric(toDayKey(Date.now()), 100);
-    expect((await getMuscleFatigue()).chest.percent).toBe(before); // série déjà validée : poids figé
+    expect((await getMuscleFatigue()).chest_lower.percent).toBe(before); // série déjà validée : poids figé
 
     const second = await addSet(workout.id, 'seed-dip', { reps: 20 });
     await updateSet(second.id, { completed: true });
     expect((await getSetsForWorkout(workout.id))[1]?.bodyweightKg).toBe(100);
-    expect((await getMuscleFatigue()).chest.percent).toBeGreaterThan(before);
+    expect((await getMuscleFatigue()).chest_lower.percent).toBeGreaterThan(before);
 
     await updateSet(second.id, { completed: false });
     expect((await getSetsForWorkout(workout.id))[1]?.bodyweightKg).toBeNull();
@@ -1028,7 +1028,7 @@ describe('modèles de séances & migration v4', () => {
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
     try {
-      expect(upgraded.verno).toBe(8);
+      expect(upgraded.verno).toBe(9);
       const pull = await upgraded.exercises.get('pull');
       expect(pull).toMatchObject({ trackingMode: 'bodyweight', tracksDistance: false });
       expect(pull && 'tracking' in pull).toBe(false);
@@ -1302,11 +1302,11 @@ describe('copilote : stagnation & fatigue', () => {
   it('alerte avant un modèle dont un muscle principal dépasse 80 % de fatigue', () => {
     const byId = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
     const fatigue = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m, { percent: 10 }])) as Record<(typeof MUSCLE_GROUPS)[number], { percent: number }>;
-    fatigue.chest = { percent: 86 };
+    fatigue.chest_mid = { percent: 86 };
     const push = SEED_TEMPLATES.find((t) => t.id === 'tpl-gym-push')!;
     const warning = analyzeTemplateFatigue(push, byId, fatigue, SEED_TEMPLATES);
-    expect(warning).toMatchObject({ kind: 'fatigue-warning', exerciseId: null, target: null, muscles: [{ muscle: 'chest', percent: 86 }] });
-    expect(warning?.message).toMatch(/Pectoraux 86 %/);
+    expect(warning).toMatchObject({ kind: 'fatigue-warning', exerciseId: null, target: null, muscles: [{ muscle: 'chest_mid', percent: 86 }] });
+    expect(warning?.message).toMatch(/Pectoraux · faisceau sternal 86 %/);
     expect(warning?.alternativeTemplateId).not.toBeNull();
     expect(warning?.alternativeTemplateId).not.toBe('tpl-gym-push');
     expect(analyzeTemplateFatigue(SEED_TEMPLATES.find((t) => t.id === 'tpl-gym-legs')!, byId, fatigue)).toBeNull();
@@ -1378,7 +1378,7 @@ describe('copilote : isolation lecture seule & local', () => {
     expect(suggestions[0]).toMatchObject({ kind: 'progressive-overload', target: { weightKg: 82.5, reps: 6 } });
     expect(suggestions.every((s) => s.requiresHumanApproval)).toBe(true);
     // 9 × 80 kg × 12 aujourd'hui : pectoraux à 100 % → alerte sur les modèles qui les sollicitent
-    expect(warnings.get('tpl-gym-push')?.muscles[0]).toEqual({ muscle: 'chest', percent: 100 });
+    expect(warnings.get('tpl-gym-push')?.muscles[0]).toEqual({ muscle: 'chest_mid', percent: 100 });
     expect(warnings.has('tpl-gym-legs')).toBe(false);
   });
 
@@ -1449,10 +1449,10 @@ describe('export CSV', () => {
     expect(lines).toHaveLength(1 + 4); // série non validée exclue
     expect(lines.slice(1).every((l) => l.split(';').length === 15)).toBe(true);
     // Charge : 1RM Epley 80 × (1 + 10/30) = 106,67 ; tonnage 800
-    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;1;80;;10;;;8;106,67;800;');
-    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;2;82,5;;8;;;;104,5;660;');
+    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;1;80;;10;;;8;106,67;800;');
+    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;2;82,5;;8;;;;104,5;660;');
     // Poids du corps : poids relevé (80) + lest (10) = 90 kg → 1RM 114, tonnage 720
-    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Dorsaux;1;;10;8;;;;114;720;');
+    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Grand dorsal;1;;10;8;;;;114;720;');
     // Chrono : durée et distance, pas de 1RM, tonnage 0
     expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;');
   });
@@ -1490,7 +1490,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1607,8 +1607,8 @@ describe('copilote : saisie en langage naturel (parseur local)', () => {
   it('regroupe les alertes de fatigue en une seule recommandation', () => {
     const byId = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
     const fatigue = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m, { percent: 10 }])) as Record<(typeof MUSCLE_GROUPS)[number], { percent: number }>;
-    fatigue.chest = { percent: 92 };
-    fatigue.triceps = { percent: 85 };
+    fatigue.chest_mid = { percent: 92 };
+    fatigue.triceps_lateral = { percent: 85 };
     const warnings = new Map(
       SEED_TEMPLATES.map((t) => [t.id, analyzeTemplateFatigue(t, byId, fatigue, SEED_TEMPLATES)] as const).filter(
         (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => entry[1] !== null,
@@ -1617,8 +1617,8 @@ describe('copilote : saisie en langage naturel (parseur local)', () => {
     expect(warnings.size).toBeGreaterThan(1);
     const summary = summarizeFatigueWarnings(warnings, SEED_TEMPLATES);
     expect(summary).toMatchObject({ kind: 'fatigue-warning', target: null, requiresHumanApproval: true });
-    expect(summary?.muscles.map((m) => m.muscle)).toEqual(['chest', 'triceps']);
-    expect(summary?.message).toMatch(/Pectoraux 92 %, Triceps 85 %/);
+    expect(summary?.muscles.map((m) => m.muscle)).toEqual(['chest_mid', 'triceps_lateral']);
+    expect(summary?.message).toMatch(/Pectoraux · faisceau sternal 92 %, Triceps[^,%]* 85 %/);
     expect(summary?.message).toMatch(/« Haut du corps · Poussée »/);
     expect(summarizeFatigueWarnings(new Map(), SEED_TEMPLATES)).toBeNull();
   });
@@ -1908,7 +1908,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(15);
+    expect(file.schemaVersion).toBe(16);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -1991,17 +1991,17 @@ describe('muscles sollicités (v8.4)', () => {
     });
     expect((await getMuscleFatigue(now)).forearms.percent).toBe(0);
 
-    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest', 'triceps', 'shoulders', 'forearms']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest_mid', 'triceps_lateral', 'deltoid_anterior', 'forearms']);
     const fatigue = await getMuscleFatigue(now);
     expect(fatigue.forearms.percent).toBeGreaterThan(0);
     expect(fatigue.forearms.lastExerciseId).toBe('seed-bench-press');
     // Réglage propre à la séance : la bibliothèque n'a pas changé.
     expect((await db.exercises.get('seed-bench-press'))?.muscles).not.toContain('forearms');
-    expect(await getWorkoutExerciseMuscles(workout.id, 'seed-bench-press')).toMatchObject({ overridden: true, muscles: ['chest', 'triceps', 'shoulders', 'forearms'] });
+    expect(await getWorkoutExerciseMuscles(workout.id, 'seed-bench-press')).toMatchObject({ overridden: true, muscles: ['chest_mid', 'triceps_lateral', 'deltoid_anterior', 'forearms'] });
 
     // Retirer un muscle fonctionne aussi ; revenir au défaut supprime l'ajustement.
-    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest']);
-    expect((await getMuscleFatigue(now)).triceps.percent).toBe(0);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest_mid']);
+    expect((await getMuscleFatigue(now)).triceps_lateral.percent).toBe(0);
     await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', seed('bench-press').muscles);
     expect((await db.workouts.get(workout.id))?.muscleOverrides).toBeUndefined();
     await expect(setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', [])).rejects.toThrow(/au moins un muscle/);
@@ -2028,24 +2028,24 @@ describe('muscles sollicités (v8.4)', () => {
         { exerciseId: 'seed-dip', sets: [draftSet({ reps: 10 })] },
       ],
     });
-    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest', 'forearms']);
-    await setWorkoutExerciseMuscles(workout.id, 'seed-dip', ['triceps', 'chest']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', ['chest_mid', 'forearms']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-dip', ['triceps_lateral', 'chest_mid']);
     const draft = (await getWorkoutDraft(workout.id))!;
     await updatePastWorkout(workout.id, { ...draft, entries: draft.entries.filter((e) => e.exerciseId === 'seed-bench-press') });
-    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-bench-press': { chest: 'primary', forearms: 'secondary' } });
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-bench-press': { chest_mid: 'primary', forearms: 'secondary' } });
   });
 
   it('exporte et restaure les muscles ajustés (format 10)', async () => {
     await syncSeedExercises();
     const workout = await logPastWorkout({ startedAt: Date.now() - 3_600_000, title: null, templateId: null, entries: [{ exerciseId: 'seed-barbell-row', sets: [draftSet({ weightKg: 60, reps: 10 })] }] });
-    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'lats', 'forearms']);
-    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['back_upper', 'forearms'], { remember: false });
+    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'lats', 'forearms']);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
-    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-barbell-row': { back_upper: 'primary', forearms: 'secondary' } });
+    expect((await db.workouts.get(workout.id))?.muscleOverrides).toEqual({ 'seed-barbell-row': { traps_mid_rhomboids: 'primary', forearms: 'secondary' } });
   });
 });
 
@@ -2110,7 +2110,7 @@ describe('copilote sensations & bilans (v9)', () => {
     expect(last.title).toBe('Rowing barre : 62,5 kg');
     expect(last.lines[0]).toContain('60 kg × 10 · 62,5 kg × 8');
     expect((await answerQuestion({ intent: 'sessions-week', exerciseId: null, muscle: null }, copilotReadonlyAdapter, NOW)).title).toBe('1 séance cette semaine');
-    expect((await answerQuestion({ intent: 'fatigue', exerciseId: null, muscle: 'chest' }, copilotReadonlyAdapter, NOW)).title).toMatch(/^Pectoraux : \d+ %$/);
+    expect((await answerQuestion({ intent: 'fatigue', exerciseId: null, muscle: 'chest_mid' }, copilotReadonlyAdapter, NOW)).title).toMatch(/^Pectoraux : jusqu'à \d+ %$/);
     expect((await answerQuestion({ intent: 'unknown', exerciseId: null, muscle: null }, copilotReadonlyAdapter, NOW)).title).toBe('Question non reconnue');
     expect(await db.workouts.count()).toBe(before); // rien n'est écrit
   });
@@ -2205,7 +2205,7 @@ describe('copilote sensations & bilans (v9)', () => {
     await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
     expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(15);
+    expect(exported.schemaVersion).toBe(16);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2249,7 +2249,7 @@ describe('hiérarchie musculaire à 3 niveaux (v9.1)', () => {
   it('pondère principal 100 %, secondaire 50 %, stabilisateur 22 %', () => {
     expect(MUSCLE_ROLE_WEIGHTS).toEqual({ primary: 1, secondary: 0.5, tertiary: 0.22 });
     expect(TERTIARY_WEIGHT).toBe(0.22);
-    expect(rolesOf(seed('barbell-row'))).toEqual({ lats: 'primary', back_upper: 'secondary', biceps: 'secondary', shoulders: 'secondary', forearms: 'tertiary' });
+    expect(rolesOf(seed('barbell-row'))).toEqual({ lats: 'primary', traps_mid_rhomboids: 'secondary', biceps: 'secondary', deltoid_posterior: 'secondary', forearms: 'tertiary' });
     expect(muscleWeights(seed('barbell-row')).get('forearms')).toBe(0.22);
     // Préhension en stabilisateur sur les tirages et les curls ; isolation directe : principal.
     for (const id of ['lat-pulldown', 'seated-row', 'cable-row', 'pull-up', 'deadlift', 'romanian-deadlift', 'shrug', 'db-curl', 'barbell-curl', 'cable-curl']) {
@@ -2257,7 +2257,7 @@ describe('hiérarchie musculaire à 3 niveaux (v9.1)', () => {
     }
     expect(rolesOf(seed('wrist-curl')).forearms).toBe('primary');
     // Ancien format (liste) : 1er principal, suivants secondaires.
-    expect(normalizeRoles(['chest', 'triceps'])).toEqual({ chest: 'primary', triceps: 'secondary' });
+    expect(normalizeRoles(['chest', 'triceps'])).toEqual({ chest_mid: 'primary', triceps_lateral: 'secondary' });
     expect(normalizeRoles({ forearms: 'tertiary' })).toEqual({ forearms: 'primary' }); // toujours un principal
     expect(normalizeRoles({ cou: 'primary' })).toBeNull();
   });
@@ -2288,18 +2288,18 @@ describe('hiérarchie musculaire à 3 niveaux (v9.1)', () => {
     await syncSeedExercises();
     const now = Date.now();
     const workout = await logPastWorkout({ startedAt: now - 3_600_000, title: null, templateId: null, entries: [{ exerciseId: 'seed-bench-press', sets: [draftSet({ weightKg: 80, reps: 8 })] }] });
-    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { chest: 'primary', triceps: 'secondary', forearms: 'tertiary' });
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { chest_mid: 'primary', triceps_lateral: 'secondary', forearms: 'tertiary' });
     expect(await getWorkoutExerciseMuscles(workout.id, 'seed-bench-press')).toMatchObject({
       overridden: true,
-      roles: { chest: 'primary', triceps: 'secondary', forearms: 'tertiary' },
-      muscles: ['chest', 'triceps', 'forearms'],
+      roles: { chest_mid: 'primary', triceps_lateral: 'secondary', forearms: 'tertiary' },
+      muscles: ['chest_mid', 'triceps_lateral', 'forearms'],
     });
     const f = await getMuscleFatigue(now);
     expect(f.forearms.percent).toBeGreaterThan(0);
-    expect(f.forearms.percent).toBeLessThan(f.triceps.percent);
-    await expect(setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { triceps: 'secondary' })).rejects.toThrow(/principal/);
-    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { chest: 'primary', shoulders: 'tertiary' }, { remember: true });
-    expect(await db.exercises.get('seed-bench-press')).toMatchObject({ muscleRoles: { chest: 'primary', shoulders: 'tertiary' }, musclesCustomized: true });
+    expect(f.forearms.percent).toBeLessThan(f.triceps_lateral.percent);
+    await expect(setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { triceps_lateral: 'secondary' })).rejects.toThrow(/principal/);
+    await setWorkoutExerciseMuscles(workout.id, 'seed-bench-press', { chest_mid: 'primary', deltoid_anterior: 'tertiary' }, { remember: true });
+    expect(await db.exercises.get('seed-bench-press')).toMatchObject({ muscleRoles: { chest_mid: 'primary', deltoid_anterior: 'tertiary' }, musclesCustomized: true });
   });
 
   it('migre les muscles ajustés de la v8.4 (listes) vers des rôles', async () => {
@@ -2320,8 +2320,8 @@ describe('hiérarchie musculaire à 3 niveaux (v9.1)', () => {
     legacy.close();
     const upgraded = new TrackLabDB(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(8);
-    expect((await upgraded.workouts.get('w'))?.muscleOverrides).toEqual({ 'seed-bench-press': { chest: 'primary', forearms: 'secondary' } });
+    expect(upgraded.verno).toBe(9);
+    expect((await upgraded.workouts.get('w'))?.muscleOverrides).toEqual({ 'seed-bench-press': { chest_mid: 'primary', forearms: 'secondary' } });
     upgraded.close();
   });
 });
@@ -2410,7 +2410,7 @@ describe('Gemini : modèle le plus récent et routage des ressentis (v9.1)', () 
     expect(result.error).toBeNull();
     expect(result.actions).toEqual([]);
     expect(result.review?.note).toBe('Bonne séance. Épaules un peu raides.');
-    expect(result.review?.extraMuscles).toEqual(['shoulders']);
+    expect(result.review?.extraMuscles).toEqual(['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior']);
     const feeling = interpretLocalFull('Je me suis senti lourd aujourd’hui', SEED_EXERCISES);
     expect(feeling.review?.note).toBe('Je me suis senti lourd aujourd’hui.');
     expect(interpretLocalFull('Bilan', SEED_EXERCISES).review).toBeNull(); // rien à retenir
@@ -2422,11 +2422,11 @@ describe('séance sur mesure : create_workout (v9.1)', () => {
 
   it('comprend la demande : muscles visés et muscles à ménager', () => {
     const request = detectWorkoutRequest("Crée-moi une séance dos, arrière d'épaule et biceps en ménageant mes avant-bras")!;
-    expect(new Set(request.targetMuscles)).toEqual(new Set(['back_upper', 'lats', 'shoulders', 'biceps']));
+    expect(new Set(request.targetMuscles)).toEqual(new Set(['traps_mid_rhomboids', 'lats', 'deltoid_posterior', 'biceps']));
     expect(request.avoidMuscles).toEqual(['forearms']);
     expect(detectWorkoutRequest('Propose une séance jambes à la maison, 4 exercices')).toMatchObject({ environment: 'home', exerciseCount: 4 });
     expect(detectWorkoutRequest('3x10 rowing barre 60kg')).toBeNull();
-    expect(interpretLocalFull('Prépare-moi un entraînement haut du corps', SEED_EXERCISES).workoutRequest).toMatchObject({ targetMuscles: expect.arrayContaining(['chest', 'lats']) });
+    expect(interpretLocalFull('Prépare-moi un entraînement haut du corps', SEED_EXERCISES).workoutRequest).toMatchObject({ targetMuscles: expect.arrayContaining(['chest_mid', 'lats']) });
   });
 
   it('prépare la séance sur l’appareil avec les poids habituels du Carnet', async () => {
@@ -2462,7 +2462,7 @@ describe('séance sur mesure : create_workout (v9.1)', () => {
     const pullUp = plan.items.find((i) => i.exerciseId === 'seed-pull-up');
     if (pullUp) expect(pullUp.addedWeightKg).toBe(10);
     expect(plan.items.some((i) => i.weightKg !== null || i.addedWeightKg !== null)).toBe(true);
-    expect(plan.notes.join(' ')).toMatch(/Avant-bras ménagés/);
+    expect(plan.notes.join(' ')).toMatch(/Avant-bras & poigne ménagés/);
     expect(await db.workouts.count()).toBe(before); // rien n'est écrit sans validation
   });
 
@@ -2479,7 +2479,7 @@ describe('séance sur mesure : create_workout (v9.1)', () => {
     const plan = (await planWorkout({ targetMuscles: ['biceps', 'lats'], avoidMuscles: [], exerciseIds: [], environment: null, exerciseCount: 4 }, copilotReadonlyAdapter, now))!;
     const byId = new Map(SEED_EXERCISES.map((e) => [e.id, e]));
     expect(plan.items.every((i) => rolesOf(byId.get(i.exerciseId)!).biceps !== 'primary')).toBe(true);
-    expect(plan.notes.join(' ')).toMatch(/Biceps trop fatigués \(\d+ %\)/);
+    expect(plan.notes.join(' ')).toMatch(/Biceps & brachial trop fatigués \(\d+ %\)/);
   });
 
   it('valide la demande renvoyée par Gemini (muscles fermés, exercices connus)', () => {
@@ -2585,15 +2585,15 @@ describe('copilote V10 : réflexion minimale et mémoire de discussion', () => {
     // Tour 2 : à la maison, épaules fatiguées.
     const refined = interpretLocalFull('Plutôt à la maison, mes épaules sont fatiguées', SEED_EXERCISES, Date.now(), { previousRequest: previous });
     expect(refined.notice).toBe('Séance précédente ajustée.');
-    expect(refined.workoutRequest).toMatchObject({ environment: 'home', avoidMuscles: ['shoulders'] });
-    expect(refined.workoutRequest!.targetMuscles).toEqual(expect.arrayContaining(['back_upper', 'lats', 'biceps']));
+    expect(refined.workoutRequest).toMatchObject({ environment: 'home', avoidMuscles: ['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior'] });
+    expect(refined.workoutRequest!.targetMuscles).toEqual(expect.arrayContaining(['traps_mid_rhomboids', 'lats', 'biceps']));
     const plan = (await planWorkout(refined.workoutRequest!, copilotReadonlyAdapter))!;
     expect(plan.items.length).toBeGreaterThan(0);
     expect(plan.items.every((i) => byId.get(i.exerciseId)!.environment === 'home')).toBe(true);
-    expect(plan.items.every((i) => !['primary', 'secondary'].includes(rolesOf(byId.get(i.exerciseId)!).shoulders ?? ''))).toBe(true);
+    expect(plan.items.every((i) => !['primary', 'secondary'].includes(rolesOf(byId.get(i.exerciseId)!).deltoid_anterior ?? ''))).toBe(true);
     // Tour 3 : biceps fatigués aussi ; rien ne convient à la maison → exercices d'autres lieux, signalés.
     const third = refineWorkoutRequest(refined.workoutRequest!, 'mes biceps sont fatigués')!;
-    expect(third.avoidMuscles).toEqual(expect.arrayContaining(['shoulders', 'biceps']));
+    expect(third.avoidMuscles).toEqual(expect.arrayContaining(['deltoid_anterior', 'biceps']));
     const wider = (await planWorkout(third, copilotReadonlyAdapter))!;
     expect(wider.notes.join(' ')).toMatch(/Aucun exercice à la maison ne convient/);
     expect(wider.items.every((i) => !['primary', 'secondary'].includes(rolesOf(byId.get(i.exerciseId)!).biceps ?? ''))).toBe(true);
@@ -3000,7 +3000,7 @@ describe('pilules accordéon (v10.2)', () => {
   it('Anatomie : charges regroupées par muscle ; Progression : cycle ouvert, le reste replié', async () => {
     const anatomy = (await import('../views/AnatomyView.tsx?raw')).default as string;
     expect(anatomy).toContain('<Disclosure');
-    expect(anatomy).toMatch(/title=\{MUSCLE_LABELS\[muscle\]\}/);
+    expect(anatomy).toMatch(/title=\{parent\.label\}/);
     const progression = (await import('../views/ProgressionView.tsx?raw')).default as string;
     expect(progression).toMatch(/title="Cycle d'entraînement"[\s\S]*?defaultOpen/);
     expect(progression.match(/defaultOpen/g)).toHaveLength(1);

@@ -1,39 +1,11 @@
 import Dexie, { type Table } from 'dexie';
-import {
-  EXERCISE_CATEGORIES,
-  EXPORT_SCHEMA_VERSION,
-  LEGACY_MUSCLE_MAP,
-  LEGACY_TRACKING_MAP,
-  MUSCLE_GROUPS,
-  SUPPORTED_EXPORT_VERSIONS,
-  TEMPLATE_ENVIRONMENTS,
-  TRACKING_MODES,
-  type AppSettings,
-  type BodyMetric,
-  type Exercise,
-  type ExercisePref,
-  type ExportPayload,
-  type MuscleGroup,
-  type SetPatch,
-  type SetValues,
-  type SettingsEntry,
-  type PastWorkoutDraft,
-  type SavedRoute,
-  type TemplateItem,
-  type TrackingMode,
-  type Workout,
-  type WorkoutSet,
-  type WorkoutTemplate,
-  CATEGORY_LABELS,
-  MUSCLE_LABELS,
-  type ExerciseCategory,
-} from '../types/workout';
+import { EXERCISE_CATEGORIES, EXPORT_SCHEMA_VERSION, LEGACY_MUSCLE_MAP, LEGACY_TRACKING_MAP, MUSCLE_GROUPS, SUPPORTED_EXPORT_VERSIONS, TEMPLATE_ENVIRONMENTS, TRACKING_MODES, type AppSettings, type BodyMetric, type Exercise, type ExercisePref, type ExportPayload, type MuscleGroup, type SetPatch, type SetValues, type SettingsEntry, type PastWorkoutDraft, type SavedRoute, type TemplateItem, type TrackingMode, type Workout, type WorkoutSet, type WorkoutTemplate, CATEGORY_LABELS, type ExerciseCategory, musclesFromText } from '../types/workout';
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
 import { cleanTrack, type TrackSample } from '../utils/telemetry';
 import { legacyRoles, normalizeRoles, orderedMuscles, rolesOf, sameRoles, type MuscleRoles } from '../utils/muscleRoles';
 import { pathDistance, type TrackPoint } from '../utils/geo';
-import { computeMuscleFatigue, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { computeMuscleFatigue, EFFECTIVE_SETS_WINDOW_DAYS, effectiveSetsByMuscle, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
 import type { CsvBodyMetric, CsvSession, CsvSetRow } from '../utils/csvImport';
@@ -213,6 +185,36 @@ export class TrackLabDB extends Dexie {
     this.version(8)
       .stores({})
       .upgrade(async (tx) => {
+        await tx
+          .table('workouts')
+          .toCollection()
+          .modify((w: Record<string, unknown>) => {
+            if (!isRecord(w.muscleOverrides)) return;
+            const next: Record<string, MuscleRoles> = {};
+            for (const [id, value] of Object.entries(w.muscleOverrides)) {
+              const roles = normalizeRoles(value);
+              if (roles) next[id] = roles;
+            }
+            if (Object.keys(next).length) w.muscleOverrides = next;
+            else delete w.muscleOverrides;
+          });
+      });
+    // V12 : 12 groupes → 21 faisceaux. Exercices (listes et rôles) et ajustements des séances
+    // convertis (`chest` → `chest_mid`, `shoulders` → `deltoid_lateral`…) ; la bibliothèque est
+    // ensuite réassignée à ses faisceaux exacts par `syncSeedExercises`.
+    this.version(9)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table('exercises')
+          .toCollection()
+          .modify((e: Record<string, unknown>) => {
+            const muscles = normalizeMuscleIds(Array.isArray(e.muscles) ? e.muscles : []);
+            const roles = normalizeRoles(e.muscleRoles ?? muscles);
+            e.muscles = roles ? orderedMuscles(roles) : muscles;
+            if (roles) e.muscleRoles = roles;
+            else delete e.muscleRoles;
+          });
         await tx
           .table('workouts')
           .toCollection()
@@ -490,6 +492,15 @@ export async function getMuscleFatigue(now: number = Date.now()): Promise<Muscle
   });
 }
 
+/** Séries effectives des 7 derniers jours par faisceau (V12, panneau des faisceaux de l'onglet Corps). */
+export async function getEffectiveSets(now: number = Date.now()): Promise<Record<MuscleGroup, number>> {
+  const [sets, exercises] = await Promise.all([
+    getRecentCompletedSets(now - EFFECTIVE_SETS_WINDOW_DAYS * 24 * 3_600_000),
+    db.exercises.toArray(),
+  ]);
+  return effectiveSetsByMuscle(sets, new Map(exercises.map((e) => [e.id, e])), now, await getMuscleOverrideResolver(sets));
+}
+
 /**
  * Résolveur des muscles ajustés par séance (V8.4) pour un lot de séries : renvoie les
  * muscles de la séance de la série s'ils ont été ajustés, sinon `undefined`.
@@ -593,7 +604,6 @@ type ExerciseSeed = Pick<CsvSetRow, 'exercise' | 'category' | 'muscle'> & Partia
 async function ensureExercises(rows: readonly ExerciseSeed[]): Promise<{ byName: Map<string, Exercise>; created: number }> {
   const byName = new Map((await db.exercises.toArray()).map((e) => [normalizeName(e.name), e]));
   const categoryOf = new Map(Object.entries(CATEGORY_LABELS).map(([k, v]) => [normalizeName(v), k as ExerciseCategory]));
-  const muscleOf = new Map(Object.entries(MUSCLE_LABELS).map(([k, v]) => [normalizeName(v), k as MuscleGroup]));
   let created = 0;
   for (const row of rows) {
     const name = normalizeName(row.exercise);
@@ -605,10 +615,8 @@ async function ensureExercises(rows: readonly ExerciseSeed[]): Promise<{ byName:
     const trackingMode: TrackingMode =
       reps === null && duration !== null ? 'timed' : added !== null || (reps !== null && (weight === null || weight === 0) && row.weightKg !== undefined) ? 'bodyweight' : 'weighted';
     const category = categoryOf.get(normalizeName(row.category)) ?? (trackingMode === 'timed' ? 'cardio' : trackingMode === 'bodyweight' ? 'bodyweight' : 'free-weight');
-    const named = row.muscle
-      .split(/[,;/+]/)
-      .map((m) => muscleOf.get(normalizeName(m)))
-      .filter((m): m is MuscleGroup => m !== undefined);
+    // Libellé actuel, ancien libellé (« Pectoraux », « Épaules »…) ou identifiant (V12).
+    const named = musclesFromText(row.muscle);
     const muscles = named.length > 0 ? named : guessMusclesFromName(row.exercise, trackingMode, [...byName.values()]);
     const exercise = await addExercise({
       name: row.exercise.trim().slice(0, 60),
@@ -632,16 +640,25 @@ export function guessMusclesFromName(name: string, mode: TrackingMode, known: re
   const n = normalizeName(name);
   const KEYWORDS: [RegExp, MuscleGroup][] = [
     [/curl|biceps/, 'biceps'],
-    [/triceps|barre au front|kickback/, 'triceps'],
+    [/derriere la tete|barre au front|skull/, 'triceps_long'],
+    [/triceps|kickback/, 'triceps_lateral'],
     [/mollet|calf/, 'calves'],
-    [/abdo|crunch|gainage|planche|plank|sit.?up/, 'abs'],
+    [/oblique|rotation|russian|pallof|lateral du buste/, 'abs_obliques'],
+    [/abdo|crunch|gainage|planche|plank|sit.?up/, 'abs_rectus'],
+    [/adduct/, 'adductors'],
     [/squat|presse|fente|lunge|leg ext|cuisse|quadri/, 'quads'],
     [/ischio|leg curl|souleve|deadlift/, 'hamstrings'],
     [/fessier|hip thrust|glute|abduct/, 'glutes'],
-    [/epaule|elevation|militaire|shoulder|oiseau/, 'shoulders'],
-    [/developpe|pompe|pec|dips|ecarte|bench|chest/, 'chest'],
-    [/tirage|traction|pull|rowing|row|dorsa|lat/, 'lats'],
-    [/shrug|trapeze|lombaire/, 'back_upper'],
+    [/laterale|menton/, 'deltoid_lateral'],
+    [/oiseau|face pull|arriere d epaule/, 'deltoid_posterior'],
+    [/epaule|frontale|militaire|shoulder|arnold/, 'deltoid_anterior'],
+    [/incline/, 'chest_upper'],
+    [/decline|dips/, 'chest_lower'],
+    [/developpe|pompe|pec|ecarte|bench|chest/, 'chest_mid'],
+    [/lombaire/, 'lower_back'],
+    [/shrug|trapeze/, 'traps_upper'],
+    [/tirage horizontal|rowing|row/, 'traps_mid_rhomboids'],
+    [/tirage|traction|pull|dorsa|lat/, 'lats'],
     [/poignet|grip|avant.?bras/, 'forearms'],
   ];
   const hit = KEYWORDS.find(([re]) => re.test(n));
@@ -652,7 +669,7 @@ export function guessMusclesFromName(name: string, mode: TrackingMode, known: re
   const mine = new Set(words(name));
   const similar = known.find((e) => e.muscles.length > 0 && words(e.name).some((w) => mine.has(w)));
   if (similar) return [similar.muscles[0]!];
-  return [mode === 'timed' ? 'quads' : 'abs'];
+  return [mode === 'timed' ? 'quads' : 'abs_rectus'];
 }
 
 /** Importe une liste d'exercices (V10.3) : seuls les noms inconnus sont créés. */

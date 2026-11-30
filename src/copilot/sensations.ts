@@ -6,7 +6,7 @@
  * vise un exercice précis. Fonctions pures : aucune lecture de la base, aucune écriture,
  * aucun réseau. Ce ne sont que des PROPOSITIONS, validées dans l'UI.
  */
-import type { Exercise, MuscleGroup } from '../types/workout';
+import { type Exercise, type MuscleGroup, parentOf } from '../types/workout';
 import type { SessionReview } from './actions';
 import { matchExercise, normalize } from './nlParser';
 
@@ -15,20 +15,39 @@ type ExerciseInfo = Pick<Exercise, 'id' | 'name' | 'trackingMode' | 'tracksDista
 export const MAX_NOTE_LENGTH = 280;
 export const MAX_EXERCISE_NOTE_LENGTH = 80;
 
-/** Mots (normalisés, sans accents) désignant chaque groupe musculaire. */
-export const MUSCLE_WORDS: ReadonlyArray<readonly [MuscleGroup, readonly string[]]> = [
-  ['forearms', ['avant bras', 'avantbras', 'poignet', 'poignets', 'poigne', 'grip', 'prehension']],
-  ['biceps', ['biceps', 'bicep']],
-  ['triceps', ['triceps', 'tricep']],
-  ['chest', ['pecs', 'pectoraux', 'pectoral', 'poitrine']],
-  ['shoulders', ['epaule', 'epaules', 'deltoide', 'deltoides', 'delto', 'deltos']],
-  ['lats', ['dorsaux', 'dorsal', 'grand dorsal']],
-  ['back_upper', ['haut du dos', 'trapeze', 'trapezes', 'dos', 'lombaires', 'lombaire']],
-  ['abs', ['abdos', 'abdominaux', 'ventre', 'sangle']],
-  ['quads', ['quadriceps', 'quadri', 'quadris', 'cuisse', 'cuisses']],
-  ['hamstrings', ['ischio', 'ischios', 'ischio jambiers', 'ischiojambiers']],
-  ['glutes', ['fessiers', 'fessier', 'fesses', 'fesse']],
-  ['calves', ['mollet', 'mollets']],
+/**
+ * Mots (normalisés, sans accents) désignant des faisceaux (V12). Une expression précise
+ * (« haut des pecs », « arrière d'épaule ») l'emporte sur le mot général de son groupe
+ * (« pecs », « épaules »), qui vise tous les faisceaux du groupe.
+ */
+export const MUSCLE_WORDS: ReadonlyArray<readonly [readonly MuscleGroup[], readonly string[], boolean]> = [
+  // Précis (true) : un faisceau.
+  [['chest_upper'], ['haut des pecs', 'pecs hauts', 'haut des pectoraux', 'pectoraux hauts', 'claviculaire', 'claviculaires'], true],
+  [['chest_lower'], ['bas des pecs', 'pecs bas', 'bas des pectoraux', 'pectoraux bas'], true],
+  [['chest_mid'], ['milieu des pecs', 'sternal', 'sternaux'], true],
+  [['deltoid_anterior'], ['avant d epaule', 'avant des epaules', 'avant de l epaule', 'deltoide anterieur', 'deltoides anterieurs', 'delto avant', 'deltos avant'], true],
+  [['deltoid_lateral'], ['deltoide lateral', 'deltoides lateraux', 'delto lateral', 'deltos lateraux', 'cote de l epaule', 'cotes des epaules'], true],
+  [['deltoid_posterior'], ['arriere d epaule', 'arriere des epaules', 'arriere d epaules', 'arriere de l epaule', 'deltoide posterieur', 'deltoides posterieurs', 'delto arriere', 'deltos arriere'], true],
+  [['traps_upper'], ['trapeze', 'trapezes', 'trapezes superieurs', 'haut des trapezes'], true],
+  [['traps_mid_rhomboids'], ['rhomboide', 'rhomboides', 'milieu du dos', 'entre les omoplates'], true],
+  [['lower_back'], ['lombaires', 'lombaire', 'bas du dos'], true],
+  [['triceps_long'], ['chef long', 'long chef'], true],
+  [['abs_obliques'], ['obliques', 'oblique', 'flancs', 'transverse'], true],
+  [['adductors'], ['adducteurs', 'adducteur', 'interieur des cuisses', 'interieur de la cuisse'], true],
+  // Généraux (false) : tous les faisceaux du groupe cités.
+  [['forearms'], ['avant bras', 'avantbras', 'poignet', 'poignets', 'poigne', 'grip', 'prehension'], false],
+  [['biceps'], ['biceps', 'bicep'], false],
+  [['triceps_lateral', 'triceps_long'], ['triceps', 'tricep'], false],
+  [['chest_upper', 'chest_mid', 'chest_lower'], ['pecs', 'pectoraux', 'pectoral', 'poitrine'], false],
+  [['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior'], ['epaule', 'epaules', 'deltoide', 'deltoides', 'delto', 'deltos'], false],
+  [['lats'], ['dorsaux', 'dorsal', 'grand dorsal'], false],
+  [['traps_upper', 'traps_mid_rhomboids'], ['haut du dos'], false],
+  [['traps_mid_rhomboids', 'lats'], ['dos'], false],
+  [['abs_rectus', 'abs_obliques'], ['abdos', 'abdominaux', 'ventre', 'sangle'], false],
+  [['quads'], ['quadriceps', 'quadri', 'quadris', 'cuisse', 'cuisses'], false],
+  [['hamstrings'], ['ischio', 'ischios', 'ischio jambiers', 'ischiojambiers'], false],
+  [['glutes'], ['fessiers', 'fessier', 'fesses', 'fesse'], false],
+  [['calves'], ['mollet', 'mollets'], false],
 ];
 
 /** Douleur, crampe, brûlure… : le muscle cité est ajouté à la fatigue 72 h. */
@@ -69,10 +88,18 @@ export function splitSensationClauses(text: string): string[] {
 export function musclesIn(text: string): MuscleGroup[] {
   const n = words(text);
   const found: MuscleGroup[] = [];
-  for (const [muscle, words] of MUSCLE_WORDS) {
-    if (words.some((w) => hasPhrase(n, w)) && !found.includes(muscle)) found.push(muscle);
+  const precise = new Set<string>();
+  for (const [muscles, list, isPrecise] of MUSCLE_WORDS) {
+    if (!list.some((w) => hasPhrase(n, w))) continue;
+    // Le mot général d'un groupe déjà précisé (« pecs » dans « bas des pecs ») n'ajoute rien.
+    if (!isPrecise && muscles.some((m) => precise.has(parentOf(m)))) continue;
+    // « haut du dos » / « bas du dos » ne comptent pas aussi « dos » seul.
+    if (!isPrecise && list.includes('dos') && /(?:haut|bas|milieu) du dos/.test(n)) continue;
+    for (const m of muscles) {
+      if (isPrecise) precise.add(parentOf(m));
+      if (!found.includes(m)) found.push(m);
+    }
   }
-  // « haut du dos » ne doit pas compter aussi « dos » seul : déjà le même groupe.
   return found;
 }
 

@@ -1,8 +1,10 @@
-import { MUSCLE_ROLE_WEIGHTS, roleWeights, rolesOf, type MuscleRoles } from './muscleRoles';
+import { MUSCLE_ROLE_WEIGHTS, roleWeights, rolesOf, type MuscleRole, type MuscleRoles } from './muscleRoles';
 import {
   MUSCLE_GROUPS,
+  musclesOfParent,
   type Exercise,
   type MuscleGroup,
+  type MuscleParent,
   type TrackingMode,
   type WorkoutSet,
 } from '../types/workout';
@@ -37,19 +39,29 @@ export const DURATION_KG_PER_SECOND = 3;
 
 /** Volume (kg-équivalent pondéré) qui amène un muscle frais à 100 %. Réglable. */
 export const MUSCLE_CAPACITY_KG: Readonly<Record<MuscleGroup, number>> = {
-  chest: 5000,
-  back_upper: 5000,
+  // V12 : capacités par faisceau (un exercice charge surtout un faisceau, les voisins en secondaire).
+  deltoid_anterior: 2500,
+  deltoid_lateral: 2000,
+  deltoid_posterior: 2000,
+  chest_upper: 3500,
+  chest_mid: 4000,
+  chest_lower: 3500,
+  traps_upper: 3000,
+  traps_mid_rhomboids: 4500,
   lats: 5000,
-  shoulders: 3500,
+  lower_back: 3500,
   biceps: 2000,
-  triceps: 2500,
+  triceps_lateral: 2000,
+  triceps_long: 2000,
   // V9.1 : avant-bras surtout en stabilisateur (22 %) ; une séance dos / bras complète ≈ 50 %.
   forearms: 3000,
-  abs: 2000,
   quads: 9000,
   hamstrings: 5000,
   glutes: 8000,
+  adductors: 4000,
   calves: 4000,
+  abs_rectus: 2000,
+  abs_obliques: 2000,
 };
 
 export type FatigueStatus = 'fresh' | 'recovering' | 'worked' | 'high';
@@ -122,6 +134,53 @@ export function exercisesForMuscle<T extends Pick<Exercise, 'muscles' | 'name'>>
       (a, b) =>
         Number(b.muscles[0] === muscle) - Number(a.muscles[0] === muscle) || a.name.localeCompare(b.name, 'fr'),
     );
+}
+
+/**
+ * Exercices d'un groupe parent (V12) : ceux qui en sollicitent un faisceau en principal
+ * d'abord, puis en secondaire ; par nom à rôle égal.
+ */
+export function exercisesForParent<T extends Pick<Exercise, 'muscles' | 'name'> & { muscleRoles?: MuscleRoles }>(
+  exercises: readonly T[],
+  parent: MuscleParent,
+): T[] {
+  const heads = musclesOfParent(parent);
+  const best = (e: T) => {
+    const roles = rolesOf(e);
+    return heads.some((m) => roles[m] === 'primary') ? 2 : heads.some((m) => roles[m] === 'secondary') ? 1 : 0;
+  };
+  return exercises
+    .filter((e) => best(e) > 0)
+    .sort((a, b) => best(b) - best(a) || a.name.localeCompare(b.name, 'fr'));
+}
+
+/** Fenêtre des séries effectives (V12) : 7 jours glissants. */
+export const EFFECTIVE_SETS_WINDOW_DAYS = 7;
+
+/**
+ * Séries effectives par faisceau sur 7 jours glissants (V12) : une série validée compte 1 pour
+ * un faisceau principal, 0,5 pour un secondaire (stabilisateurs et échauffement exclus) ;
+ * muscles ajustés pour la séance pris en compte.
+ */
+export function effectiveSetsByMuscle(
+  sets: readonly WorkoutSet[],
+  exercisesById: ReadonlyMap<string, Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }>,
+  now: number,
+  musclesOf?: (set: WorkoutSet) => MuscleRoles | undefined,
+): Record<MuscleGroup, number> {
+  const result = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m, 0])) as Record<MuscleGroup, number>;
+  const since = now - EFFECTIVE_SETS_WINDOW_DAYS * 24 * HOUR_MS;
+  for (const set of sets) {
+    if (!set.completed || set.isWarmup || set.completedAt === null || set.completedAt < since || set.completedAt > now) continue;
+    const exercise = exercisesById.get(set.exerciseId);
+    if (!exercise) continue;
+    const roles = musclesOf?.(set) ?? rolesOf(exercise);
+    for (const [m, role] of Object.entries(roles) as [MuscleGroup, MuscleRole][]) {
+      if (role === 'primary') result[m] += 1;
+      else if (role === 'secondary') result[m] += 0.5;
+    }
+  }
+  return result;
 }
 
 export function fatigueStatus(percent: number): FatigueStatus {

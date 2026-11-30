@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Equal, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getWorkoutExerciseMuscles, setWorkoutExerciseMuscles } from '../db/database';
-import { MUSCLE_GROUPS, MUSCLE_LABELS } from '../types/workout';
+import { MUSCLE_LABELS, MUSCLE_PARENTS, MUSCLE_SHORT_LABELS } from '../types/workout';
 import {
   MUSCLE_ROLE_LABELS,
   MUSCLE_ROLE_WEIGHTS,
@@ -116,33 +116,41 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
           </dl>
 
           <div className="section">
-            <span className="section-title">Touchez un muscle pour changer son niveau</span>
-            <div className="chip-grid" role="group" aria-label="Muscles sollicités">
-              {MUSCLE_GROUPS.map((m) => {
-                const role = roles[m];
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    className="chip chip--role"
-                    data-role={role ?? 'none'}
-                    aria-label={`${MUSCLE_LABELS[m]} : ${role ? `${MUSCLE_ROLE_LABELS[role]} (${percent(role)})` : 'non sollicité'}. Toucher pour changer.`}
-                    onClick={() => {
-                      setError(null);
-                      setRoles((current) => {
-                        const next = { ...current };
-                        const value = nextRole(current[m]);
-                        if (value) next[m] = value;
-                        else delete next[m];
-                        return next;
-                      });
-                    }}
-                  >
-                    {MUSCLE_LABELS[m]}
-                    {role && <span className="chip-role num"> {percent(role)}</span>}
-                  </button>
-                );
-              })}
+            <span className="section-title">Touchez un faisceau pour changer son niveau</span>
+            <div className="chip-groups" role="group" aria-label="Faisceaux sollicités">
+              {/* V12 : faisceaux rangés par groupe. */}
+              {MUSCLE_PARENTS.map((group) => (
+                <div key={group.id} className="chip-group">
+                  <span className="chip-group-title">{group.label}</span>
+                  <div className="chip-grid">
+                      {group.muscles.map((m) => {
+                    const role = roles[m];
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        className="chip chip--role"
+                        data-role={role ?? 'none'}
+                        aria-label={`${MUSCLE_LABELS[m]} : ${role ? `${MUSCLE_ROLE_LABELS[role]} (${percent(role)})` : 'non sollicité'}. Toucher pour changer.`}
+                        onClick={() => {
+                          setError(null);
+                          setRoles((current) => {
+                            const next = { ...current };
+                            const value = nextRole(current[m]);
+                            if (value) next[m] = value;
+                            else delete next[m];
+                            return next;
+                          });
+                        }}
+                      >
+                        {MUSCLE_SHORT_LABELS[m]}
+                        {role && <span className="chip-role num"> {percent(role)}</span>}
+                      </button>
+                    );
+                  })}
+                  </div>
+                </div>
+              ))}
             </div>
             <p className="section-note">Non sollicité → stabilisateur (22 %) → secondaire (50 %) → principal (100 %) → non sollicité, dans la fatigue 72 h.</p>
           </div>

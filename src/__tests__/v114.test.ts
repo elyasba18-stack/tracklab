@@ -128,6 +128,6 @@ describe('bibliothèque : parc complet d’un club (v11.4)', () => {
     expect(byId.get('seed-front-lever')?.trackingMode).toBe('timed');
     expect(byId.get('seed-wall-ball')?.trackingMode).toBe('weighted');
     expect(byId.get('seed-glute-press')?.muscleRoles?.glutes).toBe('primary');
-    expect(byId.get('seed-close-grip-bench')?.muscleRoles?.triceps).toBe('primary');
+    expect(byId.get('seed-close-grip-bench')?.muscleRoles?.triceps_lateral).toBe('primary');
   });
 });

@@ -44,16 +44,16 @@ describe('recherche par muscle et par matériel (v11.5)', () => {
   };
 
   it.each([
-    ['pecs', ['chest']],
-    ['pectoraux', ['chest']],
-    ['dos', ['lats', 'back_upper']],
+    ['pecs', ['chest_upper', 'chest_mid', 'chest_lower']],
+    ['pectoraux', ['chest_upper', 'chest_mid', 'chest_lower']],
+    ['dos', ['lats', 'traps_upper', 'traps_mid_rhomboids', 'lower_back']],
     ['biceps', ['biceps']],
-    ['triceps', ['triceps']],
-    ['épaules', ['shoulders']],
+    ['triceps', ['triceps_lateral', 'triceps_long']],
+    ['épaules', ['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior']],
     ['quadriceps', ['quads']],
     ['ischios', ['hamstrings']],
     ['fessiers', ['glutes']],
-    ['abdos', ['abs']],
+    ['abdos', ['abs_rectus', 'abs_obliques']],
   ])('« %s » : exercices qui sollicitent ce muscle (principal ou secondaire)', (query, muscles) => {
     const found = names(query);
     expect(found.length, query).toBeGreaterThanOrEqual(5);
@@ -79,9 +79,10 @@ describe('recherche par muscle et par matériel (v11.5)', () => {
     expect(names('xyz introuvable')).toEqual([]);
     // Muscle principal avant muscle secondaire : « pecs » liste d'abord les exercices de pectoraux.
     const pecs = searchExercises(SEED_EXERCISES, 'pecs');
-    const firstSecondary = pecs.findIndex((e) => rolesOf(e).chest !== 'primary');
+    const pecPrimary = (e: (typeof pecs)[number]) => (['chest_upper', 'chest_mid', 'chest_lower'] as const).some((m) => rolesOf(e)[m] === 'primary');
+    const firstSecondary = pecs.findIndex((e) => !pecPrimary(e));
     expect(firstSecondary).toBeGreaterThan(10);
-    expect(pecs.slice(firstSecondary).every((e) => rolesOf(e).chest !== 'primary')).toBe(true);
+    expect(pecs.slice(firstSecondary).every((e) => !pecPrimary(e))).toBe(true);
   });
 });
 

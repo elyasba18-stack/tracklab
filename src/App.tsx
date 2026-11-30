@@ -113,7 +113,7 @@ export default function App() {
         )}
         {show('anatomy') && (
           <Suspense fallback={loading('Corps')}>
-            <AnatomyView settings={settings} />
+            <AnatomyView settings={settings} onOpenWorkout={() => selectTab('workout')} />
           </Suspense>
         )}
         {show('progression') && (

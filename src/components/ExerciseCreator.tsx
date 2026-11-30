@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { addExercise } from '../db/database';
 import {
   ENVIRONMENT_LABELS,
-  MUSCLE_GROUPS,
   MUSCLE_LABELS,
   TEMPLATE_ENVIRONMENTS,
   type Exercise,
@@ -10,6 +9,8 @@ import {
   type MuscleGroup,
   type TemplateEnvironment,
   type TrackingMode,
+  MUSCLE_PARENTS,
+  MUSCLE_SHORT_LABELS,
 } from '../types/workout';
 
 /**
@@ -99,44 +100,59 @@ export function ExerciseCreator({ initialName = '', onCreated, onCancel }: Exerc
       </div>
 
       <div className="section">
-        <span className="section-title">Muscle principal</span>
-        <div className="chip-grid" role="group" aria-label="Muscle principal">
-          {MUSCLE_GROUPS.map((m) => (
-            <button
-              key={m}
-              type="button"
-              className="chip"
-              aria-pressed={primary === m}
-              onClick={() => {
-                setPrimary(m);
-                setSecondary((list) => list.filter((x) => x !== m));
-              }}
-            >
-              {MUSCLE_LABELS[m]}
-            </button>
-          ))}
-        </div>
+        <span className="section-title">Faisceau principal</span>
+        {/* V12 : faisceaux rangés par groupe (Épaules, Pectoraux, Dos, Bras, Jambes, Abdos). */}
+        {MUSCLE_PARENTS.map((group) => (
+          <div key={group.id} className="chip-group">
+            <span className="chip-group-title">{group.label}</span>
+            <div className="chip-grid" role="group" aria-label={`Faisceau principal · ${group.label}`}>
+              {group.muscles.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="chip"
+                  aria-pressed={primary === m}
+                  aria-label={MUSCLE_LABELS[m]}
+                  onClick={() => {
+                    setPrimary(m);
+                    setSecondary((list) => list.filter((x) => x !== m));
+                  }}
+                >
+                  {MUSCLE_SHORT_LABELS[m]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </div>
 
       <div className="section">
-        <span className="section-title">Muscles secondaires</span>
-        <div className="chip-grid" role="group" aria-label="Muscles secondaires">
-          {MUSCLE_GROUPS.filter((m) => m !== primary).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className="chip chip--secondary"
-              aria-pressed={secondary.includes(m)}
-              onClick={() => setSecondary((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
-            >
-              {MUSCLE_LABELS[m]}
-            </button>
-          ))}
-        </div>
+        <span className="section-title">Faisceaux secondaires</span>
+        {MUSCLE_PARENTS.map((group) => (
+          <div key={group.id} className="chip-group">
+            <span className="chip-group-title">{group.label}</span>
+            <div className="chip-grid" role="group" aria-label={`Faisceaux secondaires · ${group.label}`}>
+              {group.muscles
+                .filter((m) => m !== primary)
+                .map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className="chip chip--secondary"
+                    aria-pressed={secondary.includes(m)}
+                    aria-label={MUSCLE_LABELS[m]}
+                    onClick={() => setSecondary((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
+                  >
+                    {MUSCLE_SHORT_LABELS[m]}
+                  </button>
+                ))}
+            </div>
+          </div>
+        ))}
       </div>
 
       {error && <p className="section-note error" role="alert">{error}</p>}
-      {!primary && !error && <p className="section-note">Choisissez le muscle principal : il place l'exercice sur la silhouette et dans la fatigue.</p>}
+      {!primary && !error && <p className="section-note">Choisissez le faisceau principal : il place l'exercice sur la silhouette et dans la fatigue.</p>}
       <div className="button-row">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           Annuler

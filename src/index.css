@@ -4146,3 +4146,140 @@ button.list-row:active {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ───────────── V12 : faisceaux musculaires ───────────── */
+/* Schéma : sous-zones colorées par faisceau, contour du groupe par-dessus, séparations fines. */
+.mm-zone {
+  cursor: pointer;
+  transition: fill var(--dur) var(--ease);
+}
+
+.mm-muscle {
+  fill: none;
+}
+
+.mm-divider {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 1.1;
+  pointer-events: none;
+}
+
+/* Panneau des faisceaux sous le schéma. */
+.head-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--gutter) var(--gutter);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.head-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: var(--border);
+}
+
+.head-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--touch);
+}
+
+.head-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.head-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.head-sub {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.head-percent {
+  flex: none;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.head-exercises .disclosure-head {
+  min-height: var(--touch);
+}
+
+.head-exercises .disclosure-title {
+  font-size: 15px;
+}
+
+.head-exercise {
+  gap: 8px;
+}
+
+.role-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--steel);
+  color: var(--steel);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.muscle-added {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--gutter) 8px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.muscle-added .btn {
+  margin-left: auto;
+}
+
+/* Liste « Tous les muscles » rangée par groupe. */
+.muscle-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.muscle-group .ref-group-title {
+  padding: 0 4px 6px;
+}
+
+/* Puces de faisceaux rangées par groupe (créateur, feuille « = »). */
+.chip-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chip-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chip-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}

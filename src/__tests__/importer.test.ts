@@ -161,7 +161,7 @@ describe('JSON : sauvegarde TrackLab (V10) et format alternatif', () => {
       [expect.any(String), 10, 12, null],
     ]);
     const created = (await db.exercises.toArray()).find((e) => e.name === 'Élévations frontales')!;
-    expect(created).toMatchObject({ isCustom: true, trackingMode: 'weighted', muscles: ['shoulders'] });
+    expect(created).toMatchObject({ isCustom: true, trackingMode: 'weighted', muscles: ['deltoid_lateral'] });
     // Réimport : rien n'est ajouté.
     expect(await importPlan(analyzeJsonValue(other, 'autre.json'))).toMatchObject({ workouts: 0, sets: 0, metrics: 0, duplicates: 4 });
   });

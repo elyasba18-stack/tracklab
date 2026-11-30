@@ -2,7 +2,7 @@
  * Hiérarchie musculaire à 3 niveaux (V9.1) : principal (100 %), secondaire (50 %),
  * stabilisateur / préhension (22 %). Fonctions pures, testées.
  */
-import { MUSCLE_GROUPS, type Exercise, type MuscleGroup } from '../types/workout';
+import { LEGACY_MUSCLE_MAP, MUSCLE_GROUPS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
 
 export const MUSCLE_ROLES = ['primary', 'secondary', 'tertiary'] as const;
 export type MuscleRole = (typeof MUSCLE_ROLES)[number];
@@ -33,9 +33,13 @@ export function legacyRoles(muscles: readonly MuscleGroup[]): MuscleRoles {
 /** Valide des rôles venant d'un import ou d'un ancien format ; `null` sans muscle valide. */
 export function normalizeRoles(value: unknown): MuscleRoles | null {
   let roles: MuscleRoles = {};
-  if (Array.isArray(value)) roles = legacyRoles(value.filter(isMuscle));
+  if (Array.isArray(value)) roles = legacyRoles(value.flatMap(toMuscles));
   else if (typeof value === 'object' && value !== null) {
-    for (const [muscle, role] of Object.entries(value)) if (isMuscle(muscle) && isRole(role)) roles[muscle] = role;
+    for (const [key, role] of Object.entries(value)) {
+      if (!isRole(role)) continue;
+      // Ancien identifiant (V1 à V11) : converti vers son ou ses faisceaux, le rôle le plus fort gardé.
+      for (const muscle of toMuscles(key)) if (rank(role) < rank(roles[muscle])) roles[muscle] = role;
+    }
   }
   if (Object.keys(roles).length === 0) return null;
   // Toujours au moins un principal : à défaut, le premier muscle du niveau le plus haut.
@@ -47,6 +51,12 @@ export function normalizeRoles(value: unknown): MuscleRoles | null {
 }
 
 const rank = (role: MuscleRole | undefined) => (role ? MUSCLE_ROLES.indexOf(role) : 3);
+
+/** Faisceau(x) d'un identifiant, ancien (V1 à V11) ou actuel ; vide s'il est inconnu. */
+export function toMuscles(id: unknown): MuscleGroup[] {
+  if (isMuscle(id)) return [id];
+  return typeof id === 'string' && id in LEGACY_MUSCLE_MAP ? [...(LEGACY_MUSCLE_MAP[id] ?? [])] : [];
+}
 
 /** Rôles d'un exercice : rôles explicites (V9.1), sinon déduits de la liste. */
 export function rolesOf(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): MuscleRoles {
@@ -82,4 +92,15 @@ export function sameRoles(a: MuscleRoles, b: MuscleRoles): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<MuscleGroup>;
   for (const k of keys) if (a[k] !== b[k]) return false;
   return true;
+}
+
+/**
+ * Résumé court des muscles d'un exercice (V12) : faisceaux principaux, puis « +N » pour les
+ * secondaires (« Pectoraux · faisceau sternal +4 »). Les noms complets restent dans la fiche.
+ */
+export function musclesSummary(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): string {
+  const roles = rolesOf(exercise);
+  const primary = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary');
+  const others = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'secondary').length;
+  return `${primary.map((m) => MUSCLE_LABELS[m]).join(' · ')}${others > 0 ? ` +${others}` : ''}`;
 }

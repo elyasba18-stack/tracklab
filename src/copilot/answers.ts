@@ -4,7 +4,7 @@
  * Aucune écriture, aucun réseau : les données ne quittent jamais l'appareil (Gemini ne
  * reçoit au plus que la question pour la comprendre, jamais ces données).
  */
-import { MUSCLE_LABELS, type MuscleGroup, type WorkoutSet } from '../types/workout';
+import { MUSCLE_LABELS, type MuscleGroup, type WorkoutSet, MUSCLE_PARENTS, parentOf } from '../types/workout';
 import { FATIGUE_STATUS_LABELS } from '../utils/muscleFatigue';
 import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { recordLabel, type RecordKind } from '../utils/progression';
@@ -47,12 +47,16 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
     case 'fatigue': {
       const fatigue = await adapter.getMuscleFatigue(now);
       if (question.muscle) {
-        const entry = fatigue[question.muscle];
+        // V12 : le groupe entier, faisceau par faisceau (« Épaules » → antérieur, latéral, postérieur).
+        const parent = MUSCLE_PARENTS.find((p) => p.id === parentOf(question.muscle!))!;
+        const heads = parent.muscles.map((m) => [m, fatigue[m]] as const);
+        const worst = Math.max(...heads.map(([, f]) => f.percent));
+        const last = Math.max(0, ...heads.map(([, f]) => f.lastWorkedAt ?? 0));
         return {
-          title: `${MUSCLE_LABELS[question.muscle]} : ${entry.percent} %`,
+          title: `${parent.label} : jusqu'à ${worst} %`,
           lines: [
-            `${FATIGUE_STATUS_LABELS[entry.status]}.`,
-            entry.lastWorkedAt ? `Dernière sollicitation ${agoText(entry.lastWorkedAt, now)}.` : 'Pas sollicité ces 7 derniers jours.',
+            ...heads.map(([m, f]) => `${MUSCLE_LABELS[m]} : ${f.percent} % · ${FATIGUE_STATUS_LABELS[f.status]}.`),
+            last > 0 ? `Dernière sollicitation ${agoText(last, now)}.` : 'Pas sollicité ces 7 derniers jours.',
           ],
         };
       }
