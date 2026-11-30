@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
-import { CATEGORY_LABELS, MUSCLE_PARENTS, type Exercise, type MuscleParent } from '../types/workout';
-import { exercisesForParent, type MuscleFatigueMap } from '../utils/muscleFatigue';
+import { CATEGORY_LABELS, mapMuscleInfo, type Exercise, type MapMuscle } from '../types/workout';
+import { exercisesForMuscles, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { musclesSummary } from '../utils/muscleRoles';
 import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
 import { MuscleMapSVG } from './MuscleMapSVG';
 import { ExerciseCreator } from './ExerciseCreator';
 
 
-const parentLabel = (id: MuscleParent) => MUSCLE_PARENTS.find((p) => p.id === id)!.label;
+const parentLabel = (id: MapMuscle) => mapMuscleInfo(id).label;
 
 interface ExercisePickerProps {
   exercises: readonly Exercise[];
@@ -23,13 +23,13 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
   const [query, setQuery] = useState('');
   // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
   const [group, setGroup] = useState<MuscleFilter | null>(null);
-  // V12 : groupe touché sur le schéma (ses faisceaux en principal ou secondaire).
-  const [muscle, setMuscle] = useState<MuscleParent | null>(null);
+  // V12.0.1 : muscle touché sur le schéma (ses faisceaux en principal ou secondaire).
+  const [muscle, setMuscle] = useState<MapMuscle | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
-    const pool = muscle ? exercisesForParent(exercises, muscle) : exercises;
+    const pool = muscle ? exercisesForMuscles(exercises, mapMuscleInfo(muscle).muscles) : exercises;
     return searchExercises(pool, query, group);
   }, [exercises, query, group, muscle]);
 

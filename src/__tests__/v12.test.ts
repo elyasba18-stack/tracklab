@@ -20,6 +20,9 @@ import { SEED_EXERCISES } from '../db/seed';
 import {
   EXPORT_SCHEMA_VERSION,
   LEGACY_MUSCLE_MAP,
+  MAP_MUSCLES,
+  mapMuscleInfo,
+  mapMuscleOf,
   MUSCLE_GROUPS,
   MUSCLE_LABELS,
   MUSCLE_PARENTS,
@@ -31,9 +34,9 @@ import {
 } from '../types/workout';
 import { computeChecksum, SETS_CSV_HEADER } from '../utils/export';
 import { normalizeRoles, orderedMuscles, rolesOf } from '../utils/muscleRoles';
-import { effectiveSetsByMuscle, exercisesForParent } from '../utils/muscleFatigue';
+import { effectiveSetsByMuscle, exercisesForMuscles, exercisesForParent } from '../utils/muscleFatigue';
 import { exercisesForHead } from '../views/AnatomyView';
-import { MUSCLE_SIDES, PARENT_SIDES } from '../components/MuscleMapSVG';
+import { MAP_MUSCLE_SIDES, MUSCLE_SIDES } from '../components/MuscleMapSVG';
 import { parseSensations } from '../copilot/sensations';
 import { analyzeCsvText } from '../utils/universalImporter';
 
@@ -241,7 +244,7 @@ describe('panneau des faisceaux (v12)', () => {
 
   it('schéma : chaque faisceau a sa sous-zone, chaque groupe une face au moins', () => {
     for (const m of MUSCLE_GROUPS) expect(MUSCLE_SIDES[m].length, m).toBeGreaterThan(0);
-    for (const p of MUSCLE_PARENTS) expect(PARENT_SIDES[p.id].length, p.id).toBeGreaterThan(0);
+    for (const p of MAP_MUSCLES) expect(MAP_MUSCLE_SIDES[p.id].length, p.id).toBeGreaterThan(0);
     expect(MUSCLE_SIDES.deltoid_posterior).toEqual(['back']);
     expect(MUSCLE_SIDES.chest_upper).toEqual(['front']);
   });
@@ -263,6 +266,47 @@ describe('panneau des faisceaux (v12)', () => {
       expect(code, file).toContain('chip-group-title');
       expect(code, file).toContain('MUSCLE_SHORT_LABELS[m]');
     }
+  });
+});
+
+describe('clic par muscle sur la silhouette (v12.0.1)', () => {
+  it('chaque muscle dessiné se touche seul, sur la bonne face', () => {
+    const front = MAP_MUSCLES.filter((p) => MAP_MUSCLE_SIDES[p.id].includes('front')).map((p) => p.label);
+    const back = MAP_MUSCLES.filter((p) => MAP_MUSCLE_SIDES[p.id].includes('back')).map((p) => p.label);
+    for (const label of ['Pectoraux', 'Épaules', 'Biceps', 'Avant-bras', 'Abdominaux', 'Quadriceps', 'Adducteurs', 'Mollets']) expect(front, label).toContain(label);
+    for (const label of ['Trapèzes', 'Épaules', 'Grand dorsal', 'Lombaires', 'Triceps', 'Fessiers', 'Ischio-jambiers', 'Mollets']) expect(back, label).toContain(label);
+    // Plus de gros groupes « Bras », « Jambes » ou « Dos » sur la silhouette.
+    expect(MAP_MUSCLES.map((p) => p.label)).not.toEqual(expect.arrayContaining(['Bras']));
+    expect(MAP_MUSCLES.flatMap((p) => p.muscles).sort()).toEqual([...MUSCLE_GROUPS].sort());
+  });
+
+  it('muscles à faisceaux multiples et muscles simples', () => {
+    expect(mapMuscleInfo('shoulders').muscles).toEqual(['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior']);
+    expect(mapMuscleInfo('triceps').muscles).toEqual(['triceps_lateral', 'triceps_long']);
+    expect(mapMuscleInfo('traps').muscles).toEqual(['traps_upper', 'traps_mid_rhomboids']);
+    expect(mapMuscleInfo('abs').muscles).toEqual(['abs_rectus', 'abs_obliques']);
+    expect(mapMuscleInfo('chest').muscles).toHaveLength(3);
+    for (const id of ['biceps', 'quads', 'hamstrings', 'glutes', 'calves', 'forearms', 'adductors', 'lower_back', 'lats'] as const) expect(mapMuscleInfo(id).muscles, id).toHaveLength(1);
+    expect(mapMuscleOf('triceps_long')).toBe('triceps');
+    expect(mapMuscleOf('adductors')).toBe('adductors');
+  });
+
+  it('exercices d’un muscle touché : principal d’abord', () => {
+    const biceps = exercisesForMuscles(SEED_EXERCISES, ['biceps']);
+    expect(biceps.length).toBeGreaterThan(5);
+    expect(rolesOf(biceps[0]!).biceps).toBe('primary');
+    expect(exercisesForMuscles(SEED_EXERCISES, mapMuscleInfo('adductors').muscles).map((e) => e.id)).toContain('seed-hip-adduction');
+  });
+
+  it('schéma : une cible par sous-zone (data-target), la cuisse de face partagée quadriceps / adducteurs', async () => {
+    const map = (await import('../components/MuscleMapSVG.tsx?raw')).default as string;
+    expect(map).toContain('data-target={targetOf(z)}');
+    expect(map).not.toContain('data-parent');
+    expect(MAP_MUSCLE_SIDES.adductors).toEqual(['front']);
+    expect(MAP_MUSCLE_SIDES.quads).toEqual(['front']);
+    const view = (await import('../views/AnatomyView.tsx?raw')).default as string;
+    expect(view).toContain('{!single && <span className="head-name">');
+    expect(view).toContain('key={selected}');
   });
 });
 

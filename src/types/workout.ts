@@ -62,6 +62,38 @@ export function musclesOfParent(parent: MuscleParent): readonly MuscleGroup[] {
 }
 
 /**
+ * Muscles touchables sur la silhouette (V12.0.1) : chaque muscle dessiné est cliquable seul.
+ * Un muscle à plusieurs faisceaux (Épaules, Pectoraux, Trapèzes, Triceps, Abdominaux) affiche
+ * ses faisceaux détaillés ; un muscle simple, directement sa fiche.
+ */
+export const MAP_MUSCLES = [
+  { id: 'shoulders', label: 'Épaules', muscles: ['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior'] },
+  { id: 'chest', label: 'Pectoraux', muscles: ['chest_upper', 'chest_mid', 'chest_lower'] },
+  { id: 'traps', label: 'Trapèzes', muscles: ['traps_upper', 'traps_mid_rhomboids'] },
+  { id: 'lats', label: 'Grand dorsal', muscles: ['lats'] },
+  { id: 'lower_back', label: 'Lombaires', muscles: ['lower_back'] },
+  { id: 'biceps', label: 'Biceps', muscles: ['biceps'] },
+  { id: 'triceps', label: 'Triceps', muscles: ['triceps_lateral', 'triceps_long'] },
+  { id: 'forearms', label: 'Avant-bras', muscles: ['forearms'] },
+  { id: 'abs', label: 'Abdominaux', muscles: ['abs_rectus', 'abs_obliques'] },
+  { id: 'quads', label: 'Quadriceps', muscles: ['quads'] },
+  { id: 'adductors', label: 'Adducteurs', muscles: ['adductors'] },
+  { id: 'hamstrings', label: 'Ischio-jambiers', muscles: ['hamstrings'] },
+  { id: 'glutes', label: 'Fessiers', muscles: ['glutes'] },
+  { id: 'calves', label: 'Mollets', muscles: ['calves'] },
+] as const satisfies readonly { id: string; label: string; muscles: readonly MuscleGroup[] }[];
+export type MapMuscle = (typeof MAP_MUSCLES)[number]['id'];
+
+/** Muscle de la silhouette auquel appartient un faisceau. */
+export function mapMuscleOf(muscle: MuscleGroup): MapMuscle {
+  return MAP_MUSCLES.find((p) => (p.muscles as readonly MuscleGroup[]).includes(muscle))!.id;
+}
+
+export function mapMuscleInfo(id: MapMuscle): { id: MapMuscle; label: string; muscles: readonly MuscleGroup[] } {
+  return MAP_MUSCLES.find((p) => p.id === id)!;
+}
+
+/**
  * Anciens identifiants, convertis vers les faisceaux (migration Dexie et import d'anciennes
  * sauvegardes ou de CSV) : V1 (`back`, `core`…) et V2 à V11 (`chest`, `shoulders`…).
  * Un identifiant sans équivalent est simplement retiré.

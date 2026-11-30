@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { addSet, getEffectiveSets, getExerciseReferences, getExercises, getLastPerformance, startWorkout, type ExerciseReference } from '../db/database';
-import { MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MuscleGroup, type MuscleParent } from '../types/workout';
+import { mapMuscleInfo, MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MapMuscle, type MuscleGroup, type MuscleParent } from '../types/workout';
 import { FATIGUE_STATUS_LABELS, fatigueColor, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { MUSCLE_ROLE_LABELS, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
 import { defaultSetValues, formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
@@ -81,11 +81,13 @@ export function exercisesForHead(exercises: readonly Exercise[], muscle: MuscleG
 const formatSets = (n: number) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} série${n > 1 ? 's' : ''} effective${n > 1 ? 's' : ''}`;
 
 /**
- * Panneau d'un groupe touché sur le schéma (V12) : chaque faisceau avec sa fatigue, ses séries
- * effectives sur 7 jours et ses exercices ciblés, ajoutables à la séance en un toucher.
+ * Panneau du muscle touché sur le schéma (V12, V12.0.1) : muscle à plusieurs faisceaux
+ * (Épaules, Pectoraux, Trapèzes, Triceps, Abdominaux) → chaque faisceau avec sa fatigue, ses
+ * séries effectives sur 7 jours et ses exercices ciblés ; muscle simple (Biceps, Quadriceps…)
+ * → directement sa fiche. Exercices ajoutables à la séance en un toucher.
  */
 function MuscleGroupPanel({
-  parent,
+  target,
   fatigue,
   effectiveSets,
   exercises,
@@ -93,7 +95,7 @@ function MuscleGroupPanel({
   onClose,
   onOpenWorkout,
 }: {
-  parent: MuscleParent;
+  target: MapMuscle;
   fatigue: MuscleFatigueMap | undefined;
   effectiveSets: Record<MuscleGroup, number> | undefined;
   exercises: readonly Exercise[];
@@ -101,7 +103,8 @@ function MuscleGroupPanel({
   onClose: () => void;
   onOpenWorkout?: (() => void) | undefined;
 }) {
-  const group = MUSCLE_PARENTS.find((p) => p.id === parent)!;
+  const group = mapMuscleInfo(target);
+  const single = group.muscles.length === 1;
   const [added, setAdded] = useState<string | null>(null);
 
   async function addToWorkout(exercise: Exercise) {
@@ -116,7 +119,7 @@ function MuscleGroupPanel({
     <article className="panel muscle-card" aria-live="polite">
       <header className="muscle-card-head">
         <div className="muscle-card-title">
-          <span className="eyebrow">Faisceaux · fatigue sur 7 jours</span>
+          <span className="eyebrow">{single ? 'Récupération · volume sur 7 jours' : `${group.muscles.length} faisceaux · volume sur 7 jours`}</span>
           <h2 className="exercise-name">{group.label}</h2>
         </div>
         <button type="button" className="icon-btn icon-btn--plain" onClick={onClose} aria-label="Fermer la fiche">
@@ -145,7 +148,7 @@ function MuscleGroupPanel({
               <div className="head-line">
                 <span className="fatigue-dot" style={{ background: fatigueColor(percent) }} aria-hidden="true" />
                 <span className="head-main">
-                  <span className="head-name">{MUSCLE_LABELS[m]}</span>
+                  {!single && <span className="head-name">{MUSCLE_LABELS[m]}</span>}
                   <span className="head-sub">
                     {MUSCLE_HINTS[m]} · {entry ? FATIGUE_STATUS_LABELS[entry.status] : '—'} · {formatSets(effectiveSets?.[m] ?? 0)}
                   </span>
@@ -154,7 +157,7 @@ function MuscleGroupPanel({
               </div>
               <Disclosure title="Exercices ciblés" meta={`${primaryCount} en principal`} level={3} flush className="head-exercises">
                 {targeted.length === 0 ? (
-                  <p className="list-empty muted">Aucun exercice ne cible ce faisceau.</p>
+                  <p className="list-empty muted">{single ? 'Aucun exercice ne cible ce muscle.' : 'Aucun exercice ne cible ce faisceau.'}</p>
                 ) : (
                   <ul className="list">
                     {targeted.map(({ exercise, role }) => {
@@ -192,8 +195,8 @@ function MuscleGroupPanel({
 }
 
 export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings; onOpenWorkout?: () => void }) {
-  // V12 : groupe parent touché sur le schéma (Épaules, Pectoraux…).
-  const [selected, setSelected] = useState<MuscleParent | null>(null);
+  // V12.0.1 : muscle touché sur le schéma (Pectoraux, Biceps, Quadriceps…).
+  const [selected, setSelected] = useState<MapMuscle | null>(null);
   const effectiveSets = useLiveQuery(() => getEffectiveSets(Date.now()), []);
   const [query, setQuery] = useState('');
   const fatigue = useMuscleFatigue();
@@ -228,7 +231,7 @@ export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings
   }, [searchResults]);
   const searching = query.trim() !== '';
 
-  const toggle = (parent: MuscleParent) => setSelected((current) => (current === parent ? null : parent));
+  const toggle = (muscle: MapMuscle) => setSelected((current) => (current === muscle ? null : muscle));
 
   return (
     <section className="view">
@@ -241,10 +244,11 @@ export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings
         <FatigueLegend />
       </div>
 
-      {/* V12 : groupe touché → ses faisceaux juste sous le schéma. */}
+      {/* V12.0.1 : muscle touché → ses faisceaux (ou sa fiche) juste sous le schéma. */}
       {selected && (
         <MuscleGroupPanel
-          parent={selected}
+          key={selected}
+          target={selected}
           fatigue={fatigue}
           effectiveSets={effectiveSets}
           exercises={exercises ?? []}

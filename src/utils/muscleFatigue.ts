@@ -144,7 +144,17 @@ export function exercisesForParent<T extends Pick<Exercise, 'muscles' | 'name'> 
   exercises: readonly T[],
   parent: MuscleParent,
 ): T[] {
-  const heads = musclesOfParent(parent);
+  return exercisesForMuscles(exercises, musclesOfParent(parent));
+}
+
+/**
+ * Exercices qui sollicitent l'un des faisceaux donnés (V12.0.1, muscle touché sur la
+ * silhouette) : principal d'abord, puis secondaire ; par nom à rôle égal.
+ */
+export function exercisesForMuscles<T extends Pick<Exercise, 'muscles' | 'name'> & { muscleRoles?: MuscleRoles }>(
+  exercises: readonly T[],
+  heads: readonly MuscleGroup[],
+): T[] {
   const best = (e: T) => {
     const roles = rolesOf(e);
     return heads.some((m) => roles[m] === 'primary') ? 2 : heads.some((m) => roles[m] === 'secondary') ? 1 : 0;
