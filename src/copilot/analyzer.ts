@@ -126,8 +126,9 @@ export function isCompound(exercise: Pick<Exercise, 'id' | 'muscles'>): boolean 
   return exercise.muscles.length >= 2 && primary !== undefined && !ISOLATION_PRIMARY.has(primary);
 }
 
+/** Séries de travail validées (l'échauffement n'entre dans aucune analyse, V11.5.1). */
 const completedSets = (session: SessionInput): ReadonlyArray<Readonly<WorkoutSet>> =>
-  session.sets.filter((s) => s.completed);
+  session.sets.filter((s) => s.completed && !s.isWarmup);
 
 /**
  * Fourchette de répétitions cible : celle du modèle de la séance la plus récente,

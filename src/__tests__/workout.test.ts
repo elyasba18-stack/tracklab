@@ -1429,7 +1429,7 @@ describe('export CSV', () => {
     expect(new TextEncoder().encode(csv).slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
   });
 
-  it('liste chaque série validée avec les 14 colonnes attendues', () => {
+  it('liste chaque série validée avec les 15 colonnes attendues (V11.5.1 : + Échauffement)', () => {
     const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
     const workouts = [
       { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null, sessionRpe: null },
@@ -1444,17 +1444,17 @@ describe('export CSV', () => {
     ];
     const lines = linesOf(buildSetsCsv({ exercises, workouts, sets, templates: SEED_TEMPLATES, bodyweightKg: 75 }));
 
-    expect(SETS_CSV_HEADER).toHaveLength(14);
+    expect(SETS_CSV_HEADER).toHaveLength(15);
     expect(lines[0]).toBe(SETS_CSV_HEADER.join(';'));
     expect(lines).toHaveLength(1 + 4); // série non validée exclue
-    expect(lines.slice(1).every((l) => l.split(';').length === 14)).toBe(true);
+    expect(lines.slice(1).every((l) => l.split(';').length === 15)).toBe(true);
     // Charge : 1RM Epley 80 × (1 + 10/30) = 106,67 ; tonnage 800
-    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;1;80;;10;;;8;106,67;800');
-    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;2;82,5;;8;;;;104,5;660');
+    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;1;80;;10;;;8;106,67;800;');
+    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux;2;82,5;;8;;;;104,5;660;');
     // Poids du corps : poids relevé (80) + lest (10) = 90 kg → 1RM 114, tonnage 720
-    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Dorsaux;1;;10;8;;;;114;720');
+    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Dorsaux;1;;10;8;;;;114;720;');
     // Chrono : durée et distance, pas de 1RM, tonnage 0
-    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0');
+    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;');
   });
 
   it('exporte la biométrie avec la moyenne glissante sur 7 jours', () => {

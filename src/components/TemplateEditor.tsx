@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronUp, Link2, Plus, X } from 'lucide-react';
-import { addExercise, saveTemplate } from '../db/database';
-import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
+import { saveTemplate } from '../db/database';
 import {
   ENVIRONMENT_LABELS,
   TEMPLATE_ENVIRONMENTS,
   type Exercise,
-  type ExerciseCategory,
   type TemplateEnvironment,
   type TemplateItem,
   type WorkoutTemplate,
@@ -74,12 +72,6 @@ export function TemplateEditor({ initial, exercises, defaultRestSec, onClose }: 
           setItems((list) => [...list, defaultItem(exercise, defaultRestSec)]);
           setPicking(false);
         }}
-        onCreate={(exerciseName: string, category: ExerciseCategory) =>
-          void addExercise({ name: exerciseName, category, muscles: [], trackingMode: DEFAULT_MODE_BY_CATEGORY[category] }).then((exercise) => {
-            setItems((list) => [...list, defaultItem(exercise, defaultRestSec)]);
-            setPicking(false);
-          })
-        }
       />
     );
   }

@@ -130,6 +130,7 @@ export const SETS_CSV_HEADER = [
   'Effort (1-10)',
   'Max estimé (kg)',
   'Volume total (kg)',
+  'Échauffement',
 ] as const;
 
 const dateTime = (timestamp: number): string => {
@@ -187,6 +188,7 @@ export function buildSetsCsv({ exercises, workouts, sets, templates, bodyweightK
       set.rpe,
       oneRepMax > 0 ? oneRepMax : null,
       setVolume(set, mode, bodyweightKg),
+      set.isWarmup ? 'oui' : null,
     ];
   });
   return toCsv(SETS_CSV_HEADER, rows);

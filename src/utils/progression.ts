@@ -211,7 +211,8 @@ export function exerciseProgression(
   const bw = options.bodyweightKg ?? DEFAULT_BODYWEIGHT_KG;
   return sessions
     .map(({ workout, sets }) => {
-      const done = sets.filter((s) => s.completed);
+      // Échauffement (V11.3) : hors courbes et indicateurs, comme hors records (V11.5.1).
+      const done = sets.filter((s) => s.completed && !s.isWarmup);
       const times = done
         .filter((s) => options.referenceDistance && s.distanceMeters === options.referenceDistance && s.durationSec > 0)
         .map((s) => s.durationSec);

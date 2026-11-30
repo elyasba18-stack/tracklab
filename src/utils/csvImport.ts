@@ -85,6 +85,7 @@ const COLUMNS = {
   duration: ['duree', 'duration', 'temps'],
   distance: ['distance'],
   rpe: ['rpe', 'effort'],
+  warmup: ['echauffement', 'echauff', 'warmup', 'warm up'],
   note: ['note', 'notes', 'commentaire'],
 } as const;
 
@@ -127,6 +128,8 @@ export interface CsvSetRow {
   durationSec: number | null;
   distanceMeters: number | null;
   rpe: number | null;
+  /** Série d'échauffement (V11.5.1), présente seulement si vraie. */
+  isWarmup?: boolean;
 }
 
 export interface CsvSession {
@@ -165,6 +168,7 @@ export function parseSetsCsv(text: string): { sessions: CsvSession[]; skippedRow
       durationSec: parseCsvNumber(get(r, 'duration')),
       distanceMeters: parseCsvNumber(get(r, 'distance')),
       rpe: parseCsvNumber(get(r, 'rpe')),
+      ...(isWarmupCell(get(r, 'warmup')) ? { isWarmup: true } : {}),
     });
   }
   parsed.sort((a, b) => a.at - b.at);
@@ -233,4 +237,10 @@ export function formatImportSummary(r: ImportSummaryInput): string {
   if (r.duplicates) text += ` ${plural(r.duplicates, 'élément déjà présent', 'éléments déjà présents')}, ignoré${r.duplicates > 1 ? 's' : ''}.`;
   if (r.unknownFiles.length) text += ` Format non reconnu : ${r.unknownFiles.join(', ')}.`;
   return text;
+}
+
+/** Cellule « échauffement » vraie : oui, x, 1, vrai, W, échauffement… (V11.5.1). */
+export function isWarmupCell(raw: string | undefined): boolean {
+  const t = key(raw ?? '');
+  return /^(oui|o|x|1|vrai|true|yes|y|w|echauff|echauffement|warm ?up)$/.test(t);
 }

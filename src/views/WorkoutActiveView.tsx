@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, Flag, LayoutTemplate, Pencil, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
 import {
-  addExercise,
   addSet,
   deleteSet,
   deleteTemplate,
@@ -22,13 +21,11 @@ import {
   startWorkoutFromTemplate,
   updateSet,
 } from '../db/database';
-import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
 import {
   ENVIRONMENT_LABELS,
   TEMPLATE_ENVIRONMENTS,
   type AppSettings,
   type Exercise,
-  type ExerciseCategory,
   type SetPatch,
   type TemplateEnvironment,
   type TemplateItem,
@@ -455,11 +452,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     await addSet(workoutId, exercise.id, prev[0] ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
   }
 
-  async function handleCreate(name: string, category: ExerciseCategory) {
-    const exercise = await addExercise({ name, category, muscles: [], trackingMode: DEFAULT_MODE_BY_CATEGORY[category] });
-    await handlePick(exercise);
-  }
-
   async function handleAddSet(exercise: Exercise | undefined, exerciseId: string, groupSets: WorkoutSet[]) {
     const source = groupSets[groupSets.length - 1] ?? previous?.get(exerciseId)?.[groupSets.length];
     await addSet(
@@ -638,7 +630,6 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
           exercises={exercises}
           fatigue={fatigue}
           onPick={(e) => void handlePick(e)}
-          onCreate={(name, category) => void handleCreate(name, category)}
           onClose={() => setPickerOpen(false)}
         />
       )}

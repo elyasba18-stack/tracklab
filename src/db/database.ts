@@ -715,6 +715,7 @@ export async function importCsvSessions(sessions: readonly CsvSession[]): Promis
             distanceMeters: mode === 'timed' && row.distanceMeters ? row.distanceMeters : null,
           }),
           rpe: validRpe(row.rpe),
+          ...(row.isWarmup ? { isWarmup: true } : {}),
           bodyweightKg: mode === 'bodyweight' ? bodyweightKg : null,
           completed: true,
           completedAt: row.at,
@@ -862,6 +863,12 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         });
         updated++;
       }
+    }
+    // V11.5.1 : un exercice personnel sans muscle (import CSV d'avant la V11.3) reçoit le muscle
+    // déduit de son nom, pour apparaître sur la silhouette et dans la fatigue.
+    const library = await db.exercises.toArray();
+    for (const orphan of library.filter((e) => e.isCustom && e.muscles.length === 0)) {
+      await db.exercises.update(orphan.id, { muscles: guessMusclesFromName(orphan.name, orphan.trackingMode, library) });
     }
     return { added, updated };
   });
@@ -1068,12 +1075,13 @@ export async function markBackupDone(at: number = Date.now()): Promise<void> {
  * Enregistre le poids du jour `date` : met à jour la mesure existante de ce jour
  * ou en crée une (une mesure par jour au plus).
  */
-export async function saveBodyMetric(date: string, weightKg: number, note = '', waistCm?: number | null): Promise<BodyMetric> {
+export async function saveBodyMetric(date: string, weightKg: number, note?: string, waistCm?: number | null): Promise<BodyMetric> {
   if (!isDayKey(date)) throw new Error(`Date invalide : ${date}`);
   if (!Number.isFinite(weightKg)) throw new Error('Poids invalide');
   return db.transaction('rw', db.bodyMetrics, async () => {
     const existing = await db.bodyMetrics.where('date').equals(date).first();
-    const metric: BodyMetric = { id: existing?.id ?? newId(), date, weightKg: clampWeight(weightKg), note: note.trim() };
+    // Note non fournie (`undefined`) : celle de la pesée du jour est conservée (V11.5.1).
+    const metric: BodyMetric = { id: existing?.id ?? newId(), date, weightKg: clampWeight(weightKg), note: (note ?? existing?.note ?? '').trim() };
     const waist = waistCm === undefined ? (existing?.waistCm ?? null) : inRange(waistCm, PROFILE_RANGES.waist);
     if (waist !== null) metric.waistCm = waist;
     await db.bodyMetrics.put(metric);

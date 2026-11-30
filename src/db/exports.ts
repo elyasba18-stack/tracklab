@@ -161,6 +161,7 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
           distance: x.distanceMeters ? `${comma(x.distanceMeters, 0)} m` : '',
           rpe: x.rpe ? String(x.rpe) : '',
           pr: prSets.has(x.id),
+          warmup: Boolean(x.isWarmup),
         };
       }),
     });

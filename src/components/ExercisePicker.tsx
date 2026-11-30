@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
-import { CATEGORY_LABELS, MUSCLE_LABELS, type Exercise, type ExerciseCategory, type MuscleGroup } from '../types/workout';
+import { CATEGORY_LABELS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
 import { exercisesForMuscle, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
 import { MuscleMapSVG } from './MuscleMapSVG';
@@ -10,14 +10,13 @@ import { ExerciseCreator } from './ExerciseCreator';
 interface ExercisePickerProps {
   exercises: readonly Exercise[];
   onPick: (exercise: Exercise) => void;
-  onCreate: (name: string, category: ExerciseCategory) => void;
   onClose: () => void;
   /** Fatigue actuelle, pour colorer la carte musculaire. */
   fatigue?: MuscleFatigueMap | undefined;
 }
 
 /** Écran plein (une seule couche, pas de modale imbriquée) de sélection d'exercice. */
-export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }: ExercisePickerProps) {
+export function ExercisePicker({ exercises, onPick, onClose, fatigue }: ExercisePickerProps) {
   const [query, setQuery] = useState('');
   // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
   const [group, setGroup] = useState<MuscleFilter | null>(null);
@@ -32,7 +31,6 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
 
   const trimmed = query.trim();
   const exactMatch = exercises.some((e) => normalizeSearch(e.name) === normalizeSearch(trimmed));
-  const createCategory: ExerciseCategory = group === 'cardio' ? 'cardio' : 'free-weight';
 
   return (
     <div className="sheet sheet--picker" role="dialog" aria-modal="true" aria-label="Choisir un exercice">
@@ -117,11 +115,11 @@ export function ExercisePicker({ exercises, onPick, onCreate, onClose, fatigue }
           ))}
           {trimmed !== '' && !exactMatch && (
             <li>
-              <button type="button" className="list-row" onClick={() => onCreate(trimmed, createCategory)}>
+              <button type="button" className="list-row" onClick={() => setCreating(true)}>
                 <Plus size={20} className="accent" aria-hidden="true" />
                 <span className="list-row-main">
                   <span className="list-row-title accent">Créer « {trimmed} »</span>
-                  <span className="list-row-sub">{CATEGORY_LABELS[createCategory]}</span>
+                  <span className="list-row-sub">Choisir son muscle principal</span>
                 </span>
               </button>
             </li>

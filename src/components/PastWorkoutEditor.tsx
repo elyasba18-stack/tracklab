@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
-import { addExercise, logPastWorkout, updatePastWorkout } from '../db/database';
-import { DEFAULT_MODE_BY_CATEGORY } from '../db/seed';
-import type { Exercise, ExerciseCategory, PastWorkoutDraft, SetDraft, WorkoutTemplate } from '../types/workout';
+import { logPastWorkout, updatePastWorkout } from '../db/database';
+import type { Exercise, PastWorkoutDraft, SetDraft, WorkoutTemplate } from '../types/workout';
 import { ExercisePicker } from './ExercisePicker';
 import { MuscleButton, MuscleSheet } from './MuscleSheet';
 import { emptyDraft, SetDraftList } from './SetDraftEditor';
@@ -87,9 +86,6 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
         exercises={exercises}
         onClose={() => setPicking(false)}
         onPick={addEntry}
-        onCreate={(name: string, category: ExerciseCategory) =>
-          void addExercise({ name, category, muscles: [], trackingMode: DEFAULT_MODE_BY_CATEGORY[category] }).then(addEntry)
-        }
       />
     );
   }

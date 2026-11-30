@@ -22,6 +22,8 @@ export interface ReportSetRow {
   distance: string;
   rpe: string;
   pr: boolean;
+  /** Série d'échauffement (V11.5.1) : « Échauff. » à la place du numéro. */
+  warmup?: boolean;
 }
 
 export interface ReportSession {
@@ -232,7 +234,7 @@ export function buildReportPdf(input: ReportInput): { bytes: Uint8Array; items: 
     if (session.summary) line(session.summary, 9, false, true, 15);
     table(
       SET_COLUMNS,
-      session.rows.map((r) => [r.exercise, String(r.setNumber), r.load, r.reps, r.duration, r.distance, r.rpe, r.pr ? 'Record' : '']),
+      session.rows.map((r) => [r.exercise, r.warmup ? 'Échauff.' : String(r.setNumber), r.load, r.reps, r.duration, r.distance, r.rpe, r.pr ? 'Record' : '']),
       // Suite sur une nouvelle page : la ligne de contexte est répétée (même date, même titre).
       () => line(heading, 11, true, false, 15),
     );
