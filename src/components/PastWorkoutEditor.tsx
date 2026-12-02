@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
-import { logPastWorkout, updatePastWorkout } from '../db/database';
+import { getLastPerformance, logPastWorkout, updatePastWorkout } from '../db/database';
+import { prefillFromLastSession } from '../utils/sessionAids';
 import type { Exercise, PastWorkoutDraft, SetDraft, WorkoutTemplate } from '../types/workout';
 import { ExercisePicker } from './ExercisePicker';
 import { MuscleButton, MuscleSheet } from './MuscleSheet';
@@ -60,12 +61,15 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
   const [error, setError] = useState<string | null>(null);
   const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
 
-  const addEntry = (exercise: Exercise) => {
+  const addEntry = async (exercise: Exercise) => {
+    setPicking(false);
     const draft = emptyDraft();
-    if (exercise.trackingMode === 'timed') draft.durationSec = exercise.tracksDistance ? 0 : 30;
+    // V12.1 : exercice déjà pratiqué → valeurs de sa dernière séance (à ajuster).
+    const last = prefillFromLastSession(await getLastPerformance(exercise.id, editingId ?? undefined), exercise.trackingMode);
+    if (last) Object.assign(draft, last);
+    else if (exercise.trackingMode === 'timed') draft.durationSec = exercise.tracksDistance ? 0 : 30;
     else draft.reps = 10;
     setEntries((list) => [...list, { exerciseId: exercise.id, sets: [draft] }]);
-    setPicking(false);
   };
 
   async function save() {
@@ -85,7 +89,7 @@ export function PastWorkoutEditor({ initial, editingId = null, exercises, templa
       <ExercisePicker
         exercises={exercises}
         onClose={() => setPicking(false)}
-        onPick={addEntry}
+        onPick={(e) => void addEntry(e)}
       />
     );
   }

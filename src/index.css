@@ -4283,3 +4283,12 @@ button.list-row:active {
   text-transform: uppercase;
   color: var(--text-2);
 }
+
+/* V12.1 : sélecteur trié par historique (« Mes exercices » puis « Autres exercices »). */
+.picker-section {
+  margin-top: 8px;
+}
+.picker-last {
+  color: var(--steel);
+  white-space: normal; /* la date relative reste lisible, même sur une ligne longue */
+}

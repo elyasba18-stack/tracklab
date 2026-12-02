@@ -26,6 +26,20 @@ export function bestSet<T extends SetLike>(sets: readonly T[], mode: TrackingMod
   });
 }
 
+/**
+ * Valeurs de la première série d'un exercice déjà pratiqué (V12.1) : meilleure série de la
+ * dernière séance (charge, lest, reps, durée, distance), sans effort ni échauffement ;
+ * `null` si l'exercice n'a jamais été fait (valeurs par défaut de la modalité).
+ */
+export function prefillFromLastSession<T extends SetLike>(
+  sets: readonly T[],
+  mode: TrackingMode,
+): Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> | null {
+  const best = bestSet(sets, mode);
+  if (!best) return null;
+  return { weightKg: best.weightKg, addedWeightKg: best.addedWeightKg, reps: best.reps, durationSec: best.durationSec, distanceMeters: best.distanceMeters };
+}
+
 /** « 10 réps × 65 kg », « 8 réps · lest +10 kg », « 8 réps · poids du corps », « 13.8 s sur 100 m ». */
 export function formatBestSet(set: SetLike, mode: TrackingMode): string {
   if (mode === 'weighted') return `${set.reps} réps × ${formatKg(set.weightKg)} kg`;

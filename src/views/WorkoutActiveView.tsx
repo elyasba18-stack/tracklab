@@ -49,7 +49,7 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
-import { bestSet, formatBestSet } from '../utils/sessionAids';
+import { bestSet, formatBestSet, prefillFromLastSession } from '../utils/sessionAids';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
@@ -448,8 +448,10 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   async function handlePick(exercise: Exercise) {
     setPickerOpen(false);
     if (groups.some((g) => g.exerciseId === exercise.id)) return; // déjà dans la séance
+    // V12.1 : première série pré-remplie avec la meilleure série de la dernière séance (celle
+    // qu'affiche « Dernière : … » dans le sélecteur), échauffement exclu ; à ajuster puis valider.
     const prev = await getLastPerformance(exercise.id, workoutId);
-    await addSet(workoutId, exercise.id, prev[0] ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
+    await addSet(workoutId, exercise.id, prefillFromLastSession(prev, exercise.trackingMode) ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
   }
 
   async function handleAddSet(exercise: Exercise | undefined, exerciseId: string, groupSets: WorkoutSet[]) {

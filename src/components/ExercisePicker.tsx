@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
 import { CATEGORY_LABELS, mapMuscleInfo, type Exercise, type MapMuscle } from '../types/workout';
 import { exercisesForMuscles, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { musclesSummary } from '../utils/muscleRoles';
 import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
+import { formatLastPerformance, lastDoneMap, splitByHistory } from '../utils/pickerHistory';
+import { getExerciseReferences } from '../db/database';
 import { MuscleMapSVG } from './MuscleMapSVG';
 import { ExerciseCreator } from './ExerciseCreator';
 
@@ -33,7 +36,33 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
     return searchExercises(pool, query, group);
   }, [exercises, query, group, muscle]);
 
+  // V12.1 : historique réel (une lecture du Carnet, recalculée à chaque changement de la base).
+  const references = useLiveQuery(getExerciseReferences, []);
+  const lastAt = useMemo(() => lastDoneMap(references), [references]);
   const trimmed = query.trim();
+  // Groupe choisi (puce ou silhouette) sans recherche : « Mes exercices » d'abord (du plus récent
+  // au plus ancien), puis « Autres exercices » par ordre alphabétique ; une seule liste
+  // alphabétique si aucun n'a encore été fait. Avec une recherche : tri par pertinence.
+  const sections = useMemo(() => {
+    if ((group === null && muscle === null) || trimmed !== '') return null;
+    return splitByHistory(results, lastAt);
+  }, [results, lastAt, group, muscle, trimmed]);
+  const now = Date.now();
+
+  const row = (e: Exercise) => {
+    const last = references?.get(e.id)?.last;
+    return (
+      <li key={e.id}>
+        <button type="button" className="list-row" onClick={() => onPick(e)}>
+          <span className="list-row-main">
+            <span className="list-row-title">{e.name}</span>
+            <span className="list-row-sub">{e.muscles.length > 0 ? musclesSummary(e) : CATEGORY_LABELS[e.category]}</span>
+            {last && <span className="list-row-sub num picker-last">{formatLastPerformance(last, e.trackingMode, now)}</span>}
+          </span>
+        </button>
+      </li>
+    );
+  };
   const exactMatch = exercises.some((e) => normalizeSearch(e.name) === normalizeSearch(trimmed));
 
   return (
@@ -104,19 +133,15 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
           {results.length} exercice{results.length > 1 ? 's' : ''}
         </p>
 
+        {sections && sections.recent.length > 0 && (
+          <>
+            <h3 className="ref-group-title picker-section">Mes exercices</h3>
+            <ul className="panel list">{sections.recent.map(row)}</ul>
+            <h3 className="ref-group-title picker-section">Autres exercices</h3>
+          </>
+        )}
         <ul className="panel list">
-          {results.map((e) => (
-            <li key={e.id}>
-              <button type="button" className="list-row" onClick={() => onPick(e)}>
-                <span className="list-row-main">
-                  <span className="list-row-title">{e.name}</span>
-                  <span className="list-row-sub">
-                    {e.muscles.length > 0 ? musclesSummary(e) : CATEGORY_LABELS[e.category]}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
+          {(sections ? sections.others : results).map(row)}
           {trimmed !== '' && !exactMatch && (
             <li>
               <button type="button" className="list-row" onClick={() => setCreating(true)}>
@@ -129,6 +154,9 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
             </li>
           )}
           {results.length === 0 && trimmed === '' && <li className="list-empty muted">Aucun exercice dans ce groupe.</li>}
+          {sections && sections.recent.length > 0 && sections.others.length === 0 && (
+            <li className="list-empty muted">Tous les exercices de ce groupe ont déjà été faits.</li>
+          )}
         </ul>
       </div>
       )}
