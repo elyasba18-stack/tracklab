@@ -103,7 +103,7 @@ describe('compatibilité des anciens identifiants (v12)', () => {
       exercises: Record<string, unknown>[];
       workouts: Record<string, unknown>[];
     };
-    expect(EXPORT_SCHEMA_VERSION).toBe(16);
+    expect(EXPORT_SCHEMA_VERSION).toBeGreaterThanOrEqual(16);
     exported.exercises.push({ id: 'custom-old', name: 'Pompes lestées maison', category: 'bodyweight', muscles: ['chest', 'shoulders'], muscleRoles: { chest: 'primary', shoulders: 'secondary' }, trackingMode: 'bodyweight', tracksDistance: false, environment: 'home', isCustom: true, createdAt: 1 });
     exported.workouts.find((w) => w.id === workout.id)!.muscleOverrides = { 'seed-bench-press': { chest: 'primary', abs: 'secondary' } };
     exported.schemaVersion = 15;

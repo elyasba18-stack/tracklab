@@ -492,7 +492,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(16);
+    expect(payload.schemaVersion).toBe(17);
     expect(payload.exercises[0]?.muscles).toEqual(['traps_mid_rhomboids', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1429,7 +1429,7 @@ describe('export CSV', () => {
     expect(new TextEncoder().encode(csv).slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
   });
 
-  it('liste chaque série validée avec les 15 colonnes attendues (V11.5.1 : + Échauffement)', () => {
+  it('liste chaque série validée avec les 19 colonnes attendues (V11.5.1 : + Échauffement ; V12.2 : + cardio)', () => {
     const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
     const workouts = [
       { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null, sessionRpe: null },
@@ -1444,17 +1444,17 @@ describe('export CSV', () => {
     ];
     const lines = linesOf(buildSetsCsv({ exercises, workouts, sets, templates: SEED_TEMPLATES, bodyweightKg: 75 }));
 
-    expect(SETS_CSV_HEADER).toHaveLength(15);
+    expect(SETS_CSV_HEADER).toHaveLength(19);
     expect(lines[0]).toBe(SETS_CSV_HEADER.join(';'));
     expect(lines).toHaveLength(1 + 4); // série non validée exclue
-    expect(lines.slice(1).every((l) => l.split(';').length === 15)).toBe(true);
+    expect(lines.slice(1).every((l) => l.split(';').length === 19)).toBe(true);
     // Charge : 1RM Epley 80 × (1 + 10/30) = 106,67 ; tonnage 800
-    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;1;80;;10;;;8;106,67;800;');
-    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;2;82,5;;8;;;;104,5;660;');
+    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;1;80;;10;;;8;106,67;800;;;;;');
+    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;2;82,5;;8;;;;104,5;660;;;;;');
     // Poids du corps : poids relevé (80) + lest (10) = 90 kg → 1RM 114, tonnage 720
-    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Grand dorsal;1;;10;8;;;;114;720;');
+    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Grand dorsal;1;;10;8;;;;114;720;;;;;');
     // Chrono : durée et distance, pas de 1RM, tonnage 0
-    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;');
+    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;;;;;');
   });
 
   it('exporte la biométrie avec la moyenne glissante sur 7 jours', () => {
@@ -1490,7 +1490,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(16);
+    expect(exported.schemaVersion).toBe(17);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1908,7 +1908,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(16);
+    expect(file.schemaVersion).toBe(17);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -2041,7 +2041,7 @@ describe('muscles sollicités (v8.4)', () => {
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'lats', 'forearms']);
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(16);
+    expect(exported.schemaVersion).toBe(17);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2205,7 +2205,7 @@ describe('copilote sensations & bilans (v9)', () => {
     await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
     expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(16);
+    expect(exported.schemaVersion).toBe(17);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));

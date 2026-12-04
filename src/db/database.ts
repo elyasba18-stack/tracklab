@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import { EXERCISE_CATEGORIES, EXPORT_SCHEMA_VERSION, LEGACY_MUSCLE_MAP, LEGACY_TRACKING_MAP, MUSCLE_GROUPS, SUPPORTED_EXPORT_VERSIONS, TEMPLATE_ENVIRONMENTS, TRACKING_MODES, type AppSettings, type BodyMetric, type Exercise, type ExercisePref, type ExportPayload, type MuscleGroup, type SetPatch, type SetValues, type SettingsEntry, type PastWorkoutDraft, type SavedRoute, type TemplateItem, type TrackingMode, type Workout, type WorkoutSet, type WorkoutTemplate, CATEGORY_LABELS, type ExerciseCategory, musclesFromText } from '../types/workout';
+import { EXERCISE_CATEGORIES, EXPORT_SCHEMA_VERSION, LEGACY_MUSCLE_MAP, LEGACY_TRACKING_MAP, MUSCLE_GROUPS, SUPPORTED_EXPORT_VERSIONS, TEMPLATE_ENVIRONMENTS, TRACKING_MODES, type AppSettings, type BodyMetric, type Exercise, type ExercisePref, type ExportPayload, type MuscleGroup, type SetPatch, type SetValues, type SettingsEntry, type PastWorkoutDraft, type SavedRoute, type TemplateItem, type TrackingMode, type Workout, type WorkoutSet, type WorkoutTemplate, CATEGORY_LABELS, type ExerciseCategory, musclesFromText, type CardioMetrics } from '../types/workout';
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
 import { cleanTrack, type TrackSample } from '../utils/telemetry';
@@ -10,6 +10,7 @@ import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '..
 import { computeChecksum, isChecksumValid } from '../utils/export';
 import type { CsvBodyMetric, CsvSession, CsvSetRow } from '../utils/csvImport';
 import { computePersonalRecords, type PersonalRecord, type RecordKind } from '../utils/progression';
+import { cleanCardio, isCardioExercise, type CardioSetAt } from '../utils/cardio';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -351,8 +352,10 @@ function sanitizeCycle(value: unknown): TrainingCycle | null {
   return { startDate: c.startDate, weeks: Math.min(16, Math.max(2, weeks)), phase: c.phase };
 }
 
-function buildSet(workoutId: string, exerciseId: string, order: number, values: Partial<SetValues>): WorkoutSet {
+function buildSet(workoutId: string, exerciseId: string, order: number, values: Partial<SetValues> & { cardio?: CardioMetrics | undefined }): WorkoutSet {
+  const cardio = cleanCardio(values.cardio);
   return {
+    ...(cardio ? { cardio } : {}),
     id: newId(),
     workoutId,
     exerciseId,
@@ -456,6 +459,21 @@ export async function getCompletedSetsForExercise(exerciseId: string): Promise<W
     .filter((s) => s.completed)
     .toArray();
   return sets.sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0) || a.order - b.order);
+}
+
+/**
+ * Séries de cardio validées (V12.2), datées (validation, sinon début de la séance), de la plus
+ * ancienne à la plus récente. Séance en cours comprise.
+ */
+export async function getCardioSets(): Promise<CardioSetAt[]> {
+  const cardioIds = (await db.exercises.toArray()).filter(isCardioExercise).map((e) => e.id);
+  if (cardioIds.length === 0) return [];
+  const sets = (await db.sets.where('exerciseId').anyOf(cardioIds).toArray()).filter((s) => s.completed);
+  const workouts = new Map((await db.workouts.bulkGet([...new Set(sets.map((s) => s.workoutId))])).filter((w): w is Workout => Boolean(w)).map((w) => [w.id, w]));
+  return sets
+    .filter((s) => workouts.has(s.workoutId))
+    .map((s) => ({ exerciseId: s.exerciseId, completed: true, durationSec: s.durationSec, distanceMeters: s.distanceMeters, ...(s.cardio ? { cardio: s.cardio } : {}), at: s.completedAt ?? workouts.get(s.workoutId)!.startedAt }))
+    .sort((a, b) => a.at - b.at);
 }
 
 /** Mesures de poids de corps, de la plus ancienne à la plus récente. */
@@ -730,6 +748,7 @@ export async function importCsvSessions(sessions: readonly CsvSession[]): Promis
             reps: mode === 'timed' ? 0 : Math.max(0, Math.round(row.reps ?? 0)),
             durationSec: mode === 'timed' ? Math.max(0, row.durationSec ?? 0) : 0,
             distanceMeters: mode === 'timed' && row.distanceMeters ? row.distanceMeters : null,
+            cardio: mode === 'timed' ? row.cardio : undefined,
           }),
           rpe: validRpe(row.rpe),
           ...(row.isWarmup ? { isWarmup: true } : {}),
@@ -868,9 +887,12 @@ export async function syncSeedExercises(): Promise<{ added: number; updated: num
         ((!current.musclesCustomized && (current.muscles.join() !== seed.muscles.join() || !sameRoles(rolesOf(current), rolesOf(seed)) || !current.muscleRoles)) ||
           current.trackingMode !== seed.trackingMode ||
           current.tracksDistance !== seed.tracksDistance ||
-          current.environment !== seed.environment)
+          current.environment !== seed.environment ||
+          (current.aliases ?? []).join('|') !== (seed.aliases ?? []).join('|'))
       ) {
         await db.exercises.update(seed.id, {
+          // V12.2 : noms anglais tenus à jour par la bibliothèque.
+          aliases: seed.aliases ? [...seed.aliases] : undefined,
           // Muscles réglés par l'utilisateur (V8.4) : jamais écrasés par la bibliothèque.
           muscles: current.musclesCustomized ? current.muscles : [...seed.muscles],
           muscleRoles: current.musclesCustomized ? rolesOf(current) : { ...rolesOf(seed) },
@@ -1033,7 +1055,7 @@ export async function finishWorkout(workoutId: string, sessionRpe: number | null
 export async function addSet(
   workoutId: string,
   exerciseId: string,
-  values: Partial<SetValues> = {},
+  values: Partial<SetValues> & { cardio?: CardioMetrics | undefined } = {},
 ): Promise<WorkoutSet> {
   return db.transaction('rw', db.sets, async () => {
     const existing = await db.sets.where('workoutId').equals(workoutId).toArray();
@@ -1052,6 +1074,8 @@ export async function addSet(
 export async function updateSet(setId: string, patch: SetPatch): Promise<void> {
   await db.transaction('rw', [db.sets, db.exercises, db.bodyMetrics, db.settings], async () => {
     const changes: Partial<WorkoutSet> = { ...patch };
+    // Cardio (V12.2) : mesures bornées ; aucune mesure → champ retiré.
+    if ('cardio' in patch) changes.cardio = cleanCardio(patch.cardio);
     if (patch.completed !== undefined) {
       changes.completedAt = patch.completed ? Date.now() : null;
       changes.bodyweightKg = null;
@@ -1252,9 +1276,12 @@ async function writePastWorkout(draft: PastWorkoutDraft, now: number, existingId
           reps: mode === 'timed' ? 0 : Math.max(0, Math.round(draftSet.reps)),
           durationSec: mode === 'timed' ? Math.max(0, draftSet.durationSec) : 0,
           distanceMeters: mode === 'timed' && draftSet.distanceMeters ? draftSet.distanceMeters : null,
+          cardio: mode === 'timed' ? draftSet.cardio : undefined,
         });
         await db.sets.add({
           ...set,
+          // V12.2 : l'échauffement survit à la modification d'une séance du Carnet.
+          ...(draftSet.isWarmup ? { isWarmup: true } : {}),
           rpe: validRpe(draftSet.rpe),
           bodyweightKg: mode === 'bodyweight' ? bodyweightKg : null,
           completed: true,
@@ -1294,6 +1321,8 @@ export async function getWorkoutDraft(workoutId: string): Promise<PastWorkoutDra
       durationSec: set.durationSec,
       distanceMeters: set.distanceMeters,
       rpe: set.rpe,
+      ...(set.isWarmup ? { isWarmup: true } : {}),
+      ...(set.cardio ? { cardio: { ...set.cardio } } : {}),
     };
     const last = entries[entries.length - 1];
     if (last && last.exerciseId === set.exerciseId) last.sets.push(draftSet);
@@ -1647,7 +1676,15 @@ function parseExercise(v: unknown, i: number): Exercise {
     createdAt: isNumber(createdAt) ? createdAt : 0,
     ...(v.musclesCustomized === true ? { musclesCustomized: true } : {}),
     ...rolesFromImport(v.muscleRoles),
+    ...aliasesFromImport(v.aliases),
   };
+}
+
+/** Noms anglais (V12.2) : textes non vides, 12 au plus, 60 caractères chacun. */
+function aliasesFromImport(v: unknown): { aliases?: string[] } {
+  if (!Array.isArray(v)) return {};
+  const list = v.filter((a): a is string => typeof a === 'string' && a.trim() !== '').map((a) => a.trim().slice(0, 60)).slice(0, 12);
+  return list.length ? { aliases: list } : {};
 }
 
 function parseWorkout(v: unknown, i: number): Workout {
@@ -1709,6 +1746,7 @@ function parseSet(v: unknown, i: number, modeOf: (exerciseId: string) => Trackin
     completed,
     completedAt: isNumber(completedAt) ? completedAt : null,
     ...(v.isWarmup === true ? { isWarmup: true } : {}),
+    ...(cleanCardio(v.cardio) ? { cardio: cleanCardio(v.cardio)! } : {}),
   };
 }
 

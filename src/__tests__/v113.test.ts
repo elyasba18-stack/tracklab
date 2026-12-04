@@ -76,7 +76,7 @@ describe('séries d’échauffement « W » (v11.3)', () => {
     await updateSet(s.id, { completed: true });
     expect((await db.sets.get(s.id))).toMatchObject({ isWarmup: true, completed: true });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(16);
+    expect(exported.schemaVersion).toBe(17);
     const json = JSON.parse(JSON.stringify(exported));
     await db.sets.clear();
     await importAll(parseExportPayload(json));
@@ -115,7 +115,7 @@ describe('saisie rapide et repère « Précédent » (v11.3)', () => {
     expect(row).toContain('Dupliquer la série précédente');
     expect(row).toContain('<Stepper label="Lest" unit="kg de lest" value={set.addedWeightKg} step={1.25}');
     const view = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
-    expect(view).toMatch(/<\/header>\s*\{\/\*[^*]*\*\/\}\s*<p className="exercise-prev num">\{prevBest \? `Dernière fois : \$\{formatBestSet\(prevBest, mode\)\}`/);
+    expect(view).toMatch(/<\/header>\s*\{\/\*[^*]*\*\/\}\s*<p className="exercise-prev num">\s*\{prevBest\s*\?\s*`Dernière fois : \$\{cardio \? .*formatBestSet\(prevBest, mode\)\}`/);
     expect(view).toContain('previousInSession={i > 0 ? group.sets[i - 1] : undefined}');
   });
 });

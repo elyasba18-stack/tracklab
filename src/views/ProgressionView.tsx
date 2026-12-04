@@ -34,6 +34,7 @@ import {
 import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { Disclosure } from '../components/Disclosure';
+import { CardioSection } from '../components/CardioSection';
 
 /** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
 const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
@@ -604,6 +605,7 @@ export function ProgressionView({ settings, onStartWorkout }: { settings: AppSet
         <CycleSection settings={settings} />
         <BodyweightSection targetKg={settings.targetWeightKg} />
         <PerformanceSection onStartWorkout={onStartWorkout} />
+        <CardioSection onStartWorkout={onStartWorkout} />
         <SprintRecordsSection />
       </div>
     </section>

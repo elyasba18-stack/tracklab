@@ -4292,3 +4292,61 @@ button.list-row:active {
   color: var(--steel);
   white-space: normal; /* la date relative reste lisible, même sur une ligne longue */
 }
+
+/* ───── V12.2 : cardio en salle ───── */
+.exercise-block {
+  display: contents;
+}
+
+.cardio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.cardio-head-total {
+  font-size: 14px;
+  color: var(--steel);
+}
+
+.set-cardio-details {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--steel);
+}
+
+.cardio-measures {
+  display: flex;
+  gap: 12px;
+}
+
+.cardio-live {
+  font-size: 14px;
+  color: var(--steel);
+  text-align: center;
+}
+
+.cardio-week-goal {
+  display: block;
+  height: 6px;
+  margin: 8px 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cardio-week-goal > span {
+  display: block;
+  height: 100%;
+  background: var(--steel);
+  transform-origin: left;
+}
+
+.picker-alias {
+  font-weight: 400;
+  color: var(--text-2);
+}

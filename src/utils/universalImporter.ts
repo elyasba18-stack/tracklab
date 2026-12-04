@@ -9,7 +9,7 @@
  * exercices, ou plusieurs à la fois. Le résultat (`ImportPlan`) est importé par
  * `importCsvSessions`, `importCsvBodyMetrics` et `importCsvExercises` (sans doublon).
  */
-import { isWarmupCell, type CsvBodyMetric, type CsvSession, type CsvSetRow } from './csvImport';
+import { cardioColumns, isWarmupCell, readCardio, type CsvBodyMetric, type CsvSession, type CsvSetRow } from './csvImport';
 
 export type FieldId =
   | 'date'
@@ -817,6 +817,10 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
     // Échauffement (V11.5.1) : colonne dédiée (export CSV) ou « Échauff. » dans la colonne Série (bilan PDF).
     const warmupCol = (table.header ?? []).findIndex((h) => /^(echauffement|echauff|warm ?up)$/.test(normalizeText(h)));
     for (const [field, col] of Object.entries(mapping)) if (col === warmupCol) delete mapping[field as FieldId];
+    // Cardio (V12.2) : inclinaison, niveau, calories, fréquence cardiaque, hors notation des autres champs.
+    const cardioCols = cardioColumns(table.header ?? []);
+    const cardioSet = new Set(Object.values(cardioCols));
+    for (const [field, col] of Object.entries(mapping)) if (cardioSet.has(col)) delete mapping[field as FieldId];
     plan.heightCm = plan.profile.heightCm ?? null;
     const exerciseHeader = mapping.exerciseName !== undefined ? (table.header?.[mapping.exerciseName] ?? '') : '';
     const kinds = classifyTable(mapping, rows.length > 0, headerScore('exerciseName', exerciseHeader) >= 0.6);
@@ -896,6 +900,7 @@ export function buildImportPlan(tables: readonly RawTable[], options: AnalyzeOpt
           distanceMeters: distance,
           rpe: rpe !== null && rpe >= 1 && rpe <= 10 ? Math.round(rpe) : null,
           ...((warmupCol >= 0 && isWarmupCell(r[warmupCol])) || /^echauff/.test(normalizeText(cell(r, 'setNumber'))) ? { isWarmup: true } : {}),
+          ...(readCardio(r, cardioCols) ? { cardio: readCardio(r, cardioCols)! } : {}),
         };
         for (let k = 0; k < Math.min(Math.max(1, Math.round(count)), 20); k++) setRows.push({ ...base, title: cell(r, 'sessionName') || 'Séance importée', order: order++ });
         used = true;

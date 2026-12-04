@@ -69,14 +69,17 @@ function equipmentTerms(e: Pick<Exercise, 'name' | 'category'>): string[] {
 }
 
 /** Mots qui décrivent un exercice : nom, muscles (principaux et secondaires), matériel. */
-export function searchTokens(e: Pick<Exercise, 'name' | 'category' | 'muscles'> & { muscleRoles?: Exercise['muscleRoles'] }): { name: string[]; primary: Set<string>; all: Set<string> } {
+export function searchTokens(e: Pick<Exercise, 'name' | 'category' | 'muscles'> & { muscleRoles?: Exercise['muscleRoles']; aliases?: readonly string[] | undefined }): { name: string[]; ownName: string[]; phrases: string[]; primary: Set<string>; all: Set<string> } {
   const roles = rolesOf(e);
   const muscles = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary' || roles[m] === 'secondary');
   const words = (terms: readonly string[]) => terms.flatMap((t) => normalizeSearch(t).split(' ')).filter(Boolean);
-  const name = normalizeSearch(e.name).split(' ').filter(Boolean);
+  // V12.2 : les noms anglais (« Pec fly », « Lat pulldown ») comptent comme le nom.
+  const name = [...normalizeSearch(e.name).split(' '), ...words(e.aliases ?? [])].filter(Boolean);
+  const ownName = normalizeSearch(e.name).split(' ').filter(Boolean);
   const primary = new Set(words((Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary').flatMap((m) => [MUSCLE_LABELS[m], ...MUSCLE_SYNONYMS[m]])));
   const extra = [...muscles.flatMap((m) => [MUSCLE_LABELS[m], ...MUSCLE_SYNONYMS[m]]), ...equipmentTerms(e)];
-  return { name, primary, all: new Set([...name, ...words(extra)]) };
+  const phrases = (e.aliases ?? []).map(normalizeSearch);
+  return { name, ownName, phrases, primary, all: new Set([...name, ...words(extra)]) };
 }
 
 /** Mots utiles de la saisie (accents et mots vides retirés). */
@@ -85,7 +88,7 @@ export const queryTokens = (query: string): string[] => normalizeSearch(query).s
 /** Pertinence d'un exercice pour une saisie : `null` si un mot ne correspond pas ; plus haut = mieux. */
 export function matchScore(e: Parameters<typeof searchTokens>[0], tokens: readonly string[]): number | null {
   if (tokens.length === 0) return 0;
-  const { name, primary, all } = searchTokens(e);
+  const { name, ownName, phrases, primary, all } = searchTokens(e);
   let score = 0;
   for (const t of tokens) {
     const inName = name.some((w) => w.startsWith(t));
@@ -94,7 +97,10 @@ export function matchScore(e: Parameters<typeof searchTokens>[0], tokens: readon
     score += inName ? (name.includes(t) ? 3 : 2) : [...primary].some((w) => w.startsWith(t)) ? 1.5 : 1;
   }
   // Le nom commence par le premier mot saisi : en tête de liste.
-  if (name[0]?.startsWith(tokens[0]!)) score += 2;
+  if (ownName[0]?.startsWith(tokens[0]!)) score += 2;
+  // V12.2 : la saisie est un nom anglais de l'exercice (« cable row ») : en tête.
+  const phrase = tokens.join(' ');
+  if (tokens.length > 1 && phrases.some((p) => p === phrase || p.startsWith(`${phrase} `))) score += 3;
   return score;
 }
 

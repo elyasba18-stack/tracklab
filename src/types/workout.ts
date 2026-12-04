@@ -150,6 +150,11 @@ export interface Exercise {
   muscleRoles?: MuscleRoles;
   /** Horodatage ms (0 pour la bibliothèque initiale). */
   createdAt: number;
+  /**
+   * Noms anglais et synonymes de salle (V12.2 : « Pec fly », « Lat pulldown »…), cherchés comme
+   * le nom ; le premier s'affiche en sous-titre discret dans le sélecteur.
+   */
+  aliases?: string[];
 }
 
 export interface Workout {
@@ -195,6 +200,23 @@ export interface WorkoutSet {
   completedAt: number | null;
   /** Série d'échauffement (V11.3, badge « W ») : lance le repos, mais hors records, fatigue et bilan. */
   isWarmup?: boolean;
+  /** Réglages et mesures d'une machine de cardio (V12.2), seulement s'ils sont renseignés. */
+  cardio?: CardioMetrics;
+}
+
+/**
+ * Cardio en salle (V12.2) : réglages de la machine et mesures de l'écran, tous facultatifs.
+ * Vitesse et allure se déduisent de la durée et de la distance (jamais stockées).
+ */
+export interface CardioMetrics {
+  /** Inclinaison du tapis (%). */
+  inclinePct?: number;
+  /** Niveau de résistance (vélo, elliptique, stepper, rameur…). */
+  level?: number;
+  /** Calories affichées par la machine (kcal). */
+  calories?: number;
+  /** Fréquence cardiaque moyenne (battements par minute). */
+  avgHeartRate?: number;
 }
 
 /** Série saisie hors séance en direct (carnet rétroactif, copilote) : valeurs + RPE. */
@@ -205,6 +227,10 @@ export interface SetDraft {
   durationSec: number;
   distanceMeters: number | null;
   rpe: number | null;
+  /** Échauffement (V12.2 : conservé quand on modifie une séance du Carnet). */
+  isWarmup?: boolean;
+  /** Mesures de cardio (V12.2). */
+  cardio?: CardioMetrics;
 }
 
 /** Séance passée à consigner dans le Carnet (V7). */
@@ -247,7 +273,7 @@ export interface ExercisePref {
 
 /** Champs modifiables d'une série depuis l'UI. */
 export type SetPatch = Partial<
-  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'rpe' | 'completed' | 'isWarmup'>
+  Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters' | 'rpe' | 'completed' | 'isWarmup' | 'cardio'>
 >;
 export type SetValues = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'>;
 
@@ -332,9 +358,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 16 as const;
+export const EXPORT_SCHEMA_VERSION = 17 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 export interface ExportPayload {
   app: 'TrackLab';

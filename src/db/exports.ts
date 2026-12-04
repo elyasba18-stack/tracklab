@@ -7,6 +7,7 @@
  * l'affiche après le téléchargement, avec un avertissement explicite si la base est vide ou
  * si une séance en cours (non terminée) n'entre pas dans le CSV.
  */
+import { cardioTotals, formatCardioTotals, isCardioExercise } from '../utils/cardio';
 import { exportAll, getBodyMetrics, getEffectiveBodyweight, getSettings } from './database';
 import { backupFileName, bodyweightCsvFileName, buildBodyweightCsv, buildSetsCsv, setsCsvFileName } from '../utils/export';
 import { CSV_MIME } from '../utils/download';
@@ -137,6 +138,10 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
     }
   }
 
+  const cardioOf = (sets: readonly WorkoutSet[]): string => {
+    const t = cardioTotals(sets.filter((x) => isCardioExercise(exercises.get(x.exerciseId))));
+    return t.count > 0 ? `Cardio ${formatCardioTotals(t)}` : '';
+  };
   const sessions: ReportSession[] = [];
   for (const w of finished) {
     const sets = done.filter((x) => x.workoutId === w.id).sort((a, b) => a.order - b.order);
@@ -146,7 +151,15 @@ export async function exportReportPdf(now: number = Date.now()): Promise<ExportF
     sessions.push({
       firstSetAt: Math.min(...sets.map((x) => x.completedAt ?? w.startedAt)),
       title: w.title ?? (w.templateId ? (templates.get(w.templateId) ?? 'Modèle supprimé') : 'Séance libre'),
-      summary: [`${minutes} min`, w.sessionRpe ? `Effort de séance ${w.sessionRpe}/10` : '', plural(sets.length, 'série')].filter(Boolean).join(' · '),
+      summary: [
+        `${minutes} min`,
+        w.sessionRpe ? `Effort de séance ${w.sessionRpe}/10` : '',
+        plural(sets.length, 'série'),
+        // V12.2 : temps de cardio de la séance (tapis, vélo, rameur…), hors volume total.
+        cardioOf(sets),
+      ]
+        .filter(Boolean)
+        .join(' · '),
       rows: sets.map((x) => {
         const exercise = exercises.get(x.exerciseId);
         const n = (perExercise.get(x.exerciseId) ?? 0) + 1;

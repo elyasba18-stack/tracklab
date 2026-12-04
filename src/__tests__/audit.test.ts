@@ -117,7 +117,7 @@ describe('bug 6 : l’échauffement était perdu à l’aller-retour CSV / PDF',
   it('CSV : colonne « Échauffement », relue par l’import CSV et le parseur universel', async () => {
     await seedWithWarmup();
     const csv = (await exportWorkoutsCsv()).content as string;
-    expect(csv.split('\r\n')[0]).toMatch(/;Échauffement$/);
+    expect(csv.split('\r\n')[0]).toMatch(/;Échauffement;/);
     expect(parseSetsCsv(csv).sessions[0]?.rows.map((r) => Boolean(r.isWarmup))).toEqual([true, false]);
     expect(analyzeCsvText(csv, 'x.csv', { knownExercises: SEED_EXERCISES.map((e) => e.name) }).plan.sessions[0]?.rows.map((r) => Boolean(r.isWarmup))).toEqual([true, false]);
     await Promise.all([db.workouts.clear(), db.sets.clear()]);

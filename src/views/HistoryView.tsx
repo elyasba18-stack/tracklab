@@ -14,6 +14,7 @@ import {
   setWorkoutNote,
 } from '../db/database';
 import { PastWorkoutEditor } from '../components/PastWorkoutEditor';
+import { formatSetLine } from '../utils/cardio';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import type { Exercise, PastWorkoutDraft, Workout, WorkoutSet } from '../types/workout';
 import {
@@ -21,7 +22,6 @@ import {
   DEFAULT_BODYWEIGHT_KG,
   formatDuration,
   formatKg,
-  formatSetSummary,
   groupSetsByExercise,
   totalVolume,
   type VolumeContext,
@@ -218,7 +218,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
               <span className="list-row-main">
                 <span className="list-row-title">{dateFormatter.format(workout.startedAt)}</span>
                 <span className="list-row-sub num wrap">
-                  {sets.map((s) => formatSetSummary(s, filteredExercise.trackingMode)).join(' · ')}
+                  {sets.map((s) => formatSetLine(s, filteredExercise)).join(' · ')}
                 </span>
               </span>
               {totalVolume(sets, volumeCtx) > 0 && (
@@ -262,7 +262,7 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
                           <span className="history-ex-text">
                             <span className="history-ex-name">{ex?.name ?? 'Exercice inconnu'}</span>
                             <span className="muted num">
-                              {g.sets.map((s) => formatSetSummary(s, ex?.trackingMode ?? 'weighted')).join(' · ')}
+                              {g.sets.map((s) => formatSetLine(s, ex)).join(' · ')}
                             </span>
                             {workout.muscleOverrides?.[g.exerciseId] && <span className="history-ex-note">Muscles ajustés pour cette séance</span>}
                           </span>

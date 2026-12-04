@@ -19,13 +19,15 @@ interface ExercisePickerProps {
   onClose: () => void;
   /** Fatigue actuelle, pour colorer la carte musculaire. */
   fatigue?: MuscleFatigueMap | undefined;
+  /** Groupe choisi à l'ouverture (V12.2 : « Ajouter du cardio »). */
+  initialGroup?: MuscleFilter | null;
 }
 
 /** Écran plein (une seule couche, pas de modale imbriquée) de sélection d'exercice. */
-export function ExercisePicker({ exercises, onPick, onClose, fatigue }: ExercisePickerProps) {
+export function ExercisePicker({ exercises, onPick, onClose, fatigue, initialGroup = null }: ExercisePickerProps) {
   const [query, setQuery] = useState('');
   // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
-  const [group, setGroup] = useState<MuscleFilter | null>(null);
+  const [group, setGroup] = useState<MuscleFilter | null>(initialGroup);
   // V12.0.1 : muscle touché sur le schéma (ses faisceaux en principal ou secondaire).
   const [muscle, setMuscle] = useState<MapMuscle | null>(null);
   const [showMap, setShowMap] = useState(false);
@@ -55,7 +57,11 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue }: Exercise
       <li key={e.id}>
         <button type="button" className="list-row" onClick={() => onPick(e)}>
           <span className="list-row-main">
-            <span className="list-row-title">{e.name}</span>
+            <span className="list-row-title">
+              {e.name}
+              {/* V12.2 : nom anglais usuel, discret, s'il n'est pas déjà dans le nom. */}
+              {e.aliases?.[0] && !normalizeSearch(e.name).includes(normalizeSearch(e.aliases[0])) && <span className="picker-alias"> · {e.aliases[0]}</span>}
+            </span>
             <span className="list-row-sub">{e.muscles.length > 0 ? musclesSummary(e) : CATEGORY_LABELS[e.category]}</span>
             {last && <span className="list-row-sub num picker-last">{formatLastPerformance(last, e.trackingMode, now)}</span>}
           </span>

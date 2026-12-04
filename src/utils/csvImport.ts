@@ -4,6 +4,8 @@
  * biométrie) et conversion des lignes. Compatible avec les exports CSV de TrackLab
  * (`buildSetsCsv`, `buildBodyweightCsv`) et tolérant aux en-têtes proches d'autres outils.
  */
+import type { CardioMetrics } from '../types/workout';
+import { cleanCardio } from './cardio';
 
 export type CsvKind = 'sets' | 'bodyweight';
 
@@ -130,6 +132,34 @@ export interface CsvSetRow {
   rpe: number | null;
   /** Série d'échauffement (V11.5.1), présente seulement si vraie. */
   isWarmup?: boolean;
+  /** Réglages et mesures de cardio (V12.2), présents seulement s'ils sont renseignés. */
+  cardio?: CardioMetrics;
+}
+
+/** Colonnes de cardio (V12.2) reconnues par leur en-tête (export CSV de TrackLab ou autre appli). */
+export const CARDIO_HEADERS: Readonly<Record<keyof CardioMetrics, RegExp>> = {
+  inclinePct: /^(inclinaison|incline|pente)$/,
+  level: /^(niveau|level|resistance)$/,
+  calories: /^(calories|kcal|calories kcal)$/,
+  avgHeartRate: /^(fc moyenne|fc|frequence cardiaque|frequence cardiaque moyenne|heart rate|avg heart rate|bpm)$/,
+};
+
+/** Index des colonnes de cardio d'un en-tête (clé normalisée : minuscules, sans accents ni parenthèses). */
+export function cardioColumns(header: readonly string[]): Partial<Record<keyof CardioMetrics, number>> {
+  const keys = header.map(key);
+  const out: Partial<Record<keyof CardioMetrics, number>> = {};
+  for (const [field, re] of Object.entries(CARDIO_HEADERS) as [keyof CardioMetrics, RegExp][]) {
+    const i = keys.findIndex((k) => re.test(k));
+    if (i >= 0) out[field] = i;
+  }
+  return out;
+}
+
+/** Mesures de cardio d'une ligne (bornées par `cleanCardio`). */
+export function readCardio(row: readonly string[], cols: Partial<Record<keyof CardioMetrics, number>>): CardioMetrics | undefined {
+  const raw: Record<string, number | null> = {};
+  for (const [field, i] of Object.entries(cols)) raw[field] = parseCsvNumber(row[i]?.trim());
+  return cleanCardio(raw);
 }
 
 export interface CsvSession {
@@ -146,6 +176,7 @@ export function parseSetsCsv(text: string): { sessions: CsvSession[]; skippedRow
   if (!header || detectCsvKind(header) !== 'sets') return { sessions: [], skippedRows: rows.length };
   const col = Object.fromEntries(Object.entries(COLUMNS).map(([k, aliases]) => [k, column(header, aliases)])) as Record<keyof typeof COLUMNS, number>;
   const get = (r: string[], k: keyof typeof COLUMNS) => (col[k] >= 0 ? (r[col[k]] ?? '').trim() : '');
+  const cardioCols = cardioColumns(header);
 
   let skippedRows = 0;
   const parsed: Array<CsvSetRow & { title: string }> = [];
@@ -169,6 +200,7 @@ export function parseSetsCsv(text: string): { sessions: CsvSession[]; skippedRow
       distanceMeters: parseCsvNumber(get(r, 'distance')),
       rpe: parseCsvNumber(get(r, 'rpe')),
       ...(isWarmupCell(get(r, 'warmup')) ? { isWarmup: true } : {}),
+      ...(readCardio(r, cardioCols) ? { cardio: readCardio(r, cardioCols)! } : {}),
     });
   }
   parsed.sort((a, b) => a.at - b.at);

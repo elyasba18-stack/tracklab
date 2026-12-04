@@ -4,7 +4,8 @@
  */
 import type { ExerciseReference } from '../db/database';
 import type { TrackingMode } from '../types/workout';
-import { formatKg, formatSetSummary } from './metrics';
+import { formatKg } from './metrics';
+import { formatCardioSummary } from './cardio';
 
 type Named = { id: string; name: string };
 
@@ -54,7 +55,7 @@ const reps = (n: number) => `${n} rép${n > 1 ? 's' : ''}`;
  */
 export function formatLastPerformance(last: NonNullable<ExerciseReference['last']>, mode: TrackingMode, now: number): string {
   let perf: string;
-  if (mode === 'timed') perf = formatSetSummary(last, 'timed');
+  if (mode === 'timed') perf = formatCardioSummary(last); // « 30:00 · 5,23 km » (V12.2)
   else if (mode === 'bodyweight') perf = `Poids du corps${last.addedWeightKg > 0 ? ` +${formatKg(last.addedWeightKg)} kg` : ''} × ${reps(last.reps)}`;
   else perf = last.weightKg > 0 ? `${formatKg(last.weightKg)} kg × ${reps(last.reps)}` : `Poids du corps × ${reps(last.reps)}`;
   return `Dernière : ${perf} (${formatRelativeDay(last.at, now)})`;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, Flag, LayoutTemplate, Pencil, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, Flag, LayoutTemplate, Pencil, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
 import {
   addSet,
   deleteSet,
@@ -49,6 +49,7 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
+import { cardioProfile, cardioSettings, cardioTotals, formatCardioDetails, formatCardioSummary as cardioSummary, formatCardioTotals, isCardioExercise, type CardioProfile } from '../utils/cardio';
 import { bestSet, formatBestSet, prefillFromLastSession } from '../utils/sessionAids';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
@@ -391,7 +392,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   );
   const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
 
-  const [pickerOpen, setPickerOpen] = useState(false);
+  // V12.2 : le sélecteur s'ouvre sur tous les exercices, ou directement sur le cardio.
+  const [pickerOpen, setPickerOpen] = useState<false | 'all' | 'cardio'>(false);
   const [finishing, setFinishing] = useState(false);
   const [sessionRpe, setSessionRpe] = useState<number | null>(null);
   const prefs = useLiveQuery(getExercisePrefs, []);
@@ -407,6 +409,12 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     [exerciseById],
   );
   const groups = useMemo(() => groupSetsByExercise(sets), [sets]);
+  // V12.2 : profil de chaque machine de cardio (réglages utiles).
+  const cardioOf = useMemo(() => {
+    const map = new Map<string, CardioProfile>();
+    for (const e of exercises ?? []) if (isCardioExercise(e)) map.set(e.id, cardioProfile(e));
+    return map;
+  }, [exercises]);
   const [focused, setFocused] = useState<string | null>(null);
   // Hooks AVANT tout retour anticipé (règle des hooks) : feuille des muscles (V8.4).
   const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
@@ -439,6 +447,13 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   if (workout === null) return <StartScreen defaultRestSec={settings.restSeconds} />;
 
   const workoutId = workout.id;
+  const isMachine = (exerciseId: string): boolean => {
+    const p = cardioOf.get(exerciseId);
+    return Boolean(p && (p.distance || p.level || p.incline));
+  };
+  const strengthGroups = groups.filter((g) => !cardioOf.has(g.exerciseId));
+  const cardioGroups = groups.filter((g) => cardioOf.has(g.exerciseId));
+  const cardioDone = cardioTotals(cardioGroups.flatMap((g) => g.sets));
   const itemFor = (exerciseId: string): TemplateItem | undefined =>
     template?.items.find((item) => item.exerciseId === exerciseId);
   // Repos : réglage de l'exercice > modèle > réglage global (V8).
@@ -459,7 +474,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     await addSet(
       workoutId,
       exerciseId,
-      source ?? defaultSetValues(exercise?.trackingMode ?? 'weighted', exercise?.tracksDistance ?? false),
+      // Cardio : réglages de la machine repris, mesures (calories, fréquence cardiaque) à saisir.
+      source ? { ...source, cardio: cardioSettings(source.cardio) } : defaultSetValues(exercise?.trackingMode ?? 'weighted', exercise?.tracksDistance ?? false),
     );
   }
 
@@ -469,7 +485,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     if (!completed) return;
     // V10.1 : repos lancé dès la coche (classique, si activé) ; circuit : exercice suivant du tour,
     // repos complet seulement à la fin du tour.
-    const next = decideAfterSet({ exerciseId: set.exerciseId, items: template?.items ?? null, restSec: restFor(set.exerciseId), autoRest: settings.autoRest });
+    // V12.2 : pas de repos automatique après une machine de cardio (tapis, vélo, rameur…).
+    const next = decideAfterSet({ exerciseId: set.exerciseId, items: template?.items ?? null, restSec: restFor(set.exerciseId), autoRest: settings.autoRest && !isMachine(set.exerciseId) });
     if (next.restSec !== null) startRestTimer(next.restSec);
     if (next.focusExerciseId) focusExercise(next.focusExerciseId);
     // Retour haptique : bref à la validation, double si la série bat un record.
@@ -535,6 +552,15 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
             <div className="stat-value num">{formatDuration(elapsedSec)}</div>
             <div className="stat-label">Durée</div>
           </div>
+          {cardioGroups.length > 0 && (
+            <div>
+              <div className="stat-value num">
+                {Math.round(cardioDone.durationSec / 60)}
+                <span className="muted"> min</span>
+              </div>
+              <div className="stat-label">Cardio</div>
+            </div>
+          )}
         </div>
         <span
           className="session-progress"
@@ -563,15 +589,26 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         </button>
       </header>
 
-      {groups.map((group) => {
+      {[...strengthGroups, ...cardioGroups].map((group, gi) => {
         const exercise = exerciseById.get(group.exerciseId);
+        const cardio = cardioOf.get(group.exerciseId);
+        // V12.2 : partie Cardio après la musculation, avec le total validé.
+        const cardioHeading =
+          gi === strengthGroups.length && cardio ? (
+            <header className="cardio-head">
+              <h2 className="section-title">Cardio</h2>
+              <span className="cardio-head-total num">{cardioDone.count > 0 ? formatCardioTotals(cardioDone) : 'À valider en fin d\'effort'}</span>
+            </header>
+          ) : null;
         const mode = modeOf(group.exerciseId);
         const prev = previous?.get(group.exerciseId) ?? [];
         const prevBest = bestSet(prev, mode);
         const item = itemFor(group.exerciseId);
         const nextId = group.sets.find((s) => !s.completed)?.id;
         return (
-          <article key={group.exerciseId} id={`exercise-${group.exerciseId}`} className={`panel${focused === group.exerciseId ? ' exercise-card--focus' : ''}`}>
+          <div key={group.exerciseId} className="exercise-block">
+          {cardioHeading}
+          <article id={`exercise-${group.exerciseId}`} className={`panel${focused === group.exerciseId ? ' exercise-card--focus' : ''}`}>
             <header className="exercise-head">
               <h2 className="exercise-name">{exercise?.name ?? 'Exercice inconnu'}</h2>
               <span className="exercise-head-end">
@@ -579,13 +616,17 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               </span>
             </header>
             {/* V11.3 : repère « Dernière performance » (meilleure série de la séance précédente, hors échauffement). */}
-            <p className="exercise-prev num">{prevBest ? `Dernière fois : ${formatBestSet(prevBest, mode)}` : 'Première fois sur cet exercice'}</p>
+            <p className="exercise-prev num">
+              {prevBest
+                ? `Dernière fois : ${cardio ? [cardioSummary(prevBest), formatCardioDetails(prevBest, cardio)].filter(Boolean).join(' · ') : formatBestSet(prevBest, mode)}`
+                : 'Première fois sur cet exercice'}
+            </p>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
             <ExerciseExtras
               exerciseId={group.exerciseId}
               pref={prefs?.get(group.exerciseId)}
               restSec={restFor(group.exerciseId)}
-              circuit={Boolean(item?.circuit)}
+              circuit={Boolean(item?.circuit) || isMachine(group.exerciseId)}
               onStartRest={settings.autoRest ? undefined : () => startRestTimer(restFor(group.exerciseId))}
             />
             {group.sets.map((set, i) => (
@@ -600,6 +641,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 isNext={set.id === nextId}
                 bodyweightKg={bodyweightKg}
                 records={recordSets.get(set.id)}
+                cardio={cardio}
                 onChange={(patch) => void updateSet(set.id, patch)}
                 onToggleComplete={(patch) => void handleToggle(set, patch)}
                 onDelete={() => void deleteSet(set.id)}
@@ -612,16 +654,21 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 onClick={() => void handleAddSet(exercise, group.exerciseId, group.sets)}
               >
                 <Plus size={20} />
-                Série
+                {cardio ? 'Bloc de cardio' : 'Série'}
               </button>
             </div>
           </article>
+          </div>
         );
       })}
 
-      <button type="button" className="btn btn-primary btn-block" onClick={() => setPickerOpen(true)} disabled={!exercises}>
+      <button type="button" className="btn btn-primary btn-block" onClick={() => setPickerOpen('all')} disabled={!exercises}>
         <Plus size={20} />
         Ajouter un exercice
+      </button>
+      <button type="button" className="btn btn-glass btn-block" onClick={() => setPickerOpen('cardio')} disabled={!exercises}>
+        <Activity size={20} aria-hidden="true" />
+        Ajouter du cardio
       </button>
 
       {muscleSheet && (
@@ -631,6 +678,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         <ExercisePicker
           exercises={exercises}
           fatigue={fatigue}
+          initialGroup={pickerOpen === 'cardio' ? 'cardio' : null}
           onPick={(e) => void handlePick(e)}
           onClose={() => setPickerOpen(false)}
         />

@@ -66,7 +66,7 @@ describe('recherche par muscle et par matériel (v11.5)', () => {
     expect(names('halteres').every((n) => /haltere/.test(norm(n)))).toBe(true);
     expect(names('barre')).toContain('Développé couché (barre)');
     const machines = searchExercises(SEED_EXERCISES, 'machine');
-    expect(machines.every((e) => e.category === 'machine' || /machine/.test(norm(e.name)))).toBe(true);
+    expect(machines.every((e) => e.category === 'machine' || /machine/.test(norm(e.name)) || (e.aliases ?? []).some((a) => /machine/.test(norm(a))))).toBe(true);
     const bodyweight = searchExercises(SEED_EXERCISES, 'poids du corps');
     expect(bodyweight.length).toBeGreaterThanOrEqual(30);
     expect(bodyweight.map((e) => e.name)).toContain('Tractions');

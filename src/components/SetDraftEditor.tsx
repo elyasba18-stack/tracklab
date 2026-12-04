@@ -7,7 +7,7 @@ import type { Exercise, SetDraft } from '../types/workout';
  * a posteriori dans le Carnet. Champs adaptés à la modalité de l'exercice, ≥ 48 px.
  */
 
-type ExerciseInfo = Pick<Exercise, 'trackingMode' | 'tracksDistance'>;
+type ExerciseInfo = Pick<Exercise, 'trackingMode' | 'tracksDistance'> & Partial<Pick<Exercise, 'category'>>;
 
 export function NumberField({
   label,
@@ -66,6 +66,8 @@ interface SetDraftListProps {
 
 export function SetDraftList({ exercise, sets, onChange, showRpe = false, allowAdd = false }: SetDraftListProps) {
   const mode = exercise?.trackingMode ?? 'weighted';
+  // V12.2 : cardio saisi en minutes et en km (stocké en secondes et en mètres).
+  const cardio = mode === 'timed' && exercise?.category === 'cardio';
   const update = (i: number, patch: Partial<SetDraft>) => onChange(sets.map((s, k) => (k === i ? { ...s, ...patch } : s)));
   const n = (v: number | null) => v ?? 0;
   return (
@@ -77,8 +79,12 @@ export function SetDraftList({ exercise, sets, onChange, showRpe = false, allowA
             {mode === 'weighted' && <NumberField label="kg" step={0.5} value={set.weightKg} onChange={(v) => update(i, { weightKg: n(v) })} />}
             {mode === 'bodyweight' && <NumberField label="lest kg" step={0.5} value={set.addedWeightKg} onChange={(v) => update(i, { addedWeightKg: n(v) })} />}
             {mode !== 'timed' && <NumberField label="reps" value={set.reps} onChange={(v) => update(i, { reps: Math.round(n(v)) })} />}
-            {mode === 'timed' && <NumberField label="s" step={0.1} value={set.durationSec} onChange={(v) => update(i, { durationSec: n(v) })} />}
-            {mode === 'timed' && exercise?.tracksDistance && (
+            {mode === 'timed' && !cardio && <NumberField label="s" step={0.1} value={set.durationSec} onChange={(v) => update(i, { durationSec: n(v) })} />}
+            {cardio && <NumberField label="min" step={0.1} value={Math.round((set.durationSec / 60) * 10) / 10} onChange={(v) => update(i, { durationSec: Math.round(n(v) * 60) })} />}
+            {cardio && exercise?.tracksDistance && (
+              <NumberField label="km" step={0.01} value={set.distanceMeters ? Math.round(set.distanceMeters / 10) / 100 : null} allowEmpty onChange={(v) => update(i, { distanceMeters: v && v > 0 ? Math.round(v * 1000) : null })} />
+            )}
+            {mode === 'timed' && !cardio && exercise?.tracksDistance && (
               <NumberField label="m" value={set.distanceMeters} allowEmpty onChange={(v) => update(i, { distanceMeters: v && v > 0 ? Math.round(v) : null })} />
             )}
             {showRpe && (

@@ -54,7 +54,8 @@ describe('français clair (v11.4) : plus de PR, RPE, 1RM, PDC ni W à l’écran
 
   it('séance : « Dernière fois » sous le titre, bouton Échauff. sur la ligne ouverte', async () => {
     const view = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
-    expect(view).toContain('`Dernière fois : ${formatBestSet(prevBest, mode)}`');
+    expect(view).toContain(': formatBestSet(prevBest, mode)}`');
+    expect(view).toContain('`Dernière fois : ${cardio ?');
     const row = (await import('../components/SetLoggerRow.tsx?raw')).default as string;
     expect(row).toMatch(/className=\{`warmup-toggle[^`]*`\} aria-pressed=\{Boolean\(set\.isWarmup\)\} onClick=\{toggleWarmup\}/);
     expect(row).toContain('Séance passée : ');
@@ -95,10 +96,10 @@ describe('bibliothèque : parc complet d’un club (v11.4)', () => {
     'incline-walk', 'curved-treadmill', 'arm-bike', 'assault-bike', 'double-unders', 'sled-push', 'wall-ball', 'battle-ropes',
   ].map((s) => `seed-${s}`);
 
-  it('190 exercices, aucun doublon d’identifiant ni de nom', () => {
-    expect(SEED_EXERCISES).toHaveLength(190);
-    expect(new Set(SEED_EXERCISES.map((e) => e.id)).size).toBe(190);
-    expect(new Set(SEED_EXERCISES.map((e) => e.name.toLowerCase())).size).toBe(190);
+  it('au moins 190 exercices (211 depuis la V12.2), aucun doublon d’identifiant ni de nom', () => {
+    expect(SEED_EXERCISES.length).toBeGreaterThanOrEqual(190);
+    expect(new Set(SEED_EXERCISES.map((e) => e.id)).size).toBe(SEED_EXERCISES.length);
+    expect(new Set(SEED_EXERCISES.map((e) => e.name.toLowerCase())).size).toBe(SEED_EXERCISES.length);
     expect(added).toHaveLength(74);
   });
 

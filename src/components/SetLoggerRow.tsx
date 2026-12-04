@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Disc3, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
 import { formatChrono, formatKg, formatSetSummary } from '../utils/metrics';
+import { formatCardioDetails, formatCardioSummary as cardioSummary, type CardioProfile } from '../utils/cardio';
+import { NumberField } from './SetDraftEditor';
 import { RECORD_LABELS, type RecordKind } from '../utils/progression';
 import { stopRestTimer } from './RestTimer';
 import { copyValues, sameValues } from '../utils/sessionAids';
@@ -188,7 +190,10 @@ interface SetLoggerRowProps {
   onDelete: () => void;
   /** Records battus par cette série (badge PR). */
   records?: readonly RecordKind[] | undefined;
+  /** Machine de cardio (V12.2) : durée en minutes, distance en km, réglages et mesures. */
+  cardio?: CardioProfile | undefined;
 }
+
 
 /** Saisie rapide d'une série, pensée pour le pouce : gros boutons, validation pleine largeur. */
 export function SetLoggerRow({
@@ -204,6 +209,7 @@ export function SetLoggerRow({
   onToggleComplete,
   onDelete,
   records,
+  cardio,
 }: SetLoggerRowProps) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [platesOpen, setPlatesOpen] = useState(false);
@@ -214,7 +220,9 @@ export function SetLoggerRow({
   useEffect(() => setManualOpen(null), [set.completed]);
 
   const expanded = manualOpen ?? (!set.completed && isNext);
-  const summary = formatSetSummary(set, mode);
+  const summary = cardio ? cardioSummary(set) : formatSetSummary(set, mode);
+  const details = cardio ? formatCardioDetails(set, cardio) : '';
+  const setCardio = (patch: Partial<NonNullable<WorkoutSet['cardio']>>) => onChange({ cardio: { ...set.cardio, ...patch } });
   // Échauffement (V11.3, libellé « Échauff. » en V11.4) : repos lancé, mais hors records et fatigue.
   const toggleWarmup = () => onChange({ isWarmup: !set.isWarmup });
   const warmupLabel = set.isWarmup ? `Série ${index + 1} : échauffement (toucher pour en faire une série de travail)` : `Marquer la série ${index + 1} comme échauffement`;
@@ -238,6 +246,7 @@ export function SetLoggerRow({
         <button type="button" className="set-summary num" onClick={() => setManualOpen(true)} aria-label={`Modifier la série ${index + 1}`}>
           {summary}
           {set.rpe !== null && <span className="set-rpe"> · Effort {set.rpe}</span>}
+          {details && <span className="set-cardio-details">{details}</span>}
         </button>
         {records && records.length > 0 && (
           <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
@@ -267,7 +276,7 @@ export function SetLoggerRow({
     <div className={`set-row set-row--open${set.isWarmup ? ' set-row--warmup' : ''}`}>
       <div className="set-row-head">
         <span className={`set-index num${set.isWarmup ? ' set-index--warmup-text' : ''}`}>{index + 1}</span>
-        <span className="set-prev num">Séance passée : {previous ? formatSetSummary(previous, mode) : '—'}</span>
+        <span className="set-prev num">Séance passée : {previous ? (cardio ? cardioSummary(previous) : formatSetSummary(previous, mode)) : '—'}</span>
         <button type="button" className={`warmup-toggle${set.isWarmup ? ' warmup-toggle--on' : ''}`} aria-pressed={Boolean(set.isWarmup)} onClick={toggleWarmup} aria-label={warmupLabel}>
           Échauff.
         </button>
@@ -289,7 +298,7 @@ export function SetLoggerRow({
       {copySource && !sameValues(copySource, set) && (
         <button type="button" className="btn btn-ghost btn-compact set-copy" onClick={() => onChange(copyValues(copySource))}>
           <Copy size={16} aria-hidden="true" />
-          {previousInSession ? 'Dupliquer la série précédente' : 'Reprendre la séance précédente'} · {formatSetSummary(copySource, mode)}
+          {previousInSession ? 'Dupliquer la série précédente' : 'Reprendre la séance précédente'} · {cardio ? cardioSummary(copySource) : formatSetSummary(copySource, mode)}
         </button>
       )}
 
@@ -335,7 +344,7 @@ export function SetLoggerRow({
         </>
       )}
 
-      {mode !== 'timed' && (
+      {(mode !== 'timed' || cardio) && (
         <div className="rpe-row">
           <span className="rpe-label">Effort</span>
           <div className="segmented segmented--compact" role="group" aria-label="Effort ressenti, de 1 (très facile) à 10 (effort max), facultatif">
@@ -388,7 +397,7 @@ export function SetLoggerRow({
               {stopwatch.running ? <Pause size={26} /> : <Play size={26} />}
             </button>
           </div>
-          {!stopwatch.running && (
+          {!stopwatch.running && !cardio && (
             <Stepper
               label="Durée"
               unit="secondes"
@@ -399,7 +408,43 @@ export function SetLoggerRow({
               onChange={(durationSec) => onChange({ durationSec })}
             />
           )}
-          {tracksDistance && (
+          {/* V12.2 : cardio en salle, durée en minutes et distance en km, réglages de la machine. */}
+          {!stopwatch.running && cardio && (
+            <Stepper
+              label="Durée"
+              unit="min"
+              value={Math.round((set.durationSec / 60) * 10) / 10}
+              step={1}
+              decimals={1}
+              max={600}
+              onChange={(min) => onChange({ durationSec: Math.round(min * 60) })}
+            />
+          )}
+          {cardio?.distance && (
+            <Stepper
+              label="Distance"
+              unit="km"
+              value={Math.round((set.distanceMeters ?? 0) / 10) / 100}
+              step={0.1}
+              decimals={2}
+              max={300}
+              onChange={(km) => onChange({ distanceMeters: km > 0 ? Math.round(km * 1000) : null })}
+            />
+          )}
+          {cardio?.incline && (
+            <Stepper label="Inclinaison" unit="% d'inclinaison" value={set.cardio?.inclinePct ?? 0} step={0.5} decimals={1} max={40} onChange={(inclinePct) => setCardio({ inclinePct })} />
+          )}
+          {cardio?.level && (
+            <Stepper label="Niveau" unit="niveau" value={set.cardio?.level ?? 0} step={1} decimals={0} max={50} onChange={(level) => setCardio({ level })} />
+          )}
+          {cardio && (
+            <div className="cardio-measures">
+              <NumberField label="kcal" value={set.cardio?.calories ?? null} allowEmpty onChange={(v) => setCardio({ calories: v ?? 0 })} />
+              <NumberField label="bpm moyen" value={set.cardio?.avgHeartRate ?? null} allowEmpty onChange={(v) => setCardio({ avgHeartRate: v ?? 0 })} />
+            </div>
+          )}
+          {cardio && details && <p className="cardio-live num">{details}</p>}
+          {!cardio && tracksDistance && (
             <Stepper
               label="Distance"
               unit="mètres"

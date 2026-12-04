@@ -1,10 +1,11 @@
 /**
  * Aides de saisie pendant la séance (V11.3) — fonctions pures, testées.
  */
-import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
+import type { CardioMetrics, SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
+import { cardioSettings } from './cardio';
 import { formatChrono, formatDistance, formatDuration, formatKg } from './metrics';
 
-type SetLike = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> & Partial<Pick<WorkoutSet, 'isWarmup' | 'completed'>>;
+type SetLike = Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> & Partial<Pick<WorkoutSet, 'isWarmup' | 'completed' | 'cardio'>>;
 
 /**
  * Meilleure série d'une séance (hors échauffement) : la plus lourde (à charge égale, le plus
@@ -34,10 +35,11 @@ export function bestSet<T extends SetLike>(sets: readonly T[], mode: TrackingMod
 export function prefillFromLastSession<T extends SetLike>(
   sets: readonly T[],
   mode: TrackingMode,
-): Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> | null {
+): (Pick<WorkoutSet, 'weightKg' | 'addedWeightKg' | 'reps' | 'durationSec' | 'distanceMeters'> & { cardio?: CardioMetrics }) | null {
   const best = bestSet(sets, mode);
   if (!best) return null;
-  return { weightKg: best.weightKg, addedWeightKg: best.addedWeightKg, reps: best.reps, durationSec: best.durationSec, distanceMeters: best.distanceMeters };
+  const settings = cardioSettings(best.cardio);
+  return { weightKg: best.weightKg, addedWeightKg: best.addedWeightKg, reps: best.reps, durationSec: best.durationSec, distanceMeters: best.distanceMeters, ...(settings ? { cardio: settings } : {}) };
 }
 
 /** « 10 réps × 65 kg », « 8 réps · lest +10 kg », « 8 réps · poids du corps », « 13.8 s sur 100 m ». */
@@ -56,10 +58,13 @@ export function copyValues(source: SetLike): SetPatch {
     reps: source.reps,
     durationSec: source.durationSec,
     distanceMeters: source.distanceMeters,
+    // Cardio (V12.2) : réglages de la machine repris (inclinaison, niveau), jamais les mesures.
+    ...(source.cardio?.inclinePct || source.cardio?.level ? { cardio: cardioSettings(source.cardio) } : {}),
   };
 }
 
 /** Les valeurs de deux séries sont-elles identiques (inutile de proposer la copie) ? */
 export function sameValues(a: SetLike, b: SetLike): boolean {
-  return a.weightKg === b.weightKg && a.addedWeightKg === b.addedWeightKg && a.reps === b.reps && a.durationSec === b.durationSec && a.distanceMeters === b.distanceMeters;
+  return a.weightKg === b.weightKg && a.addedWeightKg === b.addedWeightKg && a.reps === b.reps && a.durationSec === b.durationSec && a.distanceMeters === b.distanceMeters &&
+    (a.cardio?.inclinePct ?? 0) === (b.cardio?.inclinePct ?? 0) && (a.cardio?.level ?? 0) === (b.cardio?.level ?? 0);
 }
