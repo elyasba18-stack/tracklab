@@ -68,3 +68,41 @@ export function sameValues(a: SetLike, b: SetLike): boolean {
   return a.weightKg === b.weightKg && a.addedWeightKg === b.addedWeightKg && a.reps === b.reps && a.durationSec === b.durationSec && a.distanceMeters === b.distanceMeters &&
     (a.cardio?.inclinePct ?? 0) === (b.cardio?.inclinePct ?? 0) && (a.cardio?.level ?? 0) === (b.cardio?.level ?? 0);
 }
+
+/**
+ * La série validée bat-elle la même série de la séance précédente (V13, badge « + ») ?
+ * Charge (ou lest) plus lourde à répétitions au moins égales, ou plus de répétitions à charge
+ * au moins égale ; en chronométré, plus loin, plus vite sur la même distance, ou plus long.
+ * Jamais pour un échauffement, ni sans série précédente comparable.
+ */
+export function beatsPrevious(set: SetLike, previous: SetLike | undefined, mode: TrackingMode): boolean {
+  if (!previous || set.completed === false || set.isWarmup || previous.isWarmup) return false;
+  if (mode === 'timed') {
+    const d = set.distanceMeters ?? 0;
+    const pd = previous.distanceMeters ?? 0;
+    if (d > 0 || pd > 0) return d > pd || (d === pd && d > 0 && set.durationSec > 0 && set.durationSec < previous.durationSec);
+    return set.durationSec > previous.durationSec;
+  }
+  const load = mode === 'weighted' ? set.weightKg : set.addedWeightKg;
+  const prevLoad = mode === 'weighted' ? previous.weightKg : previous.addedWeightKg;
+  if (set.reps <= 0) return false;
+  return (load > prevLoad && set.reps >= previous.reps) || (load >= prevLoad && set.reps > previous.reps);
+}
+
+/**
+ * « Copier la dernière séance » (V13) : valeurs de chaque série de la séance précédente
+ * (échauffement compris, à sa place), à appliquer aux séries non validées de la séance ;
+ * `extra` = séries à ajouter pour atteindre le même nombre.
+ */
+export function copyLastSessionPlan<T extends SetLike & { id: string; completed: boolean }>(
+  current: readonly T[],
+  previous: readonly SetLike[],
+): { updates: { id: string; patch: SetPatch }[]; extra: SetPatch[] } {
+  const updates: { id: string; patch: SetPatch }[] = [];
+  current.forEach((s, i) => {
+    const source = previous[i];
+    if (source && !s.completed) updates.push({ id: s.id, patch: { ...copyValues(source), isWarmup: Boolean(source.isWarmup) } });
+  });
+  const extra = previous.slice(current.length).map((p) => ({ ...copyValues(p), isWarmup: Boolean(p.isWarmup) }));
+  return { updates, extra };
+}

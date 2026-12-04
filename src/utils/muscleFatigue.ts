@@ -177,9 +177,10 @@ export function effectiveSetsByMuscle(
   exercisesById: ReadonlyMap<string, Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }>,
   now: number,
   musclesOf?: (set: WorkoutSet) => MuscleRoles | undefined,
+  windowDays: number = EFFECTIVE_SETS_WINDOW_DAYS,
 ): Record<MuscleGroup, number> {
   const result = Object.fromEntries(MUSCLE_GROUPS.map((m) => [m, 0])) as Record<MuscleGroup, number>;
-  const since = now - EFFECTIVE_SETS_WINDOW_DAYS * 24 * HOUR_MS;
+  const since = now - windowDays * 24 * HOUR_MS;
   for (const set of sets) {
     if (!set.completed || set.isWarmup || set.completedAt === null || set.completedAt < since || set.completedAt > now) continue;
     const exercise = exercisesById.get(set.exerciseId);

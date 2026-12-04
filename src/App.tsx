@@ -10,6 +10,7 @@ import { UpdatePill } from './components/UpdatePill';
 import { WorkoutActiveView } from './views/WorkoutActiveView';
 import { HistoryView } from './views/HistoryView';
 import { useRun } from './runTracker';
+import { OPEN_PROGRESS_EVENT } from './utils/navigation';
 
 // Parcours + Leaflet chargés à la demande (chunk séparé, précaché pour le hors-ligne).
 const RouteView = lazy(() => import('./views/RouteView').then((m) => ({ default: m.RouteView })));
@@ -77,6 +78,20 @@ export default function App() {
   const [minimized, setMinimized] = useScrollMinimize(screen);
   const [pastDraft, setPastDraft] = useState<PastWorkoutDraft | null>(null);
   const clearPastDraft = useCallback(() => setPastDraft(null), []);
+  // V13 : courbe de progression d'un exercice ouverte depuis le Carnet ou Corps.
+  const [progressExercise, setProgressExercise] = useState<{ id: string; at: number } | null>(null);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (typeof id !== 'string') return;
+      setProgressExercise({ id, at: Date.now() });
+      setTab('progression');
+      setScreen('progression');
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener(OPEN_PROGRESS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PROGRESS_EVENT, onOpen);
+  }, []);
 
   useEffect(() => {
     void syncSeedExercises().then(() => syncSeedTemplates());
@@ -118,7 +133,7 @@ export default function App() {
         )}
         {show('progression') && (
           <Suspense fallback={loading('Progression')}>
-            <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} />
+            <ProgressionView settings={settings} onStartWorkout={() => selectTab('workout')} focus={progressExercise} />
           </Suspense>
         )}
         {show('journal') && (

@@ -313,7 +313,7 @@ describe('persistance IndexedDB', () => {
   it('enregistre les réglages en bornant les valeurs', async () => {
     expect((await getSettings()).restSeconds).toBe(90);
     await saveSettings({ restSeconds: 5000, vibration: false, sound: true });
-    expect(await getSettings()).toEqual({ restSeconds: 600, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true, heightCm: null, sex: null, ageYears: null, waistCm: null, neckCm: null, hipCm: null });
+    expect(await getSettings()).toEqual({ restSeconds: 600, restCompoundSec: 150, vibration: false, sound: true, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true, heightCm: null, sex: null, ageYears: null, waistCm: null, neckCm: null, hipCm: null });
   });
 });
 
@@ -340,7 +340,7 @@ describe('export / import JSON', () => {
     expect(sortById(restored.exercises)).toEqual(sortById(exported.exercises));
     expect(sortById(restored.workouts)).toEqual(sortById(exported.workouts));
     expect(sortById(restored.sets)).toEqual(sortById(exported.sets));
-    expect(restored.settings).toEqual({ restSeconds: 120, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true, heightCm: null, sex: null, ageYears: null, waistCm: null, neckCm: null, hipCm: null });
+    expect(restored.settings).toEqual({ restSeconds: 120, restCompoundSec: 150, vibration: true, sound: false, targetWeightKg: null, defaultBodyweightKg: 70, keepScreenOn: true, lastBackupAt: null, cycle: null, autoRest: true, heightCm: null, sex: null, ageYears: null, waistCm: null, neckCm: null, hipCm: null });
   });
 
   it('le mode « replace » efface les données absentes du fichier', async () => {
@@ -492,7 +492,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(17);
+    expect(payload.schemaVersion).toBe(18);
     expect(payload.exercises[0]?.muscles).toEqual(['traps_mid_rhomboids', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -1490,7 +1490,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(17);
+    expect(exported.schemaVersion).toBe(18);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1908,7 +1908,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(17);
+    expect(file.schemaVersion).toBe(18);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -2041,7 +2041,7 @@ describe('muscles sollicités (v8.4)', () => {
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'lats', 'forearms']);
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(17);
+    expect(exported.schemaVersion).toBe(18);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2205,7 +2205,7 @@ describe('copilote sensations & bilans (v9)', () => {
     await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
     expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(17);
+    expect(exported.schemaVersion).toBe(18);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));

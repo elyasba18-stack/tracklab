@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Activity, AlertTriangle, Flag, LayoutTemplate, Pencil, Play, Plus, Sparkles, Sun, Trash2 } from 'lucide-react';
+import { Activity, AlertTriangle, BookmarkPlus, Copy, Flag, LayoutTemplate, Link2, Pencil, Play, Plus, Sparkles, Sun, Trash2, Unlink } from 'lucide-react';
 import {
   addSet,
   deleteSet,
@@ -17,6 +17,8 @@ import {
   getTemplate,
   getTemplates,
   saveSettings,
+  saveWorkoutAsTemplate,
+  setWorkoutSupersets,
   startWorkout,
   startWorkoutFromTemplate,
   updateSet,
@@ -50,7 +52,8 @@ import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { cardioProfile, cardioSettings, cardioTotals, formatCardioDetails, formatCardioSummary as cardioSummary, formatCardioTotals, isCardioExercise, type CardioProfile } from '../utils/cardio';
-import { bestSet, formatBestSet, prefillFromLastSession } from '../utils/sessionAids';
+import { beatsPrevious, bestSet, copyLastSessionPlan, formatBestSet, prefillFromLastSession, sameValues } from '../utils/sessionAids';
+import { isCompound } from '../utils/muscleRoles';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
 import { useMuscleFatigue } from '../components/MuscleMapSVG';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
@@ -250,7 +253,7 @@ function StartScreen({ defaultRestSec }: { defaultRestSec: number }) {
       </div>
 
       <div className="section">
-        <h2 className="section-title">Modèles</h2>
+        <h2 className="section-title">Mes modèles</h2>
         <div className="segmented" role="group" aria-label="Environnement">
           <button type="button" className="segment" aria-pressed={environment === null} onClick={() => setEnvironment(null)}>
             Tous
@@ -418,6 +421,10 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const [focused, setFocused] = useState<string | null>(null);
   // Hooks AVANT tout retour anticipé (règle des hooks) : feuille des muscles (V8.4).
   const [muscleSheet, setMuscleSheet] = useState<{ exerciseId: string; name: string } | null>(null);
+  // V13 : enregistrer la séance en cours comme modèle.
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [saved, setSaved] = useState<string | null>(null);
   const groupKey = groups.map((g) => g.exerciseId).join('|');
 
   const previous = useLiveQuery(async () => {
@@ -452,13 +459,27 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     return Boolean(p && (p.distance || p.level || p.incline));
   };
   const strengthGroups = groups.filter((g) => !cardioOf.has(g.exerciseId));
+  // V13 : supersets de la séance (sinon ceux du modèle), dans l'ordre des exercices à l'écran.
+  const links = new Set(workout.supersets ?? template?.items.filter((i) => i.circuit).map((i) => i.exerciseId) ?? []);
+  const sessionItems = strengthGroups.map((g, i) => ({ exerciseId: g.exerciseId, circuit: links.has(g.exerciseId) && i < strengthGroups.length - 1 }));
+  const linkedToPrevious = (i: number) => i > 0 && sessionItems[i - 1]!.circuit;
+  const toggleLink = (exerciseId: string) => {
+    const next = new Set(links);
+    if (next.has(exerciseId)) next.delete(exerciseId);
+    else next.add(exerciseId);
+    void setWorkoutSupersets(workoutId, [...next]);
+  };
   const cardioGroups = groups.filter((g) => cardioOf.has(g.exerciseId));
   const cardioDone = cardioTotals(cardioGroups.flatMap((g) => g.sets));
   const itemFor = (exerciseId: string): TemplateItem | undefined =>
     template?.items.find((item) => item.exerciseId === exerciseId);
-  // Repos : réglage de l'exercice > modèle > réglage global (V8).
-  const restFor = (exerciseId: string): number =>
-    effectiveRestSec(prefs?.get(exerciseId)?.restSec, itemFor(exerciseId)?.restSec, settings.restSeconds);
+  // Repos : réglage de l'exercice > modèle > réglage global (V8) ; V13 : réglage global selon
+  // le type d'exercice (polyarticulaire ou isolation).
+  const restFor = (exerciseId: string): number => {
+    const exercise = exerciseById.get(exerciseId);
+    const global = exercise && isCompound(exercise) ? settings.restCompoundSec : settings.restSeconds;
+    return effectiveRestSec(prefs?.get(exerciseId)?.restSec, itemFor(exerciseId)?.restSec, global);
+  };
 
   async function handlePick(exercise: Exercise) {
     setPickerOpen(false);
@@ -486,7 +507,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     // V10.1 : repos lancé dès la coche (classique, si activé) ; circuit : exercice suivant du tour,
     // repos complet seulement à la fin du tour.
     // V12.2 : pas de repos automatique après une machine de cardio (tapis, vélo, rameur…).
-    const next = decideAfterSet({ exerciseId: set.exerciseId, items: template?.items ?? null, restSec: restFor(set.exerciseId), autoRest: settings.autoRest && !isMachine(set.exerciseId) });
+    const next = decideAfterSet({ exerciseId: set.exerciseId, items: sessionItems, restSec: restFor(set.exerciseId), autoRest: settings.autoRest && !isMachine(set.exerciseId) });
     if (next.restSec !== null) startRestTimer(next.restSec);
     if (next.focusExerciseId) focusExercise(next.focusExerciseId);
     // Retour haptique : bref à la validation, double si la série bat un record.
@@ -501,6 +522,27 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
     setFocused(exerciseId);
     window.setTimeout(() => setFocused((current) => (current === exerciseId ? null : current)), 1600);
+  }
+
+  /** « Copier la dernière séance » (V13) : valeurs et nombre de séries de la séance précédente. */
+  async function copyLast(exerciseId: string, groupSets: WorkoutSet[], prev: WorkoutSet[]) {
+    const { updates, extra } = copyLastSessionPlan(groupSets, prev);
+    for (const u of updates) await updateSet(u.id, u.patch);
+    for (const values of extra) {
+      const created = await addSet(workoutId, exerciseId, { ...values, cardio: undefined });
+      if (values.isWarmup) await updateSet(created.id, { isWarmup: true });
+    }
+  }
+
+  async function saveAsTemplate() {
+    try {
+      const t = await saveWorkoutAsTemplate(workoutId, templateName);
+      setSaved(`Modèle « ${t.name} » enregistré dans Mes modèles.`);
+      setSaveOpen(false);
+      setTemplateName('');
+    } catch (err) {
+      setSaved(err instanceof Error ? err.message : 'Modèle non enregistré.');
+    }
   }
 
   async function handleFinish() {
@@ -587,6 +629,36 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
           </span>
           <span className="switch" aria-hidden="true" />
         </button>
+        {/* V13 : la séance en cours devient un modèle (ordre, supersets, séries cibles). */}
+        {saveOpen ? (
+          <div className="panel panel-pad save-template">
+            <input
+              className="text-input"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              placeholder="Nom du modèle (ex. Dos / Épaules / Biceps)"
+              maxLength={80}
+              aria-label="Nom du modèle"
+              enterKeyHint="done"
+            />
+            <div className="button-row">
+              <button type="button" className="btn btn-ghost" onClick={() => setSaveOpen(false)}>
+                Annuler
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => void saveAsTemplate()} disabled={groups.length === 0}>
+                Enregistrer
+              </button>
+            </div>
+          </div>
+        ) : (
+          groups.length > 0 && (
+            <button type="button" className="btn btn-ghost btn-block" onClick={() => { setSaved(null); setSaveOpen(true); }}>
+              <BookmarkPlus size={18} aria-hidden="true" />
+              Enregistrer en modèle
+            </button>
+          )
+        )}
+        {saved && <p className="section-note" role="status">{saved}</p>}
       </header>
 
       {[...strengthGroups, ...cardioGroups].map((group, gi) => {
@@ -605,10 +677,15 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
         const prevBest = bestSet(prev, mode);
         const item = itemFor(group.exerciseId);
         const nextId = group.sets.find((s) => !s.completed)?.id;
+        // V13 : supersets (bandeau latéral) et copie de la dernière séance.
+        const si = strengthGroups.findIndex((g) => g.exerciseId === group.exerciseId);
+        const inSuperset = si >= 0 && (sessionItems[si]!.circuit || linkedToPrevious(si));
+        const canCopy = prev.length > 0 && group.sets.some((s, i) => !s.completed && prev[i] && !sameValues(s, prev[i]!)) || prev.length > group.sets.length;
         return (
           <div key={group.exerciseId} className="exercise-block">
           {cardioHeading}
-          <article id={`exercise-${group.exerciseId}`} className={`panel${focused === group.exerciseId ? ' exercise-card--focus' : ''}`}>
+          <article id={`exercise-${group.exerciseId}`} className={`panel${focused === group.exerciseId ? ' exercise-card--focus' : ''}${inSuperset ? ' exercise-card--superset' : ''}`}>
+            {si >= 0 && linkedToPrevious(si) && <span className="superset-tag">Superset</span>}
             <header className="exercise-head">
               <h2 className="exercise-name">{exercise?.name ?? 'Exercice inconnu'}</h2>
               <span className="exercise-head-end">
@@ -622,6 +699,12 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 : 'Première fois sur cet exercice'}
             </p>
             {item && <p className="exercise-target num">{formatTarget(item)}</p>}
+            {canCopy && !cardio && (
+              <button type="button" className="btn btn-ghost btn-compact copy-last" onClick={() => void copyLast(group.exerciseId, group.sets, prev)}>
+                <Copy size={16} aria-hidden="true" />
+                Copier la dernière séance
+              </button>
+            )}
             <ExerciseExtras
               exerciseId={group.exerciseId}
               pref={prefs?.get(group.exerciseId)}
@@ -641,6 +724,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
                 isNext={set.id === nextId}
                 bodyweightKg={bodyweightKg}
                 records={recordSets.get(set.id)}
+                beat={beatsPrevious(set, prev[i], mode)}
                 cardio={cardio}
                 onChange={(patch) => void updateSet(set.id, patch)}
                 onToggleComplete={(patch) => void handleToggle(set, patch)}
@@ -658,6 +742,17 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
               </button>
             </div>
           </article>
+          {si >= 0 && si < strengthGroups.length - 1 && (
+            <button
+              type="button"
+              className={`superset-link${links.has(group.exerciseId) ? ' superset-link--on' : ''}`}
+              aria-pressed={links.has(group.exerciseId)}
+              onClick={() => toggleLink(group.exerciseId)}
+            >
+              {links.has(group.exerciseId) ? <Unlink size={16} aria-hidden="true" /> : <Link2 size={16} aria-hidden="true" />}
+              {links.has(group.exerciseId) ? 'Délier le superset' : 'Lier en superset'}
+            </button>
+          )}
           </div>
         );
       })}

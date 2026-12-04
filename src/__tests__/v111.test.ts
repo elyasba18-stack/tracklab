@@ -82,7 +82,7 @@ describe('profil dans les réglages, la sauvegarde JSON (format 14) et les pesé
     await saveBodyMetric('2026-11-25', 80.2); // tour de taille conservé si non fourni
     expect((await getBodyMetrics())[0]).toMatchObject({ weightKg: 80.2, waistCm: 85.5 });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(17);
+    expect(exported.schemaVersion).toBe(18);
     expect(exported.settings).toMatchObject({ sex: 'male', ageYears: 32, waistCm: 85, neckCm: 38, hipCm: null });
     const json = JSON.parse(JSON.stringify(exported));
     await Promise.all([db.settings.clear(), db.bodyMetrics.clear()]);

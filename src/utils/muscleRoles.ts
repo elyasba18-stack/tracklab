@@ -98,6 +98,14 @@ export function sameRoles(a: MuscleRoles, b: MuscleRoles): boolean {
  * Résumé court des muscles d'un exercice (V12) : faisceaux principaux, puis « +N » pour les
  * secondaires (« Pectoraux · faisceau sternal +4 »). Les noms complets restent dans la fiche.
  */
+/**
+ * Polyarticulaire (V13) : au moins trois muscles chargés en principal ou secondaire (squat,
+ * développé, tirages, soulevé de terre…) ; repos par défaut plus long.
+ */
+export function isCompound(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): boolean {
+  return Object.values(rolesOf(exercise)).filter((r) => r !== 'tertiary').length >= 3;
+}
+
 export function musclesSummary(exercise: Pick<Exercise, 'muscles'> & { muscleRoles?: MuscleRoles }): string {
   const roles = rolesOf(exercise);
   const primary = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary');

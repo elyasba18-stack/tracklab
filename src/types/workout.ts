@@ -76,6 +76,11 @@ export interface Workout {
    * V9.1) : `exerciseId → rôles`. Absent : muscles par défaut de l'exercice.
    */
   muscleOverrides?: Record<string, MuscleRoles>;
+  /**
+   * Supersets de la séance (V13) : exercices liés au suivant (ordre de la séance). Repos
+   * seulement en fin de tour. Absent : liens du modèle d'origine (`TemplateItem.circuit`).
+   */
+  supersets?: string[];
   /** Note de bilan (V9) : ressentis synthétisés par le copilote ou écrits à la main, visible dans le Carnet. */
   sessionNote?: string | null;
 }
@@ -227,7 +232,10 @@ export interface WorkoutTemplate {
 }
 
 export interface AppSettings {
+  /** Repos par défaut (isolation, V13 : exercices sur un ou deux muscles). */
   restSeconds: number;
+  /** Repos par défaut des polyarticulaires (V13 : squat, développé, tirages…). */
+  restCompoundSec: number;
   vibration: boolean;
   sound: boolean;
   /** Objectif de poids de corps (V3), `null` si non défini. */
@@ -261,9 +269,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 17 as const;
+export const EXPORT_SCHEMA_VERSION = 18 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
 export interface ExportPayload {
   app: 'TrackLab';

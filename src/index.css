@@ -28,6 +28,7 @@
   --steel-tint: rgba(142, 155, 174, 0.16);
   --orange-tint: rgba(255, 149, 0, 0.16);
   --red-tint: rgba(255, 59, 48, 0.16);
+  --green-tint: rgba(52, 199, 89, 0.14);
 
   /* Typographie */
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
@@ -4366,4 +4367,87 @@ button.list-row:active {
 
 .chips--heads {
   margin-top: -4px;
+}
+
+/* ───── V13 : supersets, surcharge progressive, modèles, équilibre ───── */
+.exercise-card--superset {
+  box-shadow: inset 3px 0 0 var(--steel);
+}
+
+.superset-tag {
+  display: inline-block;
+  margin: 12px var(--gutter) 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--steel);
+}
+
+.superset-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: center;
+  min-height: var(--touch);
+  padding: 0 16px;
+  margin: -4px auto;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.superset-link--on {
+  color: var(--steel);
+}
+
+.superset-link:active {
+  transform: scale(0.97);
+}
+
+.copy-last {
+  margin: 0 var(--gutter) 8px;
+}
+
+.beat-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--green);
+  background: var(--green-tint);
+}
+
+.save-template {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rest-kind {
+  margin: 4px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.rest-kind + .segmented + .rest-kind {
+  margin-top: 16px;
+}
+
+.balance-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.balance-item .btn {
+  align-self: flex-start;
+  margin-top: 4px;
 }

@@ -9,7 +9,7 @@
  * valident dans l'UI.
  */
 import { muscleDisplayLabel, type Exercise, type MuscleGroup, type TemplateEnvironment, MUSCLE_PARENTS, parentOf } from '../types/workout';
-import { MUSCLE_ROLE_LABELS, MUSCLE_ROLE_WEIGHTS, rolesOf, type MuscleRoles } from '../utils/muscleRoles';
+import { MUSCLE_ROLE_LABELS, MUSCLE_ROLE_WEIGHTS, rolesOf, type MuscleRoles, isCompound } from '../utils/muscleRoles';
 import type { WorkoutRequest } from './actions';
 import type { CopilotReadonlyAdapter } from './readonly-adapter';
 
@@ -124,7 +124,7 @@ export async function planWorkout(request: WorkoutRequest, adapter: CopilotReado
   const items: PlannedItem[] = [];
   for (const e of picked) {
     const roles = rolesOf(e);
-    const compound = loadCount(e) >= 3;
+    const compound = isCompound(e);
     let sets = compound ? 4 : 3;
     const tiredPrimary = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary' && fatigue[m].percent >= FATIGUE_REDUCE);
     if (tiredPrimary.length > 0) {

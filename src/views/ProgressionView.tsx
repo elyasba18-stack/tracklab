@@ -217,7 +217,7 @@ function BodyweightSection({ targetKg }: { targetKg: number | null }) {
 
 // ───────────────────────────── Performances ─────────────────────────────
 
-function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) {
+function PerformanceSection({ onStartWorkout, focus }: { onStartWorkout: () => void; focus?: { id: string; at: number } | null }) {
   const exercises = useLiveQuery(getExercises, []);
   const bodyweightKg = useLiveQuery(getEffectiveBodyweight, []) ?? DEFAULT_BODYWEIGHT_KG;
   const trained = useLiveQuery(async () => {
@@ -246,7 +246,11 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
     return best;
   }, [trained]);
 
-  const [exerciseId, setExerciseId] = useState<string | null>(null);
+  const [exerciseId, setExerciseId] = useState<string | null>(focus?.id ?? null);
+  // V13 : exercice demandé depuis le Carnet ou Corps.
+  useEffect(() => {
+    if (focus) setExerciseId(focus.id);
+  }, [focus]);
   const selectedId = exerciseId ?? mostRecentId;
   const exercise = options.find((e) => e.id === selectedId);
   const mode: TrackingMode = exercise?.trackingMode ?? 'weighted';
@@ -305,7 +309,7 @@ function PerformanceSection({ onStartWorkout }: { onStartWorkout: () => void }) 
     .filter((p): p is { x: number; y: number } => typeof p.y === 'number' && p.y > 0);
 
   return (
-    <Disclosure title="Performances" meta={options.length ? `${options.length} exercice${options.length > 1 ? 's' : ''}` : 'Aucune donnée'}>
+    <Disclosure title="Performances" forceOpen={Boolean(focus)} meta={options.length ? `${options.length} exercice${options.length > 1 ? 's' : ''}` : 'Aucune donnée'}>
       <select className="select" value={selectedId ?? ''} onChange={(e) => setExerciseId(e.target.value)} aria-label="Exercice">
         {options.map((e) => (
           <option key={e.id} value={e.id}>
@@ -594,7 +598,7 @@ function SprintRecordsSection() {
 }
 
 
-export function ProgressionView({ settings, onStartWorkout }: { settings: AppSettings; onStartWorkout: () => void }) {
+export function ProgressionView({ settings, onStartWorkout, focus = null }: { settings: AppSettings; onStartWorkout: () => void; focus?: { id: string; at: number } | null }) {
   return (
     <section className="view">
       <header className="view-header">
@@ -604,7 +608,7 @@ export function ProgressionView({ settings, onStartWorkout }: { settings: AppSet
       <div className="disclosure-stack">
         <CycleSection settings={settings} />
         <BodyweightSection targetKg={settings.targetWeightKg} />
-        <PerformanceSection onStartWorkout={onStartWorkout} />
+        <PerformanceSection onStartWorkout={onStartWorkout} focus={focus} />
         <CardioSection onStartWorkout={onStartWorkout} />
         <SprintRecordsSection />
       </div>

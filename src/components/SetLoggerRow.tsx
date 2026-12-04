@@ -192,6 +192,8 @@ interface SetLoggerRowProps {
   records?: readonly RecordKind[] | undefined;
   /** Machine de cardio (V12.2) : durée en minutes, distance en km, réglages et mesures. */
   cardio?: CardioProfile | undefined;
+  /** Série validée qui bat la même série de la séance précédente (V13, badge « + »). */
+  beat?: boolean;
 }
 
 
@@ -210,6 +212,7 @@ export function SetLoggerRow({
   onDelete,
   records,
   cardio,
+  beat = false,
 }: SetLoggerRowProps) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [platesOpen, setPlatesOpen] = useState(false);
@@ -248,6 +251,11 @@ export function SetLoggerRow({
           {set.rpe !== null && <span className="set-rpe"> · Effort {set.rpe}</span>}
           {details && <span className="set-cardio-details">{details}</span>}
         </button>
+        {beat && set.completed && (
+          <span className="beat-badge" aria-label="Mieux que la séance précédente" title="Mieux que la séance précédente">
+            +
+          </span>
+        )}
         {records && records.length > 0 && (
           <span className="pr-badge" title={records.map((k) => RECORD_LABELS[k]).join(', ')} aria-label={`Record : ${records.map((k) => RECORD_LABELS[k]).join(', ')}`}>
             Record

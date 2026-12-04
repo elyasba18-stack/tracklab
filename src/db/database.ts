@@ -3,7 +3,7 @@ import { EXERCISE_CATEGORIES, EXPORT_SCHEMA_VERSION, LEGACY_MUSCLE_MAP, LEGACY_T
 import { DEFAULT_ENVIRONMENT_BY_CATEGORY, SEED_EXERCISES, SEED_TEMPLATES } from './seed';
 import { CYCLE_PHASES, type TrainingCycle } from '../utils/cycle';
 import { cleanTrack, type TrackSample } from '../utils/telemetry';
-import { legacyRoles, normalizeRoles, orderedMuscles, rolesOf, sameRoles, type MuscleRoles } from '../utils/muscleRoles';
+import { isCompound, legacyRoles, normalizeRoles, orderedMuscles, rolesOf, sameRoles, type MuscleRoles } from '../utils/muscleRoles';
 import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, EFFECTIVE_SETS_WINDOW_DAYS, effectiveSetsByMuscle, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
@@ -274,6 +274,7 @@ export const db = new TrackLabDB();
 
 export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   restSeconds: 90,
+  restCompoundSec: 150,
   vibration: true,
   sound: true,
   targetWeightKg: null,
@@ -301,6 +302,10 @@ function sanitizeSettings(value: Partial<AppSettings> | undefined): AppSettings 
       typeof rest === 'number' && Number.isFinite(rest)
         ? Math.min(600, Math.max(10, Math.round(rest)))
         : DEFAULT_SETTINGS.restSeconds,
+    restCompoundSec:
+      typeof value?.restCompoundSec === 'number' && Number.isFinite(value.restCompoundSec)
+        ? Math.min(600, Math.max(10, Math.round(value.restCompoundSec)))
+        : DEFAULT_SETTINGS.restCompoundSec,
     vibration: typeof value?.vibration === 'boolean' ? value.vibration : DEFAULT_SETTINGS.vibration,
     sound: typeof value?.sound === 'boolean' ? value.sound : DEFAULT_SETTINGS.sound,
     targetWeightKg:
@@ -510,13 +515,16 @@ export async function getMuscleFatigue(now: number = Date.now()): Promise<Muscle
   });
 }
 
-/** Séries effectives des 7 derniers jours par faisceau (V12, panneau des faisceaux de l'onglet Corps). */
-export async function getEffectiveSets(now: number = Date.now()): Promise<Record<MuscleGroup, number>> {
+/**
+ * Séries effectives par faisceau (V12, panneau des faisceaux de l'onglet Corps) : 7 derniers
+ * jours par défaut ; 14 jours pour l'équilibre biomécanique (V13).
+ */
+export async function getEffectiveSets(now: number = Date.now(), windowDays: number = EFFECTIVE_SETS_WINDOW_DAYS): Promise<Record<MuscleGroup, number>> {
   const [sets, exercises] = await Promise.all([
-    getRecentCompletedSets(now - EFFECTIVE_SETS_WINDOW_DAYS * 24 * 3_600_000),
+    getRecentCompletedSets(now - windowDays * 24 * 3_600_000),
     db.exercises.toArray(),
   ]);
-  return effectiveSetsByMuscle(sets, new Map(exercises.map((e) => [e.id, e])), now, await getMuscleOverrideResolver(sets));
+  return effectiveSetsByMuscle(sets, new Map(exercises.map((e) => [e.id, e])), now, await getMuscleOverrideResolver(sets), windowDays);
 }
 
 /**
@@ -983,7 +991,16 @@ export async function startWorkoutFromTemplate(templateId: string): Promise<Work
     const template = await db.templates.get(templateId);
     if (!template) throw new Error('Modèle introuvable.');
 
-    const workout: Workout = { id: newId(), startedAt: Date.now(), endedAt: null, templateId, title: null, sessionRpe: null };
+    const workout: Workout = {
+      id: newId(),
+      startedAt: Date.now(),
+      endedAt: null,
+      templateId,
+      title: null,
+      sessionRpe: null,
+      // V13 : supersets du modèle repris dans la séance (modifiables ensuite).
+      supersets: template.items.filter((item, i) => item.circuit && i < template.items.length - 1).map((item) => item.exerciseId),
+    };
     await db.workouts.add(workout);
 
     let order = 0;
@@ -1093,6 +1110,14 @@ export async function updateSet(setId: string, patch: SetPatch): Promise<void> {
   });
 }
 
+/**
+ * Supersets de la séance (V13) : exercices liés au suivant. Liste vide = aucun lien ; le repos
+ * ne part alors qu'à la fin du tour des exercices liés.
+ */
+export async function setWorkoutSupersets(workoutId: string, exerciseIds: readonly string[]): Promise<void> {
+  await db.workouts.update(workoutId, { supersets: [...new Set(exerciseIds)] });
+}
+
 export async function deleteSet(setId: string): Promise<void> {
   await db.sets.delete(setId);
 }
@@ -1145,11 +1170,15 @@ export async function saveWorkoutAsTemplate(workoutId: string, name?: string): P
   return db.transaction('rw', [db.templates, db.workouts, db.sets, db.exercises, db.settings], async () => {
     const workout = await db.workouts.get(workoutId);
     if (!workout) throw new Error('Séance introuvable.');
-    const sets = (await getSetsForWorkout(workoutId)).filter((s) => s.completed);
-    if (sets.length === 0) throw new Error('Aucune série validée dans cette séance.');
-    const { restSeconds } = await getSettings();
+    // V13 : une séance en cours s'enregistre avec toutes ses séries prévues.
+    const all = await getSetsForWorkout(workoutId);
+    const sets = workout.endedAt === null ? all : all.filter((s) => s.completed);
+    if (sets.length === 0) throw new Error(workout.endedAt === null ? 'Ajoutez au moins un exercice avant d’en faire un modèle.' : 'Aucune série validée dans cette séance.');
+    const settings = await getSettings();
     const groups = groupSetsByExercise(sets);
     const exercises = await db.exercises.bulkGet(groups.map((g) => g.exerciseId));
+    const template0 = workout.templateId ? await db.templates.get(workout.templateId) : undefined;
+    const links = new Set(workout.supersets ?? template0?.items.filter((i) => i.circuit).map((i) => i.exerciseId) ?? []);
 
     const items: TemplateItem[] = groups.map((g, i) => {
       const exercise = exercises[i];
@@ -1163,7 +1192,9 @@ export async function saveWorkoutAsTemplate(workoutId: string, name?: string): P
         repsMax: !timedMode && reps.length > 0 ? Math.max(...reps) : null,
         durationSec: timedMode && longest > 0 && !exercise?.tracksDistance ? Math.round(longest) : null,
         distanceMeters: timedMode ? (g.sets.find((s) => s.distanceMeters)?.distanceMeters ?? null) : null,
-        restSec: restSeconds,
+        restSec: exercise && isCompound(exercise) ? settings.restCompoundSec : settings.restSeconds,
+        // Supersets (V13) : lien vers l'exercice suivant, jamais sur le dernier.
+        ...(links.has(g.exerciseId) && i < groups.length - 1 ? { circuit: true } : {}),
       };
     });
     const atGym = exercises.some((e) => e?.category === 'machine' || e?.category === 'free-weight');
@@ -1705,6 +1736,7 @@ function parseWorkout(v: unknown, i: number): Workout {
     sessionRpe: validRpe(numberOrNull(v.sessionRpe)),
     ...parseMuscleOverrides(v.muscleOverrides),
     ...(typeof v.sessionNote === 'string' && v.sessionNote.trim() ? { sessionNote: v.sessionNote.trim().slice(0, MAX_SESSION_NOTE) } : {}),
+    ...(Array.isArray(v.supersets) ? { supersets: v.supersets.filter(isNonEmptyString).slice(0, 50) } : {}),
   };
 }
 

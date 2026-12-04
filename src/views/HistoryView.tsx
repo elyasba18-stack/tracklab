@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookmarkPlus, CalendarPlus, ChevronDown, Pencil, Trash2 } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, ChevronDown, LineChart, Pencil, Trash2 } from 'lucide-react';
+import { openExerciseProgress } from '../utils/navigation';
 import {
   deleteWorkout,
   getEffectiveBodyweight,
@@ -211,6 +212,12 @@ export function HistoryView({ onStartWorkout, pastDraft, onPastDraftConsumed }: 
         </div>
       )}
 
+      {filteredExercise && (
+        <button type="button" className="btn btn-ghost btn-block" onClick={() => openExerciseProgress(filteredExercise.id)}>
+          <LineChart size={18} aria-hidden="true" />
+          Courbe de progression · {filteredExercise.name}
+        </button>
+      )}
       {filteredExercise && (
         <ul className="panel list">
           {(exerciseHistory ?? []).map(({ workout, sets }) => (

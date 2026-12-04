@@ -62,6 +62,7 @@ import {
 import { applyPwaUpdate, checkForUpdate, usePwaState, type ManualCheckResult, type PwaState } from '../pwa';
 
 const REST_OPTIONS = [45, 60, 90, 120, 180] as const;
+const COMPOUND_REST_OPTIONS = [90, 120, 150, 180, 240] as const;
 
 interface ImportReport {
   ok: boolean;
@@ -778,8 +779,10 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
       <div className="section">
         <h2 className="section-title">Minuteurs de repos</h2>
         <div className="panel">
+          {/* V13 : repos par défaut selon le type d'exercice (un réglage par exercice reste prioritaire). */}
           <div className="panel-pad">
-            <div className="segmented" role="group" aria-label="Durée de repos par défaut">
+            <p className="rest-kind">Isolation <span className="muted">(élévations, curls, extensions…)</span></p>
+            <div className="segmented" role="group" aria-label="Repos par défaut des exercices d'isolation">
               {REST_OPTIONS.map((sec) => (
                 <button
                   key={sec}
@@ -787,6 +790,20 @@ export function SettingsView({ settings }: { settings: AppSettings }) {
                   className="segment num"
                   aria-pressed={settings.restSeconds === sec}
                   onClick={() => update({ restSeconds: sec })}
+                >
+                  {formatDuration(sec)}
+                </button>
+              ))}
+            </div>
+            <p className="rest-kind">Polyarticulaire <span className="muted">(squat, développés, tirages…)</span></p>
+            <div className="segmented" role="group" aria-label="Repos par défaut des exercices polyarticulaires">
+              {COMPOUND_REST_OPTIONS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  className="segment num"
+                  aria-pressed={settings.restCompoundSec === sec}
+                  onClick={() => update({ restCompoundSec: sec })}
                 >
                   {formatDuration(sec)}
                 </button>

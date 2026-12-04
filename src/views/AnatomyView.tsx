@@ -8,6 +8,10 @@ import { MUSCLE_ROLE_LABELS, musclesWithRole, orderedMuscles, rolesOf, type Musc
 import { defaultSetValues, formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { Disclosure } from '../components/Disclosure';
 import { BiometricsCard } from '../components/BiometricsCard';
+import { openExerciseProgress } from '../utils/navigation';
+import { LineChart } from 'lucide-react';
+import { BALANCE_WINDOW_DAYS, detectImbalances } from '../utils/balance';
+import { mapMuscleOf, muscleDisplayLabel } from '../types/workout';
 import { FatigueLegend, MuscleList, MuscleMapSVG, useMuscleFatigue } from '../components/MuscleMapSVG';
 
 const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
@@ -64,6 +68,11 @@ function ExerciseRefRow({ exercise, reference, role }: { exercise: Exercise; ref
         </span>
       </span>
       {record && <span className="ref-pr num">Record : {record}</span>}
+      {reference && (
+        <button type="button" className="icon-btn icon-btn--plain" onClick={() => openExerciseProgress(exercise.id)} aria-label={`Courbe de progression : ${exercise.name}`}>
+          <LineChart size={18} />
+        </button>
+      )}
     </li>
   );
 }
@@ -198,6 +207,9 @@ export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings
   // V12.0.1 : muscle touché sur le schéma (Pectoraux, Biceps, Quadriceps…).
   const [selected, setSelected] = useState<MapMuscle | null>(null);
   const effectiveSets = useLiveQuery(() => getEffectiveSets(Date.now()), []);
+  // V13 : équilibre biomécanique sur 14 jours (seuls les déséquilibres réels sont signalés).
+  const balanceSets = useLiveQuery(() => getEffectiveSets(Date.now(), BALANCE_WINDOW_DAYS), []);
+  const imbalances = useMemo(() => (balanceSets ? detectImbalances(balanceSets) : []), [balanceSets]);
   const [query, setQuery] = useState('');
   const fatigue = useMuscleFatigue();
   const exercises = useLiveQuery(getExercises, []);
@@ -260,6 +272,31 @@ export function AnatomyView({ settings, onOpenWorkout }: { settings: AppSettings
 
       {/* V11.2 : biométrie et composition corporelle, juste sous la silhouette et sa légende. */}
       <BiometricsCard settings={settings} />
+
+      {/* V13 : équilibre biomécanique sur 14 jours, sous la silhouette et la biométrie. */}
+      {imbalances.length > 0 && (
+        <div className="section">
+          <h2 className="section-title">Équilibre biomécanique</h2>
+          <ul className="panel list">
+            {imbalances.map((im) => (
+              <li key={im.id} className="list-row list-row--static balance-item">
+                <span className="list-row-title">{im.title}</span>
+                <span className="list-row-sub wrap">{im.detail}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-compact"
+                  onClick={() => {
+                    setSelected(mapMuscleOf(im.lagging[0]!));
+                    window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+                  }}
+                >
+                  Exercices pour {muscleDisplayLabel(im.lagging[0]!)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
 
       <div className="section">

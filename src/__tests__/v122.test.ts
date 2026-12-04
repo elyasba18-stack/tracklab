@@ -183,7 +183,7 @@ describe('exports et imports avec le cardio (v12.2)', () => {
   it('sauvegarde JSON (format 17) : mesures de cardio et noms anglais restaurés', async () => {
     await seedCardio();
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(17);
+    expect(exported.schemaVersion).toBe(18);
     expect(exported.exercises.find((e) => e.id === 'seed-pec-deck')!.aliases).toContain('Pec fly');
     const json = JSON.parse(JSON.stringify(exported));
     await Promise.all(db.tables.map((t) => t.clear()));
