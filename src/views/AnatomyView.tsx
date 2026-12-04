@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Plus, Search, X } from 'lucide-react';
 import { addSet, getEffectiveSets, getExerciseReferences, getExercises, getLastPerformance, startWorkout, type ExerciseReference } from '../db/database';
-import { mapMuscleInfo, MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MapMuscle, type MuscleGroup, type MuscleParent } from '../types/workout';
+import { mapMuscleInfo, MUSCLE_HEAD_LABELS, MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MapMuscle, type MuscleGroup, type MuscleParent } from '../types/workout';
 import { FATIGUE_STATUS_LABELS, fatigueColor, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { MUSCLE_ROLE_LABELS, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
 import { defaultSetValues, formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
@@ -148,7 +148,7 @@ function MuscleGroupPanel({
               <div className="head-line">
                 <span className="fatigue-dot" style={{ background: fatigueColor(percent) }} aria-hidden="true" />
                 <span className="head-main">
-                  {!single && <span className="head-name">{MUSCLE_LABELS[m]}</span>}
+                  {!single && <span className="head-name">{MUSCLE_HEAD_LABELS[m]}</span>}
                   <span className="head-sub">
                     {MUSCLE_HINTS[m]} · {entry ? FATIGUE_STATUS_LABELS[entry.status] : '—'} · {formatSets(effectiveSets?.[m] ?? 0)}
                   </span>

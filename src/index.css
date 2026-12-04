@@ -4350,3 +4350,20 @@ button.list-row:active {
   font-weight: 400;
   color: var(--text-2);
 }
+
+/* V12.2.1 : faisceaux d'un muscle (Triceps, Trapèzes…) sous leur groupe ; faisceaux du sélecteur. */
+.chip-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chip-subgroup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.chips--heads {
+  margin-top: -4px;
+}

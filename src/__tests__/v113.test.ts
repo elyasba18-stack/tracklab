@@ -205,6 +205,6 @@ describe('exercices personnalisés : muscle principal obligatoire (v11.3)', () =
 
   it('créateur : bouton inactif tant que le muscle principal n’est pas choisi', async () => {
     const creator = (await import('../components/ExerciseCreator.tsx?raw')).default as string;
-    expect(creator).toContain('disabled={!primary || !name.trim()}');
+    expect(creator).toContain('disabled={!hasPrimary || !name.trim()}');
   });
 });

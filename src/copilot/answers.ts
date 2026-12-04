@@ -4,7 +4,7 @@
  * Aucune écriture, aucun réseau : les données ne quittent jamais l'appareil (Gemini ne
  * reçoit au plus que la question pour la comprendre, jamais ces données).
  */
-import { MUSCLE_LABELS, type MuscleGroup, type WorkoutSet, MUSCLE_PARENTS, parentOf } from '../types/workout';
+import { muscleDisplayLabel, type MuscleGroup, type WorkoutSet, MUSCLE_PARENTS, parentOf } from '../types/workout';
 import { FATIGUE_STATUS_LABELS } from '../utils/muscleFatigue';
 import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { recordLabel, type RecordKind } from '../utils/progression';
@@ -55,7 +55,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
         return {
           title: `${parent.label} : jusqu'à ${worst} %`,
           lines: [
-            ...heads.map(([m, f]) => `${MUSCLE_LABELS[m]} : ${f.percent} % · ${FATIGUE_STATUS_LABELS[f.status]}.`),
+            ...heads.map(([m, f]) => `${muscleDisplayLabel(m)} : ${f.percent} % · ${FATIGUE_STATUS_LABELS[f.status]}.`),
             last > 0 ? `Dernière sollicitation ${agoText(last, now)}.` : 'Pas sollicité ces 7 derniers jours.',
           ],
         };
@@ -66,7 +66,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
       if (tired.length === 0) return { title: 'Aucun muscle fatigué', lines: ['Tous les groupes musculaires sont récupérés (moins de 30 %).'] };
       return {
         title: `${tired.length} muscle${tired.length > 1 ? 's' : ''} encore fatigué${tired.length > 1 ? 's' : ''}`,
-        lines: tired.slice(0, 6).map(([m, f]) => `${MUSCLE_LABELS[m]} : ${f.percent} % · ${FATIGUE_STATUS_LABELS[f.status].toLowerCase()}`),
+        lines: tired.slice(0, 6).map(([m, f]) => `${muscleDisplayLabel(m)} : ${f.percent} % · ${FATIGUE_STATUS_LABELS[f.status].toLowerCase()}`),
       };
     }
 
@@ -139,7 +139,7 @@ export async function answerQuestion(question: CopilotQuestion, adapter: Copilot
         lines: [
           `Vs semaine passée : ${formatChange(week.setsChangePct)}.`,
           `Charges (max estimé) : ${formatChange(week.loadChangePct)}.`,
-          week.lagging ? `À travailler : ${MUSCLE_LABELS[week.lagging.muscle]} (${week.lagging.sets.toLocaleString('fr-FR')} série${week.lagging.sets > 1 ? 's' : ''}).` : 'Aucune série cette semaine.',
+          week.lagging ? `À travailler : ${muscleDisplayLabel(week.lagging.muscle)} (${week.lagging.sets.toLocaleString('fr-FR')} série${week.lagging.sets > 1 ? 's' : ''}).` : 'Aucune série cette semaine.',
         ],
       };
     }

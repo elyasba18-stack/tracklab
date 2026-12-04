@@ -1306,7 +1306,7 @@ describe('copilote : stagnation & fatigue', () => {
     const push = SEED_TEMPLATES.find((t) => t.id === 'tpl-gym-push')!;
     const warning = analyzeTemplateFatigue(push, byId, fatigue, SEED_TEMPLATES);
     expect(warning).toMatchObject({ kind: 'fatigue-warning', exerciseId: null, target: null, muscles: [{ muscle: 'chest_mid', percent: 86 }] });
-    expect(warning?.message).toMatch(/Pectoraux · faisceau sternal 86 %/);
+    expect(warning?.message).toMatch(/Pectoraux · Faisceau sternal \(milieu\) 86 %/);
     expect(warning?.alternativeTemplateId).not.toBeNull();
     expect(warning?.alternativeTemplateId).not.toBe('tpl-gym-push');
     expect(analyzeTemplateFatigue(SEED_TEMPLATES.find((t) => t.id === 'tpl-gym-legs')!, byId, fatigue)).toBeNull();
@@ -1618,7 +1618,7 @@ describe('copilote : saisie en langage naturel (parseur local)', () => {
     const summary = summarizeFatigueWarnings(warnings, SEED_TEMPLATES);
     expect(summary).toMatchObject({ kind: 'fatigue-warning', target: null, requiresHumanApproval: true });
     expect(summary?.muscles.map((m) => m.muscle)).toEqual(['chest_mid', 'triceps_lateral']);
-    expect(summary?.message).toMatch(/Pectoraux · faisceau sternal 92 %, Triceps[^,%]* 85 %/);
+    expect(summary?.message).toMatch(/Pectoraux · Faisceau sternal \(milieu\) 92 %, Triceps[^,%]* 85 %/);
     expect(summary?.message).toMatch(/« Haut du corps · Poussée »/);
     expect(summarizeFatigueWarnings(new Map(), SEED_TEMPLATES)).toBeNull();
   });

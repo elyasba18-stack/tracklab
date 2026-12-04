@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getMuscleFatigue } from '../db/database';
-import { MAP_MUSCLES, mapMuscleOf, MUSCLE_LABELS, MUSCLE_PARENTS, type MapMuscle, type MuscleGroup } from '../types/workout';
+import { MAP_MUSCLES, mapMuscleOf, muscleDisplayLabel, MUSCLE_PARENTS, type MapMuscle, type MuscleGroup } from '../types/workout';
 import {
   FATIGUE_STATUS_COLORS,
   FATIGUE_STATUS_LABELS,
@@ -237,7 +237,7 @@ export function MuscleMapSVG({ fatigue, selected, onSelect, compact = false }: M
               clipPath={z.rect ? `url(#${id('zone', i, j)})` : undefined}
               style={{ fill: fatigueColor(fatigue?.[z.muscle].percent ?? 0) }}
             >
-              <title>{`${MUSCLE_LABELS[z.muscle]} : ${fatigue?.[z.muscle].percent ?? 0} %`}</title>
+              <title>{`${muscleDisplayLabel(z.muscle)} : ${fatigue?.[z.muscle].percent ?? 0} %`}</title>
             </path>
           ))}
           {(s.dividers ?? []).map((d) => (
@@ -346,7 +346,7 @@ export function MuscleList({ fatigue, selected, onSelect }: MuscleListProps) {
                     <button type="button" className="list-row" aria-pressed={selected === mapMuscleOf(m)} onClick={() => onSelect(mapMuscleOf(m))}>
                       <span className="fatigue-dot" style={{ background: fatigueColor(percent) }} aria-hidden="true" />
                       <span className="list-row-main">
-                        <span className="list-row-title">{MUSCLE_LABELS[m]}</span>
+                        <span className="list-row-title">{muscleDisplayLabel(m)}</span>
                         <span className="list-row-sub">{entry ? FATIGUE_STATUS_LABELS[entry.status] : '—'}</span>
                       </span>
                       <span className="list-row-value num">{percent} %</span>

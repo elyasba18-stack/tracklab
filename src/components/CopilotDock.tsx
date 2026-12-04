@@ -16,7 +16,7 @@ import {
   toDayKey,
   updateSet,
 } from '../db/database';
-import { MUSCLE_LABELS, type MuscleGroup, type PastWorkoutDraft, type WorkoutSet } from '../types/workout';
+import { muscleDisplayLabel, type MuscleGroup, type PastWorkoutDraft, type WorkoutSet } from '../types/workout';
 import { SetDraftList } from './SetDraftEditor';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import {
@@ -457,9 +457,9 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
         if (reviewMuscles.length > 0) {
           reviewParts.push(
             musclesUpdated > 0
-              ? `${reviewMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')} ajouté${reviewMuscles.length > 1 ? 's' : ''} à la fatigue 72 h`
+              ? `${reviewMuscles.map((m) => muscleDisplayLabel(m)).join(', ')} ajouté${reviewMuscles.length > 1 ? 's' : ''} à la fatigue 72 h`
               : musclesTargets > 0
-                ? `${reviewMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')} déjà compté${reviewMuscles.length > 1 ? 's' : ''} dans la fatigue 72 h`
+                ? `${reviewMuscles.map((m) => muscleDisplayLabel(m)).join(', ')} déjà compté${reviewMuscles.length > 1 ? 's' : ''} dans la fatigue 72 h`
                 : 'muscles non ajoutés (aucune série dans cette séance)',
           );
         }
@@ -732,7 +732,7 @@ export function CopilotDock({ tucked, tab, onEditPastSession, onOpenWorkout }: C
                               aria-pressed={reviewMuscles.includes(m)}
                               onClick={() => setReviewMuscles((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
                             >
-                              {MUSCLE_LABELS[m]}
+                              {muscleDisplayLabel(m)}
                             </button>
                           ))}
                         </div>

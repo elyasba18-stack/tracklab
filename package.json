@@ -1,7 +1,7 @@
 {
   "name": "tracklab-pwa",
   "private": true,
-  "version": "12.2.0",
+  "version": "12.2.1",
   "description": "TrackLab : PWA offline-first de suivi d'entraînement physique",
   "type": "module",
   "scripts": {

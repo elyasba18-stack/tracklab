@@ -935,17 +935,21 @@ export async function syncSeedTemplates(): Promise<{ added: number; updated: num
 }
 
 export async function addExercise(
-  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'trackingMode'> & Partial<Pick<Exercise, 'tracksDistance' | 'environment'>>,
+  input: Pick<Exercise, 'name' | 'category' | 'muscles' | 'trackingMode'> & Partial<Pick<Exercise, 'tracksDistance' | 'environment' | 'muscleRoles'>>,
 ): Promise<Exercise> {
   const name = input.name.trim();
   if (!name) throw new Error('Donnez un nom à l\u2019exercice.');
-  const muscles = normalizeMuscleIds(input.muscles);
+  // V12.2.1 : rôles par faisceau (créateur) ; sinon déduits de la liste (1er principal).
+  const roles = input.muscleRoles ? normalizeRoles(input.muscleRoles) : null;
+  if (input.muscleRoles && (!Object.values(input.muscleRoles).includes('primary') || !Object.values(roles ?? {}).includes('primary'))) throw new Error('Choisissez au moins un muscle principal pour cet exercice.');
+  const muscles = roles ? orderedMuscles(roles) : normalizeMuscleIds(input.muscles);
   // V11.3 : sans muscle principal, l'exercice serait invisible sur la silhouette et dans la fatigue.
   if (muscles.length === 0) throw new Error('Choisissez au moins un muscle principal pour cet exercice.');
   const exercise: Exercise = {
     ...input,
     name: name.slice(0, 60),
     muscles,
+    ...(roles ? { muscleRoles: roles } : {}),
     tracksDistance: input.tracksDistance ?? false,
     environment: input.environment ?? DEFAULT_ENVIRONMENT_BY_CATEGORY[input.category],
     id: newId(),

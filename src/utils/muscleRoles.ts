@@ -2,7 +2,7 @@
  * Hiérarchie musculaire à 3 niveaux (V9.1) : principal (100 %), secondaire (50 %),
  * stabilisateur / préhension (22 %). Fonctions pures, testées.
  */
-import { LEGACY_MUSCLE_MAP, MUSCLE_GROUPS, MUSCLE_LABELS, type Exercise, type MuscleGroup } from '../types/workout';
+import { LEGACY_MUSCLE_MAP, MUSCLE_GROUPS, muscleDisplayLabel, type Exercise, type MuscleGroup } from '../types/workout';
 
 export const MUSCLE_ROLES = ['primary', 'secondary', 'tertiary'] as const;
 export type MuscleRole = (typeof MUSCLE_ROLES)[number];
@@ -102,5 +102,6 @@ export function musclesSummary(exercise: Pick<Exercise, 'muscles'> & { muscleRol
   const roles = rolesOf(exercise);
   const primary = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'primary');
   const others = (Object.keys(roles) as MuscleGroup[]).filter((m) => roles[m] === 'secondary').length;
-  return `${primary.map((m) => MUSCLE_LABELS[m]).join(' · ')}${others > 0 ? ` +${others}` : ''}`;
+  // V12.2.1 : « Épaules · Deltoïde latéral », « Pectoraux · Faisceau claviculaire (haut) » (référentiel unique).
+  return `${primary.map(muscleDisplayLabel).join(', ')}${others > 0 ? ` +${others}` : ''}`;
 }

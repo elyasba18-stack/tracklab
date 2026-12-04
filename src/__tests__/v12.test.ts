@@ -262,10 +262,11 @@ describe('panneau des faisceaux (v12)', () => {
   it('créateur et feuille « = » : faisceaux rangés par groupe', async () => {
     for (const file of ['../components/ExerciseCreator.tsx', '../components/MuscleSheet.tsx']) {
       const code = (await import(`${file}?raw`)).default as string;
-      expect(code, file).toContain('MUSCLE_PARENTS.map((group)');
-      expect(code, file).toContain('chip-group-title');
-      expect(code, file).toContain('MUSCLE_SHORT_LABELS[m]');
+      // V12.2.1 : grille commune, rangée par groupe puis par muscle.
+      expect(code, file).toContain('<MuscleRoleGrid');
     }
+    const grid = (await import('../components/MuscleRoleGrid.tsx?raw')).default as string;
+    for (const t of ['MUSCLE_PARENTS.map((parent)', 'chip-group-title', 'chip-subgroup-title', 'MUSCLE_HEAD_LABELS[m]']) expect(grid).toContain(t);
   });
 });
 

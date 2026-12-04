@@ -8,7 +8,7 @@
  * ne quittent jamais l'appareil. Rien n'est écrit : « Démarrer » ou « Enregistrer » se
  * valident dans l'UI.
  */
-import { MUSCLE_LABELS, type Exercise, type MuscleGroup, type TemplateEnvironment, MUSCLE_PARENTS, parentOf } from '../types/workout';
+import { muscleDisplayLabel, type Exercise, type MuscleGroup, type TemplateEnvironment, MUSCLE_PARENTS, parentOf } from '../types/workout';
 import { MUSCLE_ROLE_LABELS, MUSCLE_ROLE_WEIGHTS, rolesOf, type MuscleRoles } from '../utils/muscleRoles';
 import type { WorkoutRequest } from './actions';
 import type { CopilotReadonlyAdapter } from './readonly-adapter';
@@ -55,7 +55,7 @@ function sessionName(targets: readonly MuscleGroup[]): string {
   for (const m of targets) {
     const parent = MUSCLE_PARENTS.find((p) => p.id === parentOf(m))!;
     const siblings = targets.filter((t) => parentOf(t) === parent.id);
-    const label = siblings.length > 1 ? parent.label : MUSCLE_LABELS[m];
+    const label = siblings.length > 1 ? parent.label : muscleDisplayLabel(m);
     if (!labels.includes(label)) labels.push(label);
   }
   return `Séance ${labels.slice(0, 4).join(' · ')}`;
@@ -106,7 +106,7 @@ export async function planWorkout(request: WorkoutRequest, adapter: CopilotReado
       .filter((e) => !picked.includes(e) && rolesOf(e)[t] === 'primary' && !picked.some((p) => JSON.stringify(Object.entries(rolesOf(p)).sort()) === JSON.stringify(Object.entries(rolesOf(e)).sort())))
       .sort((a, b) => score(b) - score(a))[0];
     if (best) picked.push(best);
-    else if (!eligible.some((e) => loaded(rolesOf(e), t))) notes.push(`Aucun exercice disponible pour ${MUSCLE_LABELS[t]} avec ces contraintes.`);
+    else if (!eligible.some((e) => loaded(rolesOf(e), t))) notes.push(`Aucun exercice disponible pour ${muscleDisplayLabel(t)} avec ces contraintes.`);
   }
   // 2. Complément par pertinence, sans doublon de profil (même répartition des muscles).
   const profile = (e: ExerciseInfo) => JSON.stringify(Object.entries(rolesOf(e)).sort());
@@ -146,16 +146,16 @@ export async function planWorkout(request: WorkoutRequest, adapter: CopilotReado
       lastDone: last?.workout.startedAt ?? null,
       reason: targets
         .filter((t) => roles[t])
-        .map((t) => `${MUSCLE_LABELS[t]} (${MUSCLE_ROLE_LABELS[roles[t]!].toLowerCase()})`)
+        .map((t) => `${muscleDisplayLabel(t)} (${MUSCLE_ROLE_LABELS[roles[t]!].toLowerCase()})`)
         .join(', '),
     });
   }
 
   for (const t of targets) {
-    if (fatigue[t].percent >= FATIGUE_EXCLUDE) notes.push(`${MUSCLE_LABELS[t]} trop fatigués (${fatigue[t].percent} %) : pas d'exercice où ils sont principaux aujourd'hui.`);
+    if (fatigue[t].percent >= FATIGUE_EXCLUDE) notes.push(`${muscleDisplayLabel(t)} trop fatigués (${fatigue[t].percent} %) : pas d'exercice où ils sont principaux aujourd'hui.`);
   }
-  for (const m of avoid) notes.push(`${MUSCLE_LABELS[m]} ménagés : jamais principaux ni secondaires, au plus stabilisateurs (22 %).`);
-  for (const m of tired) notes.push(`${MUSCLE_LABELS[m]} encore fatigués (${fatigue[m].percent} %) : une série de moins.`);
+  for (const m of avoid) notes.push(`${muscleDisplayLabel(m)} ménagés : jamais principaux ni secondaires, au plus stabilisateurs (22 %).`);
+  for (const m of tired) notes.push(`${muscleDisplayLabel(m)} encore fatigués (${fatigue[m].percent} %) : une série de moins.`);
   if (items.some((i) => i.lastDone === null)) notes.push('Charges à définir pour les exercices jamais faits.');
 
   return {

@@ -2,16 +2,21 @@ import { useState } from 'react';
 import { addExercise } from '../db/database';
 import {
   ENVIRONMENT_LABELS,
-  MUSCLE_LABELS,
   TEMPLATE_ENVIRONMENTS,
+  muscleDisplayLabel,
   type Exercise,
   type ExerciseCategory,
-  type MuscleGroup,
   type TemplateEnvironment,
   type TrackingMode,
-  MUSCLE_PARENTS,
-  MUSCLE_SHORT_LABELS,
 } from '../types/workout';
+import { MUSCLE_ROLES, musclesWithRole, orderedMuscles, type MuscleRole, type MuscleRoles } from '../utils/muscleRoles';
+import { MuscleRoleGrid } from './MuscleRoleGrid';
+
+const ROLE_TITLES: Readonly<Record<MuscleRole, string>> = {
+  primary: 'Principal',
+  secondary: 'Secondaires',
+  tertiary: 'Stabilisateurs',
+};
 
 /**
  * « + Nouvel exercice » (V8) : nom, lieu, modalité, muscle principal et secondaires.
@@ -42,18 +47,20 @@ export function ExerciseCreator({ initialName = '', onCreated, onCancel }: Exerc
   const [environment, setEnvironment] = useState<TemplateEnvironment>('gym');
   const [mode, setMode] = useState<TrackingMode>('weighted');
   const [tracksDistance, setTracksDistance] = useState(false);
-  const [primary, setPrimary] = useState<MuscleGroup | null>(null);
-  const [secondary, setSecondary] = useState<MuscleGroup[]>([]);
+  // V12.2.1 : principal, secondaire et stabilisateur par faisceau.
+  const [roles, setRoles] = useState<MuscleRoles>({});
+  const hasPrimary = Object.values(roles).includes('primary');
   const [error, setError] = useState<string | null>(null);
 
   async function create() {
     if (!name.trim()) return setError('Donnez un nom à l’exercice.');
-    if (!primary) return setError('Choisissez le muscle principal.');
+    if (!hasPrimary) return setError('Choisissez au moins un faisceau principal.');
     try {
       const exercise = await addExercise({
         name,
         category: CATEGORY_BY_MODE[mode],
-        muscles: [primary, ...secondary.filter((m) => m !== primary)],
+        muscles: orderedMuscles(roles),
+        muscleRoles: roles,
         trackingMode: mode,
         tracksDistance: mode === 'timed' && tracksDistance,
         environment,
@@ -100,64 +107,37 @@ export function ExerciseCreator({ initialName = '', onCreated, onCancel }: Exerc
       </div>
 
       <div className="section">
-        <span className="section-title">Faisceau principal</span>
-        {/* V12 : faisceaux rangés par groupe (Épaules, Pectoraux, Dos, Bras, Jambes, Abdos). */}
-        {MUSCLE_PARENTS.map((group) => (
-          <div key={group.id} className="chip-group">
-            <span className="chip-group-title">{group.label}</span>
-            <div className="chip-grid" role="group" aria-label={`Faisceau principal · ${group.label}`}>
-              {group.muscles.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className="chip"
-                  aria-pressed={primary === m}
-                  aria-label={MUSCLE_LABELS[m]}
-                  onClick={() => {
-                    setPrimary(m);
-                    setSecondary((list) => list.filter((x) => x !== m));
-                  }}
-                >
-                  {MUSCLE_SHORT_LABELS[m]}
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="section">
-        <span className="section-title">Faisceaux secondaires</span>
-        {MUSCLE_PARENTS.map((group) => (
-          <div key={group.id} className="chip-group">
-            <span className="chip-group-title">{group.label}</span>
-            <div className="chip-grid" role="group" aria-label={`Faisceaux secondaires · ${group.label}`}>
-              {group.muscles
-                .filter((m) => m !== primary)
-                .map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="chip chip--secondary"
-                    aria-pressed={secondary.includes(m)}
-                    aria-label={MUSCLE_LABELS[m]}
-                    onClick={() => setSecondary((list) => (list.includes(m) ? list.filter((x) => x !== m) : [...list, m]))}
-                  >
-                    {MUSCLE_SHORT_LABELS[m]}
-                  </button>
-                ))}
-            </div>
-          </div>
-        ))}
+        <span className="section-title">Muscles sollicités</span>
+        {/* V12.2.1 : faisceaux détaillés, rangés par groupe puis par muscle (référentiel unique). */}
+        <dl className="role-summary">
+          {MUSCLE_ROLES.map((role) => {
+            const muscles = musclesWithRole(roles, role);
+            return (
+              <div key={role} className={`role-summary-row role-summary-row--${role}`}>
+                <dt>{ROLE_TITLES[role]}</dt>
+                <dd>{muscles.length ? muscles.map(muscleDisplayLabel).join(', ') : '—'}</dd>
+              </div>
+            );
+          })}
+        </dl>
+        <MuscleRoleGrid
+          roles={roles}
+          label="Faisceaux sollicités par l'exercice"
+          onChange={(next) => {
+            setError(null);
+            setRoles(next);
+          }}
+        />
+        <p className="section-note">Toucher : stabilisateur (22 %) → secondaire (50 %) → principal (100 %) → non sollicité.</p>
       </div>
 
       {error && <p className="section-note error" role="alert">{error}</p>}
-      {!primary && !error && <p className="section-note">Choisissez le faisceau principal : il place l'exercice sur la silhouette et dans la fatigue.</p>}
+      {!hasPrimary && !error && <p className="section-note">Choisissez au moins un faisceau principal (trois touchers) : il place l'exercice sur la silhouette et dans la fatigue.</p>}
       <div className="button-row">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           Annuler
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => void create()} disabled={!primary || !name.trim()}>
+        <button type="button" className="btn btn-primary" onClick={() => void create()} disabled={!hasPrimary || !name.trim()}>
           Créer l'exercice
         </button>
       </div>

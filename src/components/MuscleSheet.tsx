@@ -3,13 +3,12 @@ import { createPortal } from 'react-dom';
 import { Equal, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getWorkoutExerciseMuscles, setWorkoutExerciseMuscles } from '../db/database';
-import { MUSCLE_LABELS, MUSCLE_PARENTS, MUSCLE_SHORT_LABELS } from '../types/workout';
+import { muscleDisplayLabel } from '../types/workout';
+import { MuscleRoleGrid } from './MuscleRoleGrid';
 import {
-  MUSCLE_ROLE_LABELS,
   MUSCLE_ROLE_WEIGHTS,
   MUSCLE_ROLES,
   musclesWithRole,
-  nextRole,
   sameRoles,
   type MuscleRole,
   type MuscleRoles,
@@ -109,7 +108,7 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
                   <dt>
                     {SECTION_LABELS[role]} <span className="num">· {percent(role)}</span>
                   </dt>
-                  <dd>{muscles.length ? muscles.map((m) => MUSCLE_LABELS[m]).join(', ') : '—'}</dd>
+                  <dd>{muscles.length ? muscles.map(muscleDisplayLabel).join(', ') : '—'}</dd>
                 </div>
               );
             })}
@@ -117,41 +116,14 @@ export function MuscleSheet({ workoutId, exerciseId, exerciseName, onClose }: Mu
 
           <div className="section">
             <span className="section-title">Touchez un faisceau pour changer son niveau</span>
-            <div className="chip-groups" role="group" aria-label="Faisceaux sollicités">
-              {/* V12 : faisceaux rangés par groupe. */}
-              {MUSCLE_PARENTS.map((group) => (
-                <div key={group.id} className="chip-group">
-                  <span className="chip-group-title">{group.label}</span>
-                  <div className="chip-grid">
-                      {group.muscles.map((m) => {
-                    const role = roles[m];
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        className="chip chip--role"
-                        data-role={role ?? 'none'}
-                        aria-label={`${MUSCLE_LABELS[m]} : ${role ? `${MUSCLE_ROLE_LABELS[role]} (${percent(role)})` : 'non sollicité'}. Toucher pour changer.`}
-                        onClick={() => {
-                          setError(null);
-                          setRoles((current) => {
-                            const next = { ...current };
-                            const value = nextRole(current[m]);
-                            if (value) next[m] = value;
-                            else delete next[m];
-                            return next;
-                          });
-                        }}
-                      >
-                        {MUSCLE_SHORT_LABELS[m]}
-                        {role && <span className="chip-role num"> {percent(role)}</span>}
-                      </button>
-                    );
-                  })}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <MuscleRoleGrid
+              roles={roles}
+              label="Faisceaux sollicités"
+              onChange={(next) => {
+                setError(null);
+                setRoles(next);
+              }}
+            />
             <p className="section-note">Non sollicité → stabilisateur (22 %) → secondaire (50 %) → principal (100 %) → non sollicité, dans la fatigue 72 h.</p>
           </div>
 

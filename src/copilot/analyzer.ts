@@ -11,7 +11,7 @@
  */
 import type { CopilotReadonlyAdapter, FrozenList, ReadonlyExerciseSession } from './readonly-adapter';
 import {
-  MUSCLE_LABELS,
+  muscleDisplayLabel,
   type Exercise,
   type MuscleGroup,
   type SetPatch,
@@ -331,7 +331,7 @@ export function analyzeTemplateFatigue(
     .filter((t) => t.id !== template.id && t.items.length > 0 && worstOf(t) <= FATIGUE_ALERT_PERCENT)
     .sort((a, b) => worstOf(a) - worstOf(b))[0];
 
-  const list = overloaded.map((m) => `${MUSCLE_LABELS[m.muscle]} ${m.percent} %`).join(', ');
+  const list = overloaded.map((m) => `${muscleDisplayLabel(m.muscle)} ${m.percent} %`).join(', ');
   return suggestion({
     id: `fatigue:${template.id}:${overloaded.map((m) => m.muscle).join('-')}`,
     kind: 'fatigue-warning',
@@ -368,7 +368,7 @@ export function summarizeFatigueWarnings(
     kind: 'fatigue-warning',
     exerciseId: null,
     title: 'Fatigue élevée',
-    message: `${muscles.map((m) => `${MUSCLE_LABELS[m.muscle]} ${m.percent} %`).join(', ')} au-dessus de ${FATIGUE_ALERT_PERCENT} % sur 72 h. À éviter aujourd'hui : ${avoid.join(', ')}.${
+    message: `${muscles.map((m) => `${muscleDisplayLabel(m.muscle)} ${m.percent} %`).join(', ')} au-dessus de ${FATIGUE_ALERT_PERCENT} % sur 72 h. À éviter aujourd'hui : ${avoid.join(', ')}.${
       alternativeId ? ` Plus adapté : « ${nameOf(alternativeId)} ».` : ''
     }`,
     target: null,

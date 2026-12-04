@@ -88,7 +88,7 @@ describe('recherche par muscle et par matériel (v11.5)', () => {
 
 describe('puces de groupe musculaire (v11.5)', () => {
   it('Tous, Pecs, Dos, Épaules, Bras, Jambes, Abdos, Cardio', () => {
-    expect(MUSCLE_FILTERS.map((f) => f.label)).toEqual(['Pecs', 'Dos', 'Épaules', 'Bras', 'Jambes', 'Abdos', 'Cardio']);
+    expect(MUSCLE_FILTERS.map((f) => f.label)).toEqual(['Épaules', 'Pectoraux', 'Dos', 'Bras', 'Jambes', 'Abdominaux', 'Cardio']);
   });
 
   it('chaque groupe filtre sur le muscle principal ; Cardio sur la catégorie ; tout exercice a un groupe', () => {

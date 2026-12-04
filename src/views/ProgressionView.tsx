@@ -14,7 +14,7 @@ import {
   saveSettings,
   toDayKey,
 } from '../db/database';
-import { MUSCLE_LABELS, type AppSettings, type BodyMetric, type TrackingMode } from '../types/workout';
+import { muscleDisplayLabel, type AppSettings, type BodyMetric, type TrackingMode } from '../types/workout';
 import { DEFAULT_BODYWEIGHT_KG, formatChrono, formatDistance, formatDuration, formatKg } from '../utils/metrics';
 import { CYCLE_PHASE_LABELS, CYCLE_PHASES, cycleStatus, weeklyStats, type CyclePhase, type TrainingCycle } from '../utils/cycle';
 import { formatChange, weeklyTraining } from '../utils/weekly';
@@ -427,7 +427,7 @@ function CycleSection({ settings }: { settings: AppSettings }) {
                 <span className="kpi-label">Charges (max estimé)</span>
               </div>
               <div className="kpi">
-                <span className="kpi-value">{stats.lagging ? MUSCLE_LABELS[stats.lagging.muscle] : '—'}</span>
+                <span className="kpi-value">{stats.lagging ? muscleDisplayLabel(stats.lagging.muscle) : '—'}</span>
                 <span className="kpi-label num">
                   À travailler{stats.lagging ? ` · ${stats.lagging.sets.toLocaleString('fr-FR')} série${stats.lagging.sets > 1 ? 's' : ''}` : ''}
                 </span>

@@ -9,7 +9,10 @@
  *   machine, poids du corps…).
  * - Filtres rapides par groupe musculaire (muscle principal), combinables avec la recherche.
  */
-import { CATEGORY_LABELS, MUSCLE_LABELS, musclesOfParent, type Exercise, type MuscleGroup, type MuscleParent } from '../types/workout';
+import { CATEGORY_LABELS, MUSCLE_LABELS, MUSCLE_PARENTS, MUSCLE_SYNONYMS, musclesOfParent, type Exercise, type MuscleGroup, type MuscleParent } from '../types/workout';
+
+/** Synonymes des faisceaux : désormais dans le référentiel unique (`src/data/muscles.ts`). */
+export { MUSCLE_SYNONYMS };
 import { rolesOf } from './muscleRoles';
 
 /** Minuscules, sans accents ni ponctuation : « Élévations (poulie) » → « elevations poulie ». */
@@ -24,30 +27,6 @@ export const normalizeSearch = (s: string): string =>
 /** Mots vides ignorés dans la saisie (« développé à la poulie » = « développé poulie »). */
 const STOP_WORDS = new Set(['a', 'au', 'aux', 'de', 'des', 'du', 'd', 'en', 'et', 'la', 'le', 'les', 'l', 'sur', 'avec']);
 
-/** Synonymes courants de chaque faisceau (V12) : mots du groupe, puis termes précis. */
-export const MUSCLE_SYNONYMS: Readonly<Record<MuscleGroup, readonly string[]>> = {
-  deltoid_anterior: ['epaules', 'deltoides', 'delts', 'avant d epaule', 'deltoide anterieur'],
-  deltoid_lateral: ['epaules', 'deltoides', 'delts', 'deltoide lateral'],
-  deltoid_posterior: ['epaules', 'deltoides', 'delts', 'arriere d epaule', 'deltoide posterieur'],
-  chest_upper: ['pecs', 'pectoraux', 'pec', 'poitrine', 'torse', 'haut des pecs', 'claviculaire'],
-  chest_mid: ['pecs', 'pectoraux', 'pec', 'poitrine', 'torse', 'sternal'],
-  chest_lower: ['pecs', 'pectoraux', 'pec', 'poitrine', 'torse', 'bas des pecs'],
-  traps_upper: ['dos', 'trapezes', 'traps', 'haut du dos'],
-  traps_mid_rhomboids: ['dos', 'haut du dos', 'milieu du dos', 'trapezes moyens', 'rhomboides'],
-  lats: ['dos', 'dorsaux', 'grand dorsal', 'lats'],
-  lower_back: ['dos', 'lombaires', 'bas du dos'],
-  biceps: ['biceps', 'bras', 'brachial'],
-  triceps_lateral: ['triceps', 'bras'],
-  triceps_long: ['triceps', 'bras', 'chef long'],
-  forearms: ['avant bras', 'avantbras', 'poignets', 'grip', 'prehension', 'bras'],
-  quads: ['quadriceps', 'quadris', 'quads', 'cuisses', 'jambes'],
-  hamstrings: ['ischios', 'ischio jambiers', 'ischiojambiers', 'jambes'],
-  glutes: ['fessiers', 'fesses', 'glutes', 'jambes'],
-  adductors: ['adducteurs', 'interieur cuisse', 'jambes'],
-  calves: ['mollets', 'jambes'],
-  abs_rectus: ['abdos', 'abdominaux', 'abdo', 'gainage', 'sangle', 'core', 'grand droit'],
-  abs_obliques: ['abdos', 'abdominaux', 'abdo', 'gainage', 'sangle', 'core', 'obliques', 'transverse'],
-};
 
 /** Matériel déduit du nom et de la catégorie. */
 function equipmentTerms(e: Pick<Exercise, 'name' | 'category'>): string[] {
@@ -106,27 +85,13 @@ export function matchScore(e: Parameters<typeof searchTokens>[0], tokens: readon
 
 // ───────────────────────────── Groupes musculaires ─────────────────────────────
 
-export type MuscleFilter = 'chest' | 'back' | 'shoulders' | 'arms' | 'legs' | 'abs' | 'cardio';
+export type MuscleFilter = MuscleParent | 'cardio';
 
+/** Puces du sélecteur (V12.2.1) : les 6 groupes parents du référentiel, puis Cardio. */
 export const MUSCLE_FILTERS: readonly { id: MuscleFilter; label: string }[] = [
-  { id: 'chest', label: 'Pecs' },
-  { id: 'back', label: 'Dos' },
-  { id: 'shoulders', label: 'Épaules' },
-  { id: 'arms', label: 'Bras' },
-  { id: 'legs', label: 'Jambes' },
-  { id: 'abs', label: 'Abdos' },
+  ...MUSCLE_PARENTS.map((p) => ({ id: p.id, label: p.short })),
   { id: 'cardio', label: 'Cardio' },
 ];
-
-/** Puce → groupe parent (V12 : tous ses faisceaux). */
-const FILTER_PARENT: Readonly<Record<Exclude<MuscleFilter, 'cardio'>, MuscleParent>> = {
-  chest: 'chest',
-  back: 'back',
-  shoulders: 'shoulders',
-  arms: 'arms',
-  legs: 'legs',
-  abs: 'abs',
-};
 
 /** L'exercice appartient-il au groupe ? Groupe musculaire : muscle principal ; Cardio : catégorie cardio ou pliométrie. */
 export function inMuscleFilter(e: Pick<Exercise, 'category' | 'muscles'> & { muscleRoles?: Exercise['muscleRoles'] }, filter: MuscleFilter | null): boolean {
@@ -135,7 +100,7 @@ export function inMuscleFilter(e: Pick<Exercise, 'category' | 'muscles'> & { mus
   if (filter === 'cardio') return isCardio;
   if (isCardio) return false;
   const roles = rolesOf(e);
-  return musclesOfParent(FILTER_PARENT[filter]).some((m) => roles[m] === 'primary');
+  return musclesOfParent(filter).some((m) => roles[m] === 'primary');
 }
 
 /** Recherche + groupe : exercices retenus, les plus pertinents d'abord (ordre d'origine sans saisie). */

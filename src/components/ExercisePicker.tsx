@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, PersonStanding, Plus, Search, X } from 'lucide-react';
-import { CATEGORY_LABELS, mapMuscleInfo, type Exercise, type MapMuscle } from '../types/workout';
+import { CATEGORY_LABELS, mapMuscleInfo, MUSCLE_LABELS, MUSCLE_SHORT_LABELS, musclesOfParent, type Exercise, type MapMuscle, type MuscleGroup } from '../types/workout';
 import { exercisesForMuscles, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { musclesSummary } from '../utils/muscleRoles';
 import { MUSCLE_FILTERS, normalizeSearch, searchExercises, type MuscleFilter } from '../utils/exerciseSearch';
@@ -27,16 +27,24 @@ interface ExercisePickerProps {
 export function ExercisePicker({ exercises, onPick, onClose, fatigue, initialGroup = null }: ExercisePickerProps) {
   const [query, setQuery] = useState('');
   // V11.5 : groupe musculaire (puces) combinable avec la recherche et la carte.
-  const [group, setGroup] = useState<MuscleFilter | null>(initialGroup);
+  const [group, setGroupState] = useState<MuscleFilter | null>(initialGroup);
+  // V12.2.1 : faisceau précis du groupe choisi (« Deltoïde latéral »), en principal ou secondaire.
+  const [head, setHead] = useState<MuscleGroup | null>(null);
+  const setGroup = (g: MuscleFilter | null) => {
+    setGroupState(g);
+    setHead(null);
+  };
+  const heads = group && group !== 'cardio' ? musclesOfParent(group) : [];
   // V12.0.1 : muscle touché sur le schéma (ses faisceaux en principal ou secondaire).
   const [muscle, setMuscle] = useState<MapMuscle | null>(null);
   const [showMap, setShowMap] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const results = useMemo(() => {
-    const pool = muscle ? exercisesForMuscles(exercises, mapMuscleInfo(muscle).muscles) : exercises;
+    let pool: readonly Exercise[] = muscle ? exercisesForMuscles(exercises, mapMuscleInfo(muscle).muscles) : exercises;
+    if (head) pool = exercisesForMuscles(pool, [head]);
     return searchExercises(pool, query, group);
-  }, [exercises, query, group, muscle]);
+  }, [exercises, query, group, muscle, head]);
 
   // V12.1 : historique réel (une lecture du Carnet, recalculée à chaque changement de la base).
   const references = useLiveQuery(getExerciseReferences, []);
@@ -46,9 +54,9 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue, initialGro
   // au plus ancien), puis « Autres exercices » par ordre alphabétique ; une seule liste
   // alphabétique si aucun n'a encore été fait. Avec une recherche : tri par pertinence.
   const sections = useMemo(() => {
-    if ((group === null && muscle === null) || trimmed !== '') return null;
+    if ((group === null && muscle === null && head === null) || trimmed !== '') return null;
     return splitByHistory(results, lastAt);
-  }, [results, lastAt, group, muscle, trimmed]);
+  }, [results, lastAt, group, muscle, head, trimmed]);
   const now = Date.now();
 
   const row = (e: Exercise) => {
@@ -135,6 +143,15 @@ export function ExercisePicker({ exercises, onPick, onClose, fatigue, initialGro
             </button>
           ))}
         </div>
+        {heads.length > 1 && (
+          <div className="chips chips--heads" role="group" aria-label="Filtrer par faisceau">
+            {heads.map((m) => (
+              <button key={m} type="button" className="chip chip--secondary" aria-pressed={head === m} aria-label={MUSCLE_LABELS[m]} onClick={() => setHead(head === m ? null : m)}>
+                {MUSCLE_SHORT_LABELS[m]}
+              </button>
+            ))}
+          </div>
+        )}
         <p className="section-note picker-count num" aria-live="polite">
           {results.length} exercice{results.length > 1 ? 's' : ''}
         </p>
