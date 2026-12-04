@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Disc3, Minus, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SetPatch, TrackingMode, WorkoutSet } from '../types/workout';
 import { formatChrono, formatKg, formatSetSummary } from '../utils/metrics';
-import { formatCardioDetails, formatCardioSummary as cardioSummary, type CardioProfile } from '../utils/cardio';
+import { cardioDistance, formatCardioDetails, formatCardioSummary as cardioSummary, formatKm, type CardioProfile } from '../utils/cardio';
 import { NumberField } from './SetDraftEditor';
 import { RECORD_LABELS, type RecordKind } from '../utils/progression';
 import { stopRestTimer } from './RestTimer';
@@ -226,6 +226,7 @@ export function SetLoggerRow({
   const summary = cardio ? cardioSummary(set) : formatSetSummary(set, mode);
   const details = cardio ? formatCardioDetails(set, cardio) : '';
   const setCardio = (patch: Partial<NonNullable<WorkoutSet['cardio']>>) => onChange({ cardio: { ...set.cardio, ...patch } });
+  const estimated = cardio ? cardioDistance(set) : null;
   // Échauffement (V11.3, libellé « Échauff. » en V11.4) : repos lancé, mais hors records et fatigue.
   const toggleWarmup = () => onChange({ isWarmup: !set.isWarmup });
   const warmupLabel = set.isWarmup ? `Série ${index + 1} : échauffement (toucher pour en faire une série de travail)` : `Marquer la série ${index + 1} comme échauffement`;
@@ -284,7 +285,7 @@ export function SetLoggerRow({
     <div className={`set-row set-row--open${set.isWarmup ? ' set-row--warmup' : ''}`}>
       <div className="set-row-head">
         <span className={`set-index num${set.isWarmup ? ' set-index--warmup-text' : ''}`}>{index + 1}</span>
-        <span className="set-prev num">Séance passée : {previous ? (cardio ? cardioSummary(previous) : formatSetSummary(previous, mode)) : '—'}</span>
+        <span className="set-prev num">Séance passée : {previous ? (cardio ? [cardioSummary(previous), formatCardioDetails(previous, cardio)].filter(Boolean).join(' · ') : formatSetSummary(previous, mode)) : '—'}</span>
         <button type="button" className={`warmup-toggle${set.isWarmup ? ' warmup-toggle--on' : ''}`} aria-pressed={Boolean(set.isWarmup)} onClick={toggleWarmup} aria-label={warmupLabel}>
           Échauff.
         </button>
@@ -428,10 +429,17 @@ export function SetLoggerRow({
               onChange={(min) => onChange({ durationSec: Math.round(min * 60) })}
             />
           )}
+          {/* V13.0.1 : champs selon la machine (tapis, escalier, machine à distance, cardio libre). */}
+          {cardio?.speed && (
+            <Stepper label="Vitesse" unit="km/h" value={set.cardio?.speedKmh ?? 0} step={0.1} decimals={1} max={40} onChange={(speedKmh) => setCardio({ speedKmh })} />
+          )}
+          {cardio?.incline && (
+            <Stepper label="Inclinaison" unit="% d'inclinaison" value={set.cardio?.inclinePct ?? 0} step={0.5} decimals={1} max={40} onChange={(inclinePct) => setCardio({ inclinePct })} />
+          )}
           {cardio?.distance && (
             <Stepper
               label="Distance"
-              unit="km"
+              unit={cardio.speed ? 'km (facultatif)' : 'km'}
               value={Math.round((set.distanceMeters ?? 0) / 10) / 100}
               step={0.1}
               decimals={2}
@@ -439,14 +447,24 @@ export function SetLoggerRow({
               onChange={(km) => onChange({ distanceMeters: km > 0 ? Math.round(km * 1000) : null })}
             />
           )}
-          {cardio?.incline && (
-            <Stepper label="Inclinaison" unit="% d'inclinaison" value={set.cardio?.inclinePct ?? 0} step={0.5} decimals={1} max={40} onChange={(inclinePct) => setCardio({ inclinePct })} />
+          {cardio?.speed && !set.distanceMeters && estimated && (
+            <p className="cardio-live num">Distance estimée : {formatKm(estimated.meters)} (vitesse × durée)</p>
           )}
           {cardio?.level && (
-            <Stepper label="Niveau" unit="niveau" value={set.cardio?.level ?? 0} step={1} decimals={0} max={50} onChange={(level) => setCardio({ level })} />
+            <Stepper
+              label={cardio.kind === 'stairs' ? 'Niveau / palier' : 'Résistance / niveau'}
+              unit={cardio.kind === 'stairs' ? 'niveau / palier' : 'résistance / niveau'}
+              value={set.cardio?.level ?? 0}
+              step={1}
+              decimals={0}
+              max={50}
+              onChange={(level) => setCardio({ level })}
+            />
           )}
           {cardio && (
             <div className="cardio-measures">
+              {cardio.floors && <NumberField label="étages / marches" value={set.cardio?.floors ?? null} allowEmpty onChange={(v) => setCardio({ floors: v ?? 0 })} />}
+              {cardio.rounds && <NumberField label="tours / réps" value={set.cardio?.rounds ?? null} allowEmpty onChange={(v) => setCardio({ rounds: v ?? 0 })} />}
               <NumberField label="kcal" value={set.cardio?.calories ?? null} allowEmpty onChange={(v) => setCardio({ calories: v ?? 0 })} />
               <NumberField label="bpm moyen" value={set.cardio?.avgHeartRate ?? null} allowEmpty onChange={(v) => setCardio({ avgHeartRate: v ?? 0 })} />
             </div>

@@ -35,9 +35,10 @@ import { ProgressChart } from '../components/ProgressChart';
 import { Stepper, useTwoStepConfirm } from '../components/SetLoggerRow';
 import { Disclosure } from '../components/Disclosure';
 import { CardioSection } from '../components/CardioSection';
+import { PALETTE } from '../theme';
 
 /** Acier pour les courbes (V5 : remplace l'ancien bleu système), vert réservé à l'objectif. */
-const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
+const COLORS = { steel: PALETTE.steel, green: PALETTE.green, grey: PALETTE.grey } as const;
 
 const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const shortDateUtc = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });

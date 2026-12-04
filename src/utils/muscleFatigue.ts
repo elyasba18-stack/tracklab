@@ -1,14 +1,13 @@
-import { MUSCLE_ROLE_WEIGHTS, roleWeights, rolesOf, type MuscleRole, type MuscleRoles } from './muscleRoles';
+import { roleWeights, rolesOf, type MuscleRole, type MuscleRoles } from './muscleRoles';
 import {
   MUSCLE_GROUPS,
-  musclesOfParent,
   type Exercise,
   type MuscleGroup,
-  type MuscleParent,
   type TrackingMode,
   type WorkoutSet,
 } from '../types/workout';
 import { setVolume, type LoadInput } from './metrics';
+import { hexToRgb, PALETTE } from '../theme';
 
 /**
  * Moteur de sollicitation / fatigue musculaire. Fonctions pures : l'horloge (`now`)
@@ -28,10 +27,6 @@ import { setVolume, type LoadInput } from './metrics';
 
 export const FATIGUE_WINDOW_HOURS = 7 * 24;
 export const RECOVERY_HOURS = 72;
-export const PRIMARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.primary;
-export const SECONDARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.secondary;
-/** Stabilisateurs / préhension (V9.1) : 22 %. */
-export const TERTIARY_WEIGHT = MUSCLE_ROLE_WEIGHTS.tertiary;
 
 export { DEFAULT_BODYWEIGHT_KG } from './metrics';
 /** Équivalence d'une seconde d'effort chronométré (gainage, cardio), en kg. Fatigue uniquement : jamais compté dans le tonnage. */
@@ -119,32 +114,6 @@ export function effectiveSetLoad(
   if (!set.completed) return 0;
   if (mode === 'timed') return Math.max(0, set.durationSec) * DURATION_KG_PER_SECOND;
   return setVolume(set, mode, bodyweightKg);
-}
-
-/**
- * Exercices sollicitant un muscle : ceux où il est principal d'abord, puis par nom.
- */
-export function exercisesForMuscle<T extends Pick<Exercise, 'muscles' | 'name'>>(
-  exercises: readonly T[],
-  muscle: MuscleGroup,
-): T[] {
-  return exercises
-    .filter((e) => e.muscles.includes(muscle))
-    .sort(
-      (a, b) =>
-        Number(b.muscles[0] === muscle) - Number(a.muscles[0] === muscle) || a.name.localeCompare(b.name, 'fr'),
-    );
-}
-
-/**
- * Exercices d'un groupe parent (V12) : ceux qui en sollicitent un faisceau en principal
- * d'abord, puis en secondaire ; par nom à rôle égal.
- */
-export function exercisesForParent<T extends Pick<Exercise, 'muscles' | 'name'> & { muscleRoles?: MuscleRoles }>(
-  exercises: readonly T[],
-  parent: MuscleParent,
-): T[] {
-  return exercisesForMuscles(exercises, musclesOfParent(parent));
 }
 
 /**
@@ -260,7 +229,7 @@ export function computeMuscleFatigue(
 
 type Rgb = readonly [number, number, number];
 
-const NEUTRAL: Rgb = [0x2c, 0x2c, 0x2e];
+const NEUTRAL: Rgb = hexToRgb(PALETTE.neutral);
 
 /**
  * Une teinte par état : gris neutre → acier → ambre → rouge. À l'intérieur d'un
@@ -270,9 +239,9 @@ const NEUTRAL: Rgb = [0x2c, 0x2c, 0x2e];
  */
 const COLOR_BANDS: ReadonlyArray<{ max: number; color: Rgb; startMix: number }> = [
   { max: FATIGUE_THRESHOLDS.fresh, color: NEUTRAL, startMix: 1 },
-  { max: FATIGUE_THRESHOLDS.recovering, color: [0x8e, 0x9b, 0xae], startMix: 0.35 },
-  { max: FATIGUE_THRESHOLDS.worked, color: [0xff, 0x95, 0x00], startMix: 0.55 },
-  { max: 100, color: [0xff, 0x3b, 0x30], startMix: 0.75 },
+  { max: FATIGUE_THRESHOLDS.recovering, color: hexToRgb(PALETTE.steel), startMix: 0.35 },
+  { max: FATIGUE_THRESHOLDS.worked, color: hexToRgb(PALETTE.orange), startMix: 0.55 },
+  { max: 100, color: hexToRgb(PALETTE.red), startMix: 0.75 },
 ];
 
 const toHex = (n: number): string => Math.round(n).toString(16).padStart(2, '0');
@@ -289,7 +258,7 @@ export function fatigueColor(percent: number): string {
     }
     min = band.max;
   }
-  return '#ff3b30';
+  return PALETTE.red;
 }
 
 /** Couleur représentative d'un état (légende). */

@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { tileSource, useCartoKey } from '../mapConfig';
 import { readLastPosition } from '../lastPosition';
+import { PALETTE } from '../theme';
 
 /**
  * Carte sombre (V8) : Leaflet, fondu dans le noir OLED. Tuiles CARTO Dark Matter si
@@ -114,15 +115,15 @@ export function DarkMap({ path, segments = null, showVertices = false, position 
         }).addTo(group);
       }
     } else if (latlngs.length > 1) {
-      L.polyline(latlngs, { color: '#E5E5EA', weight: 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(group);
+      L.polyline(latlngs, { color: PALETTE.accent, weight: 4, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }).addTo(group);
     }
     if (showVertices) {
       latlngs.forEach((ll, i) =>
         L.circleMarker(ll, {
           radius: i === 0 ? 7 : 5,
-          color: i === 0 ? '#34C759' : '#E5E5EA',
+          color: i === 0 ? PALETTE.green : PALETTE.accent,
           weight: 2,
-          fillColor: '#000000',
+          fillColor: PALETTE.black,
           fillOpacity: 1,
         }).addTo(group),
       );
@@ -131,10 +132,10 @@ export function DarkMap({ path, segments = null, showVertices = false, position 
       if (accuracy && accuracy > 0) {
         L.circle(L.latLng(position[0], position[1]), {
           radius: accuracy,
-          color: '#8E9BAE',
+          color: PALETTE.steel,
           weight: 1,
           opacity: 0.45,
-          fillColor: '#8E9BAE',
+          fillColor: PALETTE.steel,
           fillOpacity: 0.12,
           interactive: false,
         }).addTo(group);

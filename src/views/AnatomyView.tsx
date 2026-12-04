@@ -5,10 +5,11 @@ import { addSet, getEffectiveSets, getExerciseReferences, getExercises, getLastP
 import { mapMuscleInfo, MUSCLE_HEAD_LABELS, MUSCLE_HINTS, MUSCLE_LABELS, MUSCLE_PARENTS, parentOf, type AppSettings, type Exercise, type MapMuscle, type MuscleGroup, type MuscleParent } from '../types/workout';
 import { FATIGUE_STATUS_LABELS, fatigueColor, type MuscleFatigueMap } from '../utils/muscleFatigue';
 import { MUSCLE_ROLE_LABELS, musclesWithRole, orderedMuscles, rolesOf, type MuscleRole } from '../utils/muscleRoles';
-import { defaultSetValues, formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
+import { formatChrono, formatDistance, formatDuration, formatKg, formatSetSummary } from '../utils/metrics';
 import { Disclosure } from '../components/Disclosure';
 import { BiometricsCard } from '../components/BiometricsCard';
 import { openExerciseProgress } from '../utils/navigation';
+import { initialSetValues } from '../utils/cardio';
 import { LineChart } from 'lucide-react';
 import { BALANCE_WINDOW_DAYS, detectImbalances } from '../utils/balance';
 import { mapMuscleOf, muscleDisplayLabel } from '../types/workout';
@@ -120,7 +121,7 @@ function MuscleGroupPanel({
     // Séance en cours, sinon nouvelle séance ; série reprise de la dernière fois (à valider).
     const workout = await startWorkout();
     const last = await getLastPerformance(exercise.id, workout.id);
-    await addSet(workout.id, exercise.id, last[0] ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
+    await addSet(workout.id, exercise.id, last[0] ?? initialSetValues(exercise));
     setAdded(exercise.id);
   }
 

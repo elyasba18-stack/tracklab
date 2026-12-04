@@ -29,6 +29,8 @@
   --orange-tint: rgba(255, 149, 0, 0.16);
   --red-tint: rgba(255, 59, 48, 0.16);
   --green-tint: rgba(52, 199, 89, 0.14);
+  --chart-grey: #636366; /* mesures brutes des courbes */
+  --fill-neutral: #2c2c2e; /* muscle non sollicité (silhouette) */
 
   /* Typographie */
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
@@ -420,12 +422,6 @@ button.list-row:active {
   gap: 12px;
 }
 
-.session-clock {
-  font-size: 64px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.035em;
-}
 
 .stats {
   display: flex;
@@ -926,29 +922,9 @@ button.list-row:active {
   padding-top: 4px;
 }
 
-.muscle-card-metric {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 4px var(--gutter) 0;
-}
 
-.muscle-card-percent {
-  font-size: 44px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
 
-.muscle-card-last {
-  padding: 8px var(--gutter) 16px;
-  font-size: 14px;
-  color: var(--text-2);
-}
 
-.muscle-card-subtitle {
-  padding: 0 var(--gutter) 8px;
-}
 
 .icon-btn--active {
   background: var(--steel-tint);
@@ -3490,9 +3466,6 @@ button.list-row:active {
 }
 
 /* ───────────── V10.1 : Anatomie, charges de référence ───────────── */
-.ref-group {
-  padding: 0 0 4px;
-}
 
 .ref-group-title {
   padding: 10px var(--gutter) 4px;
@@ -3516,7 +3489,6 @@ button.list-row:active {
   color: var(--green);
 }
 
-.anatomy-search,
 .search-field {
   display: flex;
   align-items: center;

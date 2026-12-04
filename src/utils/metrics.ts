@@ -57,18 +57,6 @@ export function totalVolume(sets: readonly VolumeSet[], ctx?: VolumeContext): nu
   return round2(sets.reduce((sum, s) => sum + volumeIn(s, ctx), 0));
 }
 
-/** Volume total par exercice (tonnage interne) : `exerciseId → kg`. */
-export function tonnageByExercise(
-  sets: readonly (LoadInput & Pick<WorkoutSet, 'exerciseId'>)[],
-  ctx?: VolumeContext,
-): Map<string, number> {
-  const result = new Map<string, number>();
-  for (const s of sets) {
-    result.set(s.exerciseId, round2((result.get(s.exerciseId) ?? 0) + volumeIn(s, ctx)));
-  }
-  return result;
-}
-
 export function completedSetCount(sets: readonly Pick<WorkoutSet, 'completed'>[]): number {
   return sets.reduce((n, s) => n + (s.completed ? 1 : 0), 0);
 }

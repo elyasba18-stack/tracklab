@@ -24,9 +24,10 @@ import {
 import { ProgressChart } from './ProgressChart';
 import { Stepper } from './SetLoggerRow';
 import { Disclosure } from './Disclosure';
+import { PALETTE } from '../theme';
 
 /** Acier pour les courbes, vert réservé à l'objectif (mêmes teintes que Progression). */
-const COLORS = { steel: '#8E9BAE', green: '#34C759', grey: '#636366' } as const;
+const COLORS = { steel: PALETTE.steel, green: PALETTE.green, grey: PALETTE.grey } as const;
 const shortDateUtc = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const formatDay = (day: number) => shortDateUtc.format(day * 86_400_000);
 

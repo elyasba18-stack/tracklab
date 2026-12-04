@@ -76,7 +76,7 @@ describe('séries d’échauffement « W » (v11.3)', () => {
     await updateSet(s.id, { completed: true });
     expect((await db.sets.get(s.id))).toMatchObject({ isWarmup: true, completed: true });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     const json = JSON.parse(JSON.stringify(exported));
     await db.sets.clear();
     await importAll(parseExportPayload(json));

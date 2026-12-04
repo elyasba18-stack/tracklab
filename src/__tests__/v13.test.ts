@@ -90,7 +90,7 @@ describe('supersets de séance (v13)', () => {
     await setWorkoutSupersets(w.id, ['seed-pec-deck']);
     await saveSettings({ ...(await getSettings()), restCompoundSec: 180 });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     const json = JSON.parse(JSON.stringify(exported));
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(json);

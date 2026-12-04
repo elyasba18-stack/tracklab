@@ -1,9 +1,37 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { PALETTE } from './src/theme';
 
-const OLED_BLACK = '#000000';
+const OLED_BLACK = PALETTE.black;
+
+/**
+ * Politique de sécurité du contenu (audit V13.0.1), ajoutée au build seulement (le serveur de
+ * développement injecte un script en ligne pour le rechargement à chaud). Seuls hôtes externes :
+ * tuiles de carte (`src/mapConfig.ts`) et API Gemini (`src/copilot/gemini-parser.ts`), vérifiés
+ * par les tests. Un script injecté ne pourrait ni charger de code ni envoyer la clé ailleurs.
+ */
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org https://basemaps.cartocdn.com https://*.basemaps.cartocdn.com",
+  "connect-src 'self' https://generativelanguage.googleapis.com",
+  "worker-src 'self' blob:",
+  "font-src 'self' data:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
+const cspPlugin: Plugin = {
+  name: 'tracklab-csp',
+  apply: 'build',
+  transformIndexHtml: (html) => html.replace('<head>', `<head>
+    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}" />`),
+};
 
 export default defineConfig({
   // Chemins relatifs : le build se déploie tel quel à la racine d'un domaine (Vercel,
@@ -11,6 +39,7 @@ export default defineConfig({
   base: './',
   plugins: [
     react(),
+    cspPlugin,
     VitePWA({
       strategies: 'generateSW',
       registerType: 'prompt',
@@ -73,5 +102,7 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['fake-indexeddb/auto'],
     include: ['src/__tests__/**/*.test.ts'],
+    // Audit V13.0.1 : `index.css?raw` lisible par les tests (jetons de couleur).
+    css: { include: [/index\.css/] },
   },
 });

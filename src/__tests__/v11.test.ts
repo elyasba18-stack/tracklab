@@ -13,7 +13,7 @@ import {
   toDayKey,
 } from '../db/database';
 import { exportBodyMetricsCsv, exportReportPdf, exportWorkoutsCsv } from '../db/exports';
-import { BMI_CATEGORY_LABELS, bmiCategory, bmiGaugePosition, computeBmi, formatBmi, weightForBmi } from '../utils/bmi';
+import { BMI_CATEGORY_LABELS, bmiCategory, bmiGaugePosition, computeBmi, formatBmi } from '../utils/bmi';
 import { computeChecksum } from '../utils/export';
 import { readPdfTextItems, type PdfJsLike } from '../utils/pdfText';
 import { analyzeCsvText, analyzePdfItems, formatImportTotals } from '../utils/universalImporter';
@@ -34,7 +34,6 @@ describe('IMC (v11) : calcul et seuils OMS', () => {
     expect(computeBmi(null, 178)).toBeNull();
     expect(computeBmi(0, 178)).toBeNull();
     expect(formatBmi(24.6)).toBe('24,6');
-    expect(weightForBmi(25, 180)).toBe(81);
   });
 
   it('catégories OMS aux bornes exactes', () => {
@@ -69,7 +68,7 @@ describe('taille (heightCm) dans les réglages, la sauvegarde JSON et le bilan P
   it('sauvegarde JSON (format 13) : exportée, restaurée ; un format 12 sans taille reste importable', async () => {
     await saveSettings({ ...(await getSettings()), heightCm: 178 });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     expect(exported.settings.heightCm).toBe(178);
     const json = JSON.parse(JSON.stringify(exported)) as Record<string, unknown>;
     await db.settings.clear();

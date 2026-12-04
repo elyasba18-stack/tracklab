@@ -91,9 +91,22 @@ const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${comma(Math.abs
 /** Charge telle que le parseur universel la relit : « 80 kg », « +10 kg » (lest), « Poids du corps ». */
 function loadCell(set: WorkoutSet, exercise: Exercise | undefined): string {
   const mode = exercise?.trackingMode ?? 'weighted';
-  if (mode === 'timed') return '';
+  // V13.0.1 : cardio → réglages de la machine (« 5,5 km/h · 12 % », « Niv. 8 », « 42 étages »).
+  if (mode === 'timed') return isCardioExercise(exercise) ? cardioCell(set) : '';
   if (mode === 'bodyweight') return set.addedWeightKg > 0 ? `+${formatKg(set.addedWeightKg)} kg` : 'Poids du corps';
   return `${formatKg(set.weightKg)} kg`;
+}
+
+function cardioCell(set: WorkoutSet): string {
+  const c = set.cardio;
+  if (!c) return '';
+  const parts: string[] = [];
+  if (c.speedKmh) parts.push(`${formatKg(c.speedKmh)} km/h`);
+  if (c.inclinePct) parts.push(`${formatKg(c.inclinePct)} %`);
+  if (c.level) parts.push(`Niv. ${c.level}`);
+  if (c.floors) parts.push(`${c.floors} ét.`);
+  if (c.rounds) parts.push(`${c.rounds} tours`);
+  return parts.join(' · ');
 }
 
 const durationCell = (sec: number) => (sec <= 0 ? '' : Number.isInteger(sec) && sec >= 60 ? formatDuration(sec) : `${comma(sec)} s`);

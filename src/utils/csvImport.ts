@@ -138,6 +138,9 @@ export interface CsvSetRow {
 
 /** Colonnes de cardio (V12.2) reconnues par leur en-tête (export CSV de TrackLab ou autre appli). */
 export const CARDIO_HEADERS: Readonly<Record<keyof CardioMetrics, RegExp>> = {
+  speedKmh: /^(vitesse|speed|vitesse km h|vitesse moyenne)$/,
+  floors: /^(etages|etages marches|marches|floors|steps)$/,
+  rounds: /^(tours|tours reps|rounds)$/,
   inclinePct: /^(inclinaison|incline|pente)$/,
   level: /^(niveau|level|resistance)$/,
   calories: /^(calories|kcal|calories kcal)$/,
@@ -245,30 +248,6 @@ export function parseBodyweightCsv(text: string): { metrics: CsvBodyMetric[]; sk
     metrics.push({ date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, weightKg, note: iNote >= 0 ? (r[iNote] ?? '').trim() : '' });
   }
   return { metrics, skippedRows };
-}
-
-export interface ImportSummaryInput {
-  workouts: number;
-  sets: number;
-  metrics: number;
-  exercisesCreated: number;
-  duplicates: number;
-  unknownFiles: readonly string[];
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
-
-/** Résumé affiché après un import CSV : « 3 séances (24 séries), 12 pesées, 2 exercices importés ». */
-export function formatImportSummary(r: ImportSummaryInput): string {
-  const parts = [
-    `${plural(r.workouts, 'séance')}${r.sets ? ` (${plural(r.sets, 'série')})` : ''}`,
-    plural(r.metrics, 'pesée'),
-    plural(r.exercisesCreated, 'exercice'),
-  ];
-  let text = `Import CSV : ${parts.join(', ')} importés.`;
-  if (r.duplicates) text += ` ${plural(r.duplicates, 'élément déjà présent', 'éléments déjà présents')}, ignoré${r.duplicates > 1 ? 's' : ''}.`;
-  if (r.unknownFiles.length) text += ` Format non reconnu : ${r.unknownFiles.join(', ')}.`;
-  return text;
 }
 
 /** Cellule « échauffement » vraie : oui, x, 1, vrai, W, échauffement… (V11.5.1). */

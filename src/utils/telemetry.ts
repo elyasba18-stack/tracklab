@@ -5,6 +5,7 @@
  */
 
 import { haversineMeters, paceSecondsPerKm, type LatLng } from './geo';
+import { PALETTE } from '../theme';
 
 /** Point GPS validé pendant une course. */
 export interface TrackSample {
@@ -24,9 +25,9 @@ export type SpeedBand = 'fast' | 'medium' | 'slow';
 
 /** Couleurs des bandes, alignées sur les tokens de `index.css` (vert, ambre, rouge). */
 export const BAND_COLORS: Readonly<Record<SpeedBand, string>> = {
-  fast: '#34C759',
-  medium: '#FF9500',
-  slow: '#FF3B30',
+  fast: PALETTE.green,
+  medium: PALETTE.orange,
+  slow: PALETTE.red,
 };
 
 export const BAND_LABELS: Readonly<Record<SpeedBand, string>> = {

@@ -51,10 +51,6 @@ function notify(): void {
   window.dispatchEvent(new Event(EVENT));
 }
 
-export function getGeminiConfig(): GeminiConfig {
-  return read();
-}
-
 export function saveGeminiKey(apiKey: string): void {
   const value = apiKey.trim();
   if (value) localStorage.setItem(KEY_STORAGE, value);

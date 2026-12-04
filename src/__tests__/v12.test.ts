@@ -34,7 +34,7 @@ import {
 } from '../types/workout';
 import { computeChecksum, SETS_CSV_HEADER } from '../utils/export';
 import { normalizeRoles, orderedMuscles, rolesOf } from '../utils/muscleRoles';
-import { effectiveSetsByMuscle, exercisesForMuscles, exercisesForParent } from '../utils/muscleFatigue';
+import { effectiveSetsByMuscle, exercisesForMuscles } from '../utils/muscleFatigue';
 import { exercisesForHead } from '../views/AnatomyView';
 import { MAP_MUSCLE_SIDES, MUSCLE_SIDES } from '../components/MuscleMapSVG';
 import { parseSensations } from '../copilot/sensations';
@@ -199,8 +199,8 @@ describe('panneau des faisceaux (v12)', () => {
   });
 
   it('exercices d’un groupe : un faisceau du groupe en principal avant les secondaires', () => {
-    const list = exercisesForParent(SEED_EXERCISES, 'shoulders');
     const heads = musclesOfParent('shoulders');
+    const list = exercisesForMuscles(SEED_EXERCISES, heads);
     const isPrimary = (e: (typeof list)[number]) => heads.some((m) => rolesOf(e)[m] === 'primary');
     const first = list.findIndex((e) => !isPrimary(e));
     expect(first).toBeGreaterThan(5);

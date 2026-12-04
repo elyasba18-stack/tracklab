@@ -16,8 +16,9 @@ import { formatDuration, formatKg } from '../utils/metrics';
 import { formatRelativeDay } from '../utils/pickerHistory';
 import { Disclosure } from './Disclosure';
 import { ProgressChart } from './ProgressChart';
+import { PALETTE } from '../theme';
 
-const STEEL = '#8E9BAE';
+const STEEL = PALETTE.steel;
 const WEEK_MS = 7 * 86_400_000;
 const shortDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 

@@ -62,7 +62,7 @@ describe('machines de cardio (v12.2)', () => {
   });
 
   it('profil : inclinaison sur le tapis, niveau sur vélo / rameur, allure au km ou aux 500 m', () => {
-    expect(cardioProfile(ex('treadmill'))).toEqual({ distance: true, incline: true, level: false, pace: 'km' });
+    expect(cardioProfile(ex('treadmill'))).toMatchObject({ kind: 'treadmill', distance: true, incline: true, speed: true, level: false, pace: 'km' });
     expect(cardioProfile(ex('rower'))).toMatchObject({ level: true, pace: '500m', incline: false });
     expect(cardioProfile(ex('bike'))).toMatchObject({ level: true, pace: null });
     expect(cardioProfile(ex('stair-climber'))).toMatchObject({ distance: false, level: true });
@@ -75,9 +75,9 @@ describe('machines de cardio (v12.2)', () => {
     expect(formatSpeedOrPace(1800, 6000, cardioProfile(ex('treadmill')))).toBe('5:00 /km');
     expect(formatSpeedOrPace(480, 2000, cardioProfile(ex('rower')))).toBe('2:00 /500 m');
     const set = { durationSec: 1800, distanceMeters: 5230, cardio: { inclinePct: 6, calories: 320, avgHeartRate: 142 } };
-    expect(formatCardioSummary(set)).toBe('30:00 · 5,23 km');
+    expect(formatCardioSummary(set)).toBe('30 min · 5,23 km');
     expect(formatCardioDetails(set, cardioProfile(ex('treadmill')))).toBe('5:44 /km · Inclinaison 6 % · 320 kcal · 142 bpm');
-    expect(formatSetLine({ ...set, weightKg: 0, addedWeightKg: 0, reps: 0 }, ex('treadmill'))).toBe('30:00 · 5,23 km (5:44 /km · Inclinaison 6 % · 320 kcal · 142 bpm)');
+    expect(formatSetLine({ ...set, weightKg: 0, addedWeightKg: 0, reps: 0 }, ex('treadmill'))).toBe('30 min · 5,23 km (5:44 /km · Inclinaison 6 % · 320 kcal · 142 bpm)');
     expect(formatSetLine({ weightKg: 80, addedWeightKg: 0, reps: 8, durationSec: 0, distanceMeters: null }, ex('bench-press'))).toBe('80 kg × 8');
   });
 
@@ -183,7 +183,7 @@ describe('exports et imports avec le cardio (v12.2)', () => {
   it('sauvegarde JSON (format 17) : mesures de cardio et noms anglais restaurés', async () => {
     await seedCardio();
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     expect(exported.exercises.find((e) => e.id === 'seed-pec-deck')!.aliases).toContain('Pec fly');
     const json = JSON.parse(JSON.stringify(exported));
     await Promise.all(db.tables.map((t) => t.clear()));
@@ -196,8 +196,8 @@ describe('exports et imports avec le cardio (v12.2)', () => {
     await seedCardio();
     const csv = (await exportWorkoutsCsv()).content as string;
     const [header, , tread] = csv.replace('﻿', '').split('\r\n');
-    expect(header).toMatch(/;Inclinaison \(%\);Niveau;Calories \(kcal\);FC moyenne \(bpm\)$/);
-    expect(tread).toMatch(/;7,5;;260;138$/);
+    expect(header).toMatch(/;Vitesse \(km\/h\);Inclinaison \(%\);Niveau;Étages;Tours;Calories \(kcal\);FC moyenne \(bpm\)$/);
+    expect(tread).toMatch(/;;7,5;;;;260;138$/);
     expect(parseSetsCsv(csv).sessions[0]!.rows.map((r) => r.cardio ?? null)).toEqual(expected);
     const plan = analyzeCsvText(csv, 'x.csv', { knownExercises: SEED_EXERCISES.map((e) => e.name) }).plan;
     expect(plan.sessions[0]!.rows.map((r) => r.cardio ?? null)).toEqual(expected);
@@ -285,7 +285,7 @@ describe('noms anglais et synonymes (v12.2)', () => {
     const view = (await import('../views/WorkoutActiveView.tsx?raw')).default as string;
     for (const t of ['Ajouter du cardio', "initialGroup={pickerOpen === 'cardio' ? 'cardio' : null}", 'className="cardio-head"', "'Bloc de cardio'"]) expect(view).toContain(t);
     const row = (await import('../components/SetLoggerRow.tsx?raw')).default as string;
-    for (const t of ['label="Inclinaison"', 'label="Niveau"', 'label="kcal"', 'unit="km"', 'unit="min"']) expect(row).toContain(t);
+    for (const t of ['label="Inclinaison"', "label={cardio.kind === 'stairs' ? 'Niveau / palier' : 'Résistance / niveau'}", 'label="Vitesse"', 'label="kcal"', "'km (facultatif)' : 'km'", 'unit="min"']) expect(row).toContain(t);
     const picker = (await import('../components/ExercisePicker.tsx?raw')).default as string;
     expect(picker).toContain('picker-alias');
     const progression = (await import('../views/ProgressionView.tsx?raw')).default as string;

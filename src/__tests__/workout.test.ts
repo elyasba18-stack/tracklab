@@ -66,7 +66,6 @@ import { detectWorkoutRequest } from '../copilot/workoutRequest';
 import { planWorkout } from '../copilot/planner';
 import { extractJson, fetchGeminiModels, pickFlashModels } from '../copilot/gemini-parser';
 import { AUTO_MODEL, orderModels, resolveGeminiModels, saveModelCache } from '../geminiConfig';
-import { TERTIARY_WEIGHT } from '../utils/muscleFatigue';
 import { FAST_THINKING } from '../copilot/gemini-parser';
 import { addExchange, clearConversation, CONVERSATION_IDLE_MS, exchangeCount, getConversation, MAX_MESSAGES } from '../copilot/conversation';
 import { buildCompactContext } from '../copilot/context';
@@ -75,14 +74,14 @@ import { DEFAULT_SETTINGS, getExerciseReferences } from '../db/database';
 import { decideAfterSet } from '../utils/restFlow';
 import { discardStaleEmptyWorkout, recoverActiveWorkout } from '../db/database';
 import { importCsvBodyMetrics, importCsvSessions, saveExercisePref, saveRoute } from '../db/database';
-import { detectCsvKind, formatImportSummary, parseBodyweightCsv, parseCsv, parseCsvNumber, parseSetsCsv } from '../utils/csvImport';
+import { detectCsvKind, parseBodyweightCsv, parseCsv, parseCsvNumber, parseSetsCsv } from '../utils/csvImport';
 import { lastLoadText, recordText } from '../views/AnatomyView';
 import { copilotReadonlyAdapter } from '../copilot/readonly-adapter';
 import { MUSCLE_GROUPS, type Exercise, type WorkoutSet } from '../types/workout';
 import {
   computeMuscleFatigue,
   effectiveSetLoad,
-  exercisesForMuscle,
+  exercisesForMuscles,
   fatigueColor,
   fatigueStatus,
   MUSCLE_CAPACITY_KG,
@@ -137,7 +136,6 @@ import {
   formatSetSummary,
   groupSetsByExercise,
   setVolume,
-  tonnageByExercise,
   totalVolume,
 } from '../utils/metrics';
 
@@ -191,17 +189,6 @@ describe('metrics', () => {
     ];
     expect(totalVolume(sets)).toBe(0.9);
     expect(completedSetCount(sets)).toBe(2);
-  });
-
-  it('calcule le tonnage par exercice', () => {
-    const tonnage = tonnageByExercise([
-      makeSet({ exerciseId: 'squat', weightKg: 100, reps: 5 }),
-      makeSet({ exerciseId: 'squat', weightKg: 100, reps: 5 }),
-      makeSet({ exerciseId: 'bench', weightKg: 80, reps: 8 }),
-      makeSet({ exerciseId: 'bench', weightKg: 80, reps: 8, completed: false }),
-    ]);
-    expect(tonnage.get('squat')).toBe(1000);
-    expect(tonnage.get('bench')).toBe(640);
   });
 
   it('regroupe les séries par exercice dans l’ordre de la séance', () => {
@@ -492,7 +479,7 @@ describe('migration Dexie v1 → dernière version', () => {
       workouts: [],
       sets: [],
     });
-    expect(payload.schemaVersion).toBe(18);
+    expect(payload.schemaVersion).toBe(19);
     expect(payload.exercises[0]?.muscles).toEqual(['traps_mid_rhomboids', 'lats', 'biceps']);
     expect(() =>
       parseExportPayload({
@@ -636,7 +623,7 @@ describe('fatigue musculaire', () => {
   });
 
   it('associe les exercices à un muscle, principaux d’abord', () => {
-    const lats = exercisesForMuscle(SEED_EXERCISES, 'lats');
+    const lats = exercisesForMuscles(SEED_EXERCISES, ['lats']);
     expect(lats.length).toBeGreaterThan(2);
     expect(lats[0]?.muscles[0]).toBe('lats');
     expect(lats.map((e) => e.id)).toContain('seed-barbell-row'); // secondaire
@@ -915,7 +902,6 @@ describe('calculs hybrides', () => {
     expect(setVolume(sets[1]!, 'bodyweight', 80)).toBe(720);
     expect(setVolume(sets[2]!, 'timed', 80)).toBe(0);
     expect(totalVolume(sets, ctx)).toBe(1320);
-    expect(tonnageByExercise(sets, ctx).get('rope')).toBe(0);
     expect(totalVolume(sets)).toBe(600); // sans contexte : charge externe uniquement
   });
 
@@ -1429,7 +1415,7 @@ describe('export CSV', () => {
     expect(new TextEncoder().encode(csv).slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
   });
 
-  it('liste chaque série validée avec les 19 colonnes attendues (V11.5.1 : + Échauffement ; V12.2 : + cardio)', () => {
+  it('liste chaque série validée avec les 22 colonnes attendues (V11.5.1 : + Échauffement ; V12.2, V13.0.1 : + cardio)', () => {
     const exercises = ['bench-press', 'pull-up', 'sprint'].map((id) => SEED_EXERCISES.find((e) => e.id === `seed-${id}`)!);
     const workouts = [
       { id: 'w2', startedAt: at(21, 18, 0), endedAt: at(21, 19, 0), templateId: null, title: null, sessionRpe: null },
@@ -1444,17 +1430,17 @@ describe('export CSV', () => {
     ];
     const lines = linesOf(buildSetsCsv({ exercises, workouts, sets, templates: SEED_TEMPLATES, bodyweightKg: 75 }));
 
-    expect(SETS_CSV_HEADER).toHaveLength(19);
+    expect(SETS_CSV_HEADER).toHaveLength(22);
     expect(lines[0]).toBe(SETS_CSV_HEADER.join(';'));
     expect(lines).toHaveLength(1 + 4); // série non validée exclue
-    expect(lines.slice(1).every((l) => l.split(';').length === 19)).toBe(true);
+    expect(lines.slice(1).every((l) => l.split(';').length === 22)).toBe(true);
     // Charge : 1RM Epley 80 × (1 + 10/30) = 106,67 ; tonnage 800
-    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;1;80;;10;;;8;106,67;800;;;;;');
-    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;2;82,5;;8;;;;104,5;660;;;;;');
+    expect(lines[1]).toBe('2026-11-20 18:05;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;1;80;;10;;;8;106,67;800;;;;;;;;');
+    expect(lines[2]).toBe('2026-11-20 18:09;Haut du corps · Poussée;Développé couché (barre);Poids libres;Pectoraux · faisceau sternal;2;82,5;;8;;;;104,5;660;;;;;;;;');
     // Poids du corps : poids relevé (80) + lest (10) = 90 kg → 1RM 114, tonnage 720
-    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Grand dorsal;1;;10;8;;;;114;720;;;;;');
+    expect(lines[3]).toBe('2026-11-21 18:10;Séance libre;Tractions;Poids du corps;Grand dorsal;1;;10;8;;;;114;720;;;;;;;;');
     // Chrono : durée et distance, pas de 1RM, tonnage 0
-    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;;;;;');
+    expect(lines[4]).toBe('2026-11-21 18:20;Séance libre;Sprint;Cardio;Quadriceps;1;;;;13,84;100;;;0;;;;;;;;');
   });
 
   it('exporte la biométrie avec la moyenne glissante sur 7 jours', () => {
@@ -1490,7 +1476,7 @@ describe('sauvegarde JSON v6 vérifiée', () => {
     await syncSeedExercises();
     await logWorkout('seed-bench-press', 80, 8);
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     expect(isChecksumValid({ ...exported })).toBe(true);
     const file = JSON.parse(JSON.stringify(exported, null, 2)); // aller-retour comme un vrai fichier
     expect(() => parseExportPayload(file)).not.toThrow();
@@ -1908,7 +1894,7 @@ describe('modèles personnels & carnet rétroactif', () => {
     const entries = [{ exerciseId: 'seed-dip', sets: [{ weightKg: 0, addedWeightKg: 0, reps: 10, durationSec: 0, distanceMeters: null, rpe: null }] }];
     const workout = await logPastWorkout({ startedAt: Date.now() - 86_400_000, title: 'Au parc', templateId: null, entries });
     const file = JSON.parse(JSON.stringify(await exportAll()));
-    expect(file.schemaVersion).toBe(18);
+    expect(file.schemaVersion).toBe(19);
     expect(parseExportPayload(file).workouts.find((w) => w.id === workout.id)?.title).toBe('Au parc');
 
     const v6 = { ...file, schemaVersion: 6, workouts: file.workouts.map(({ title: _t, ...w }: Record<string, unknown>) => w) };
@@ -2041,7 +2027,7 @@ describe('muscles sollicités (v8.4)', () => {
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'lats', 'forearms']);
     await setWorkoutExerciseMuscles(workout.id, 'seed-barbell-row', ['traps_mid_rhomboids', 'forearms'], { remember: false });
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2205,7 +2191,7 @@ describe('copilote sensations & bilans (v9)', () => {
     await updatePastWorkout(workout.id, (await getWorkoutDraft(workout.id))!);
     expect((await db.workouts.get(workout.id))?.sessionNote).toBe('Épaule droite sensible.');
     const exported = await exportAll();
-    expect(exported.schemaVersion).toBe(18);
+    expect(exported.schemaVersion).toBe(19);
     const json = JSON.stringify(exported);
     await Promise.all(db.tables.map((t) => t.clear()));
     await importAll(parseExportPayload(JSON.parse(json)));
@@ -2248,7 +2234,6 @@ describe('hiérarchie musculaire à 3 niveaux (v9.1)', () => {
 
   it('pondère principal 100 %, secondaire 50 %, stabilisateur 22 %', () => {
     expect(MUSCLE_ROLE_WEIGHTS).toEqual({ primary: 1, secondary: 0.5, tertiary: 0.22 });
-    expect(TERTIARY_WEIGHT).toBe(0.22);
     expect(rolesOf(seed('barbell-row'))).toEqual({ lats: 'primary', traps_mid_rhomboids: 'secondary', biceps: 'secondary', deltoid_posterior: 'secondary', forearms: 'tertiary' });
     expect(muscleWeights(seed('barbell-row')).get('forearms')).toBe(0.22);
     // Préhension en stabilisateur sur les tirages et les curls ; isolation directe : principal.
@@ -2937,10 +2922,7 @@ describe('import CSV (v10.1.2)', () => {
     expect(parseCsv("Date;Note\n2026-11-01;'=SOMME(A1)\n").rows[1]).toEqual(['2026-11-01', '=SOMME(A1)']);
   });
 
-  it('résume l’import et accepte .json, .csv et .pdf, plusieurs fichiers à la fois', async () => {
-    expect(formatImportSummary({ workouts: 3, sets: 24, metrics: 12, exercisesCreated: 2, duplicates: 1, unknownFiles: [] })).toBe(
-      'Import CSV : 3 séances (24 séries), 12 pesées, 2 exercices importés. 1 élément déjà présent, ignoré.',
-    );
+  it('accepte .json, .csv et .pdf, plusieurs fichiers à la fois', async () => {
     const view = (await import('../views/SettingsView.tsx?raw')).default as string;
     expect(view).toContain('accept=".json,.csv,.pdf,application/json,text/csv,application/pdf"');
     expect(view).toMatch(/\n\s+multiple\n/);

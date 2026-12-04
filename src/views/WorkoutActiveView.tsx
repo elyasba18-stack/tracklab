@@ -51,7 +51,7 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { MuscleButton, MuscleSheet } from '../components/MuscleSheet';
 import { TemplateEditor } from '../components/TemplateEditor';
 import { SetLoggerRow, useTwoStepConfirm } from '../components/SetLoggerRow';
-import { cardioProfile, cardioSettings, cardioTotals, formatCardioDetails, formatCardioSummary as cardioSummary, formatCardioTotals, isCardioExercise, type CardioProfile } from '../utils/cardio';
+import { initialSetValues, cardioProfile, cardioSettings, cardioTotals, formatCardioDetails, formatCardioSummary as cardioSummary, formatCardioTotals, isCardioExercise, type CardioProfile } from '../utils/cardio';
 import { beatsPrevious, bestSet, copyLastSessionPlan, formatBestSet, prefillFromLastSession, sameValues } from '../utils/sessionAids';
 import { isCompound } from '../utils/muscleRoles';
 import { startRestTimer, stopRestTimer } from '../components/RestTimer';
@@ -456,7 +456,8 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
   const workoutId = workout.id;
   const isMachine = (exerciseId: string): boolean => {
     const p = cardioOf.get(exerciseId);
-    return Boolean(p && (p.distance || p.level || p.incline));
+    // V13.0.1 : machines (tapis, escalier, vélo, rameur…) ; le cardio libre (corde, sprint) garde son repos.
+    return Boolean(p && p.kind !== 'free');
   };
   const strengthGroups = groups.filter((g) => !cardioOf.has(g.exerciseId));
   // V13 : supersets de la séance (sinon ceux du modèle), dans l'ordre des exercices à l'écran.
@@ -487,7 +488,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
     // V12.1 : première série pré-remplie avec la meilleure série de la dernière séance (celle
     // qu'affiche « Dernière : … » dans le sélecteur), échauffement exclu ; à ajuster puis valider.
     const prev = await getLastPerformance(exercise.id, workoutId);
-    await addSet(workoutId, exercise.id, prefillFromLastSession(prev, exercise.trackingMode) ?? defaultSetValues(exercise.trackingMode, exercise.tracksDistance));
+    await addSet(workoutId, exercise.id, prefillFromLastSession(prev, exercise.trackingMode) ?? initialSetValues(exercise));
   }
 
   async function handleAddSet(exercise: Exercise | undefined, exerciseId: string, groupSets: WorkoutSet[]) {
@@ -496,7 +497,7 @@ export function WorkoutActiveView({ settings }: { settings: AppSettings }) {
       workoutId,
       exerciseId,
       // Cardio : réglages de la machine repris, mesures (calories, fréquence cardiaque) à saisir.
-      source ? { ...source, cardio: cardioSettings(source.cardio) } : defaultSetValues(exercise?.trackingMode ?? 'weighted', exercise?.tracksDistance ?? false),
+      source ? { ...source, cardio: cardioSettings(source.cardio) } : exercise ? initialSetValues(exercise) : defaultSetValues('weighted'),
     );
   }
 

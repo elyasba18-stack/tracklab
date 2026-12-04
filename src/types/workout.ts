@@ -117,10 +117,16 @@ export interface WorkoutSet {
  * Vitesse et allure se déduisent de la durée et de la distance (jamais stockées).
  */
 export interface CardioMetrics {
+  /** Vitesse affichée par le tapis (km/h, V13.0.1) : sans distance saisie, distance estimée. */
+  speedKmh?: number;
   /** Inclinaison du tapis (%). */
   inclinePct?: number;
   /** Niveau de résistance (vélo, elliptique, stepper, rameur…). */
   level?: number;
+  /** Étages ou marches montés (escalier, V13.0.1). */
+  floors?: number;
+  /** Tours ou répétitions (corde à sauter, rounds, cardio libre, V13.0.1). */
+  rounds?: number;
   /** Calories affichées par la machine (kcal). */
   calories?: number;
   /** Fréquence cardiaque moyenne (battements par minute). */
@@ -269,9 +275,9 @@ export interface SettingsEntry {
   value: AppSettings;
 }
 
-export const EXPORT_SCHEMA_VERSION = 18 as const;
+export const EXPORT_SCHEMA_VERSION = 19 as const;
 /** Versions de format d'export encore acceptées à l'import. */
-export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
 
 export interface ExportPayload {
   app: 'TrackLab';

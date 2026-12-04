@@ -6,11 +6,11 @@ import { cleanTrack, type TrackSample } from '../utils/telemetry';
 import { isCompound, legacyRoles, normalizeRoles, orderedMuscles, rolesOf, sameRoles, type MuscleRoles } from '../utils/muscleRoles';
 import { pathDistance, type TrackPoint } from '../utils/geo';
 import { computeMuscleFatigue, EFFECTIVE_SETS_WINDOW_DAYS, effectiveSetsByMuscle, FATIGUE_WINDOW_HOURS, type MuscleFatigueMap } from '../utils/muscleFatigue';
-import { DEFAULT_BODYWEIGHT_KG, defaultSetValues, groupSetsByExercise } from '../utils/metrics';
+import { DEFAULT_BODYWEIGHT_KG, groupSetsByExercise } from '../utils/metrics';
 import { computeChecksum, isChecksumValid } from '../utils/export';
 import type { CsvBodyMetric, CsvSession, CsvSetRow } from '../utils/csvImport';
 import { computePersonalRecords, type PersonalRecord, type RecordKind } from '../utils/progression';
-import { cleanCardio, isCardioExercise, type CardioSetAt } from '../utils/cardio';
+import { cleanCardio, initialSetValues, isCardioExercise, type CardioSetAt } from '../utils/cardio';
 
 /**
  * Persistance locale (IndexedDB via Dexie). Aucune donnée ne quitte l'appareil.
@@ -1011,7 +1011,7 @@ export async function startWorkoutFromTemplate(templateId: string): Promise<Work
       const previous = await getLastPerformance(exercise.id);
       for (let i = 0; i < item.sets; i++) {
         const source = previous[i] ?? previous[previous.length - 1];
-        const base = source ? valuesOf(source) : defaultSetValues(exercise.trackingMode, exercise.tracksDistance);
+        const base = source ? valuesOf(source) : initialSetValues(exercise);
         await db.sets.add(
           buildSet(workout.id, exercise.id, order++, {
             ...base,

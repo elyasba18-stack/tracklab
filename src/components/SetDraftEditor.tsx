@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { Exercise, SetDraft } from '../types/workout';
+import { cardioProfile } from '../utils/cardio';
 
 /**
  * Édition rapide de séries « brouillon » (V7) : aperçu du copilote, séance consignée
  * a posteriori dans le Carnet. Champs adaptés à la modalité de l'exercice, ≥ 48 px.
  */
 
-type ExerciseInfo = Pick<Exercise, 'trackingMode' | 'tracksDistance'> & Partial<Pick<Exercise, 'category'>>;
+type ExerciseInfo = Pick<Exercise, 'trackingMode' | 'tracksDistance'> & Partial<Pick<Exercise, 'category' | 'id' | 'name'>>;
 
 export function NumberField({
   label,
@@ -68,6 +69,9 @@ export function SetDraftList({ exercise, sets, onChange, showRpe = false, allowA
   const mode = exercise?.trackingMode ?? 'weighted';
   // V12.2 : cardio saisi en minutes et en km (stocké en secondes et en mètres).
   const cardio = mode === 'timed' && exercise?.category === 'cardio';
+  // V13.0.1 : mêmes champs qu'en séance, selon la machine.
+  const profile = cardio && exercise ? cardioProfile({ id: exercise.id ?? '', name: exercise.name ?? '', tracksDistance: exercise.tracksDistance }) : null;
+  const setCardio = (i: number, patch: Partial<NonNullable<SetDraft['cardio']>>) => update(i, { cardio: { ...sets[i]!.cardio, ...patch } });
   const update = (i: number, patch: Partial<SetDraft>) => onChange(sets.map((s, k) => (k === i ? { ...s, ...patch } : s)));
   const n = (v: number | null) => v ?? 0;
   return (
@@ -81,7 +85,12 @@ export function SetDraftList({ exercise, sets, onChange, showRpe = false, allowA
             {mode !== 'timed' && <NumberField label="reps" value={set.reps} onChange={(v) => update(i, { reps: Math.round(n(v)) })} />}
             {mode === 'timed' && !cardio && <NumberField label="s" step={0.1} value={set.durationSec} onChange={(v) => update(i, { durationSec: n(v) })} />}
             {cardio && <NumberField label="min" step={0.1} value={Math.round((set.durationSec / 60) * 10) / 10} onChange={(v) => update(i, { durationSec: Math.round(n(v) * 60) })} />}
-            {cardio && exercise?.tracksDistance && (
+            {profile?.speed && <NumberField label="km/h" step={0.1} value={set.cardio?.speedKmh ?? null} allowEmpty onChange={(v) => setCardio(i, { speedKmh: v ?? 0 })} />}
+            {profile?.incline && <NumberField label="incl. %" step={0.5} value={set.cardio?.inclinePct ?? null} allowEmpty onChange={(v) => setCardio(i, { inclinePct: v ?? 0 })} />}
+            {profile?.level && <NumberField label="niveau" value={set.cardio?.level ?? null} allowEmpty onChange={(v) => setCardio(i, { level: v ?? 0 })} />}
+            {profile?.floors && <NumberField label="étages" value={set.cardio?.floors ?? null} allowEmpty onChange={(v) => setCardio(i, { floors: v ?? 0 })} />}
+            {profile?.rounds && <NumberField label="tours" value={set.cardio?.rounds ?? null} allowEmpty onChange={(v) => setCardio(i, { rounds: v ?? 0 })} />}
+            {cardio && (profile ? profile.distance : exercise?.tracksDistance) && (
               <NumberField label="km" step={0.01} value={set.distanceMeters ? Math.round(set.distanceMeters / 10) / 100 : null} allowEmpty onChange={(v) => update(i, { distanceMeters: v && v > 0 ? Math.round(v * 1000) : null })} />
             )}
             {mode === 'timed' && !cardio && exercise?.tracksDistance && (

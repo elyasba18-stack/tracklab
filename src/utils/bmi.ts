@@ -40,11 +40,5 @@ export function bmiGaugePosition(bmi: number): number {
   return Math.min(1, Math.max(0, (bmi - BMI_GAUGE.min) / (BMI_GAUGE.max - BMI_GAUGE.min)));
 }
 
-/** Poids correspondant à un IMC pour une taille donnée (bornes de la corpulence normale, par ex.). */
-export function weightForBmi(bmi: number, heightCm: number): number {
-  const m = heightCm / 100;
-  return Math.round(bmi * m * m * 10) / 10;
-}
-
 /** « 24,7 » : virgule décimale française. */
 export const formatBmi = (bmi: number) => bmi.toFixed(1).replace('.', ',');

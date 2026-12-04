@@ -132,8 +132,11 @@ export const SETS_CSV_HEADER = [
   'Volume total (kg)',
   'Échauffement',
   // V12.2 : cardio en salle (réglages et mesures de la machine), vides pour la musculation.
+  'Vitesse (km/h)',
   'Inclinaison (%)',
   'Niveau',
+  'Étages',
+  'Tours',
   'Calories (kcal)',
   'FC moyenne (bpm)',
 ] as const;
@@ -194,8 +197,11 @@ export function buildSetsCsv({ exercises, workouts, sets, templates, bodyweightK
       oneRepMax > 0 ? oneRepMax : null,
       setVolume(set, mode, bodyweightKg),
       set.isWarmup ? 'oui' : null,
+      set.cardio?.speedKmh ?? null,
       set.cardio?.inclinePct ?? null,
       set.cardio?.level ?? null,
+      set.cardio?.floors ?? null,
+      set.cardio?.rounds ?? null,
       set.cardio?.calories ?? null,
       set.cardio?.avgHeartRate ?? null,
     ];
